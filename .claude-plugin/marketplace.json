@@ -1,0 +1,5 @@
+{
+  "name": "team-kit",
+  "owner": { "name": "tetrixdev" },
+  "plugins": [{ "name": "team-kit", "source": "./" }]
+}
