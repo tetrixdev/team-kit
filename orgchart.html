@@ -41,7 +41,17 @@
   <section>
     <h3>1. What team-kit is</h3>
     <div style="font-size:13px">You talk to the lead; it starts helpers when a job needs them. Each helper has one role and runs beside it, and no one judges their own work. Click a name to read its full instructions.</div>
-    <ul class="roles-list" id="setuproles"></ul>
+    <ul class="roles-list" id="setuproles">
+      <li><button class="link" type="button" data-prompt="lead" title="Read the full instructions">The lead</button>: this main conversation: it agrees the goal with you, briefs helpers, checks their claims and reports back. It does not do the long work itself.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:builder" title="Read the full instructions">builder</button>: makes the thing better, measured by the tests.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:breaker" title="Read the full instructions">breaker</button>: owns the tests and checks every claimed success.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:critic" title="Read the full instructions">critic</button>: compares results blind.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:challenger" title="Read the full instructions">challenger</button>: tries one radically different approach.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:teacher" title="Read the full instructions">teacher</button>: works out the best possible answer, slowly.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:reference" title="Read the full instructions">reference</button>: researches how the real world does it.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:speed" title="Read the full instructions">speed</button>: makes checks and programs faster.</li>
+      <li><button class="link" type="button" data-prompt="team-kit:flow-watcher" title="Read the full instructions">flow-watcher</button>: finds what holds the team up.</li>
+    </ul>
   </section>
   <section>
     <h3>2. How you like to work</h3>
@@ -56,6 +66,31 @@
   </section>
 </div></div>
 <aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close" type="button">Close</button></div><div class="body" id="dbody"></div></aside>
+<!-- Markup filled by fill() in static/js/core.js: data-text = text (escaped), data-html = HTML made by
+     the page itself (data-swap: that HTML in place of the element), data-attr="attr:key ..." = attributes, data-if = left out when its value is empty. -->
+<template id="t-lead"><div data-attr="class:cls" data-agent="lead">
+      <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px" data-text="title"></span></div>
+      <div class="desc" data-text="ask"></div>
+      <div class="step" data-text="step"></div>
+      <div class="meta"><span data-text="ago"></span><span data-text="steps"></span><span data-text="context"></span><span data-text="helpers"></span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
+    </div></template>
+<template id="t-role"><div data-attr="class:cls">
+        <div class="role-head" data-attr="data-prompt:type" role="button" tabindex="0" title="Read this role's instructions">
+          <div class="name" data-text="name"></div>
+          <div class="desc" data-text="desc"></div>
+          <div class="count" data-text="count"></div>
+        </div>
+        <div class="instances" data-if="cards" data-html="cards"></div>
+      </div></template>
+<template id="t-helper"><div data-attr="class:cls data-agent:id">
+    <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name" data-text="name"></span></div>
+    <div class="step" data-text="step"></div>
+    <div class="meta"><span data-text="status"></span><span data-text="ago"></span><span data-text="steps"></span><span data-text="out"></span></div>
+  </div></template>
+<template id="t-legend"><div class="tl-legend"><i data-swap="kinds"></i>
+      <span><svg width="30" height="10" viewBox="0 0 30 10" aria-hidden="true"><line x1="4" y1="5" x2="24" y2="5" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="5" r="3" fill="currentColor"/><path d="M29 5l-5-3.5v7z" fill="currentColor"/></svg>message, sender's colour</span>
+      <span><i style="height:2px;width:18px;background:var(--accent);border-radius:0"></i>you wrote (dotted: said on a call)</span></div>
+      <div class="line muted" style="font-family:inherit">Hover a bar to see what an agent was doing, an arrow to read the message; click to open it beside.</div></template>
 <script src="/static/js/core.js"></script>
 <script src="/static/js/chart.js"></script>
 <script src="/static/js/resources.js"></script>

@@ -8,11 +8,8 @@ async function loadSessions() {
 }
 
 function helperCard(h) {
-  return `<div class="card ${h.status} ${openAgent === h.id ? "selected" : ""}" data-agent="${esc(h.id)}">
-    <div class="top"><i class="dot"></i>${badge(h.type, short(h.type).slice(0, 1).toUpperCase(), "sm")}<span class="name">${esc(h.description || short(h.type))}</span></div>
-    <div class="step">${esc(h.lastStep || "")}</div>
-    <div class="meta"><span>${esc(h.status)}</span><span>${ago(h.last)}</span><span>${h.steps} steps</span><span>${k(h.outTokens)} out</span></div>
-  </div>`;
+  return fill("t-helper", { cls: `card ${h.status} ${openAgent === h.id ? "selected" : ""}`, id: h.id, badge: badge(h.type, short(h.type).slice(0, 1).toUpperCase(), "sm"),
+    name: h.description || short(h.type), step: h.lastStep || "", status: h.status, ago: ago(h.last), steps: `${h.steps} steps`, out: `${k(h.outTokens)} out` });
 }
 
 function render(d) {
@@ -23,25 +20,16 @@ function render(d) {
   const byType = {};
   d.helpers.forEach(h => (byType[h.type] ||= []).push(h));
   const used = d.roles.filter(r => byType[r.type]?.length), bench = d.roles.filter(r => !byType[r.type]?.length);
+  const lead = fill("t-lead", { cls: `card lead ${leadStatus} ${openAgent === "lead" ? "selected" : ""}`, badge: badge("lead", "L", "sm"), title: d.title || "", ask: L.ask,
+    step: L.lastStep || "", ago: ago(L.last), steps: `${L.steps} steps`, context: `${k(L.context)} context`, helpers: `${d.helpers.length} helpers` });
   $("#chart").innerHTML = `
-    <div class="card lead ${leadStatus} ${openAgent === "lead" ? "selected" : ""}" data-agent="lead">
-      <div class="top"><i class="dot"></i>${badge("lead", "L", "sm")}<span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px">${esc(d.title || "")}</span></div>
-      <div class="desc">${esc(L.ask)}</div>
-      <div class="step">${esc(L.lastStep || "")}</div>
-      <div class="meta"><span>${ago(L.last)}</span><span>${L.steps} steps</span><span>${k(L.context)} context</span><span>${d.helpers.length} helpers</span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
-    </div>
+    ${lead}
     <div class="vline"></div>
     <div class="roles">${used.length ? "" : `<div class="muted">No helpers started in this session yet.</div>`}${used.map(r => {
       const hs = byType[r.type] || [];
       const active = hs.filter(h => h.status !== "done").length;
-      return `<div class="role ${hs.length ? "" : "empty"}">
-        <div class="role-head" data-prompt="${esc(r.type)}" role="button" tabindex="0" title="Read this role's instructions">
-          <div class="name">${esc(short(r.name))}</div>
-          <div class="desc">${esc(r.description)}</div>
-          <div class="count">${hs.length ? `${active} active · ${hs.length} total` : "none started"}</div>
-        </div>
-        ${hs.length ? `<div class="instances">${hs.map(helperCard).join("")}</div>` : ""}
-      </div>`; }).join("")}
+      return fill("t-role", { cls: `role ${hs.length ? "" : "empty"}`, type: r.type, name: short(r.name), desc: r.description,
+        count: hs.length ? `${active} active · ${hs.length} total` : "none started", cards: hs.map(helperCard).join("") }); }).join("")}
     </div>
     ${bench.length ? `<div class="bench"><span class="muted">Not started:</span>${bench.map(r => `<span class="chip" title="${esc(r.description)}">${esc(short(r.name))}</span>`).join("")}</div>` : ""}`;
 }

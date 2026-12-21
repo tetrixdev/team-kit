@@ -1788,7 +1788,8 @@ PAGE = HERE / "orgchart.html"
 
 def version():
     """Changes whenever the server's or the page's code changes; the page reloads itself on a new one."""
-    return "-".join(str(f.stat().st_mtime_ns) for f in (Path(__file__), PAGE) if f.exists())
+    files = [Path(__file__), PAGE, *sorted((HERE / "static").rglob("*.*"))]  # static/: the page's CSS and scripts
+    return str(hash(tuple(f.stat().st_mtime_ns for f in files if f.exists())))
 DEFAULT = None
 PORT = None  # the port this server listens on, set at start
 TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events

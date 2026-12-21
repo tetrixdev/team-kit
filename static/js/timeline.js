@@ -518,10 +518,7 @@ function detail() {
   const key = s ? h.agent + ":" + s[0] + s[1] + s[2] : "legend";
   if (box.dataset.key === key) return; box.dataset.key = key;
   if (!s) {
-    box.innerHTML = `<div class="tl-legend">${KINDS.map(([k, l]) => `<span><i style="background:var(--k-${k})"></i>${l}</span>`).join("")}
-      <span><svg width="30" height="10" viewBox="0 0 30 10" aria-hidden="true"><line x1="4" y1="5" x2="24" y2="5" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="5" r="3" fill="currentColor"/><path d="M29 5l-5-3.5v7z" fill="currentColor"/></svg>message, sender's colour</span>
-      <span><i style="height:2px;width:18px;background:var(--accent);border-radius:0"></i>you wrote (dotted: said on a call)</span></div>
-      <div class="line muted" style="font-family:inherit">Hover a bar to see what an agent was doing, an arrow to read the message; click to open it beside.</div>`; return;
+    box.innerHTML = fill("t-legend", { kinds: KINDS.map(([k, l]) => `<span><i style="background:var(--k-${k})"></i>${l}</span>`).join("") }); return;
   }
   box.innerHTML = `<div class="row1"><span class="sw" style="background:var(--k-${s[2]})"></span><b>${esc(nameOf(a))}${a.description ? ` <span class="muted" style="font-weight:400">· ${esc(a.description)}</span>` : ""} · ${esc(KLABEL[s[2]] || s[2])}</b>
     <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>

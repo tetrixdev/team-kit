@@ -28,6 +28,22 @@ const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now()/1000 -
   return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : `${(s/3600).toFixed(1)}h ago`; };
 const k = n => n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? Math.round(n/1e3)+"k" : String(n||0);
 const short = t => t.includes(":") ? t.split(":").pop() : t;
+// Fills a <template> of orgchart.html and returns its HTML (see the note there): [data-text] gets
+// d[key] as text, [data-html] / [data-swap] HTML the page made itself, [data-attr="attr:key ..."]
+// attributes (left out when null or false), [data-if] is dropped when d[key] is empty.
+function fill(id, d) {
+  const root = document.getElementById(id).content.cloneNode(true), all = s => [...root.querySelectorAll(s)];
+  for (const el of all("[data-if]")) { if (!d[el.dataset.if]) el.remove(); else el.removeAttribute("data-if"); }
+  for (const el of all("[data-text]")) { el.textContent = d[el.dataset.text] ?? ""; el.removeAttribute("data-text"); }
+  for (const el of all("[data-html]")) { el.innerHTML = d[el.dataset.html] ?? ""; el.removeAttribute("data-html"); }
+  for (const el of all("[data-attr]")) {
+    for (const p of el.dataset.attr.split(" ")) { const [a, key] = p.split(":"), v = d[key]; if (v == null || v === false) el.removeAttribute(a); else el.setAttribute(a, v); }
+    el.removeAttribute("data-attr");
+  }
+  const box = document.createElement("div"); box.append(root);
+  for (const el of box.querySelectorAll("[data-swap]")) el.outerHTML = d[el.dataset.swap] ?? "";
+  return box.innerHTML;
+}
 // Logos: the plugin's roles have their own, icons.json can assign one to any agent type (an emoji
 // or an image); the rest keep a letter. Drawn in the agent's colour on a tinted tile.
 let ICONS = {};

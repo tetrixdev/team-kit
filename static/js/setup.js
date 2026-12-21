@@ -22,17 +22,6 @@ const isReplace = t => { const fm = String(t || "").replace(/^[\s\uFEFF]+/, "").
   const m = fm && fm[1].match(/^\s*mode\s*:\s*(.*?)\s*$/im); return !!m && m[1].replace(/^["']|["']$/g, "").trim().toLowerCase() === "replace"; };
 const REPLACE_HEAD = "---\nmode: replace\n---\n";
 
-const TEAM = [
-  ["lead", "this main conversation: it agrees the goal with you, briefs helpers, checks their claims and reports back. It does not do the long work itself."],
-  ["builder", "makes the thing better, measured by the tests."],
-  ["breaker", "owns the tests and checks every claimed success."],
-  ["critic", "compares results blind."],
-  ["challenger", "tries one radically different approach."],
-  ["teacher", "works out the best possible answer, slowly."],
-  ["reference", "researches how the real world does it."],
-  ["speed", "makes checks and programs faster."],
-  ["flow-watcher", "finds what holds the team up."],
-];
 // The questions of skills/setup, and the line each answer turns into ("" = the plugin's default: no line).
 const QUESTIONS = [
   { key: "ask", q: "How much should the lead ask before acting?", opts: [
@@ -71,8 +60,6 @@ function setupLines() {
 }
 
 function drawSetupForm() {
-  $("#setuproles").innerHTML = TEAM.map(([r, line]) =>
-    `<li><button class="link" type="button" data-prompt="${r === "lead" ? "lead" : "team-kit:" + r}" title="Read the full instructions">${r === "lead" ? "The lead" : r}</button>: ${esc(line)}</li>`).join("");
   $("#setupform").innerHTML = QUESTIONS.map(Q => `<fieldset><legend>${esc(Q.q)}</legend>
     ${Q.opts.map(([label, , def], i) => `<label class="opt"><input type="radio" name="${Q.key}" value="${i}" ${def ? "checked" : ""}> <span>${esc(label)}${def ? ` <span class="def">(${esc(def)})</span>` : ""}</span></label>`).join("")}
     <label class="opt"><input type="radio" name="${Q.key}" value="other"> <span>${esc(Q.otherLabel || "Other:")}</span> <input type="text" name="${Q.key}-other" aria-label="${esc(Q.q)}: your own answer"></label>
