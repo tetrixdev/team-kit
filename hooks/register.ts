@@ -241,7 +241,7 @@ async function maybeHint($: Engine): Promise<void> {
   const shown = Number((await $.store.get('setupHintShown')) ?? 0)
   if (shown >= HINT_SESSIONS) return
   await $.store.set('setupHintShown', shown + 1)
-  $.ui.toast('New to team-kit? Run /team-kit:setup', { timeoutMs: 15000 })
+  $.ui.toast('New to team-kit? Run /team-kit:setup: it opens the Setup panel of the org chart page', { timeoutMs: 15000 })
 }
 
 export const register: Register = (on) => {

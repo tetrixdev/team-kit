@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, time, re, glob, base64, threading, subprocess, platform, datetime as dt
+import json, sys, os, time, re, glob, base64, hashlib, secrets, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -595,6 +595,19 @@ def timeline(sid, window):
             "agents": order, "messages": messages, "hidden": len(agents) - len(order)}
 
 
+def session_cwd(sid):
+    """The folder the session runs in: on its log's first rows."""
+    s = find_session(sid)
+    if not s:
+        return None
+    with open(s["path"], encoding="utf-8", errors="replace") as fh:
+        for line, _ in zip(fh, range(200)):
+            m = re.search(r'"cwd":"((?:[^"\\]|\\.)*)"', line)
+            if m:
+                return json.loads('"' + m.group(1) + '"')
+    return None
+
+
 def role_prompt(sid, role):
     """A role's instructions as written: the lead's from lead.md, a helper role's from its definition file."""
     if role == "lead":
@@ -603,15 +616,7 @@ def role_prompt(sid, role):
         except OSError:
             return {"error": "lead.md not found"}
         return {"role": "lead", "name": "Lead", "source": str(HERE / "lead.md"), "text": text}
-    s, cwd = find_session(sid), None
-    if s:
-        with open(s["path"], encoding="utf-8", errors="replace") as fh:
-            for line, _ in zip(fh, range(200)):  # the folder it runs in is on its first rows
-                m = re.search(r'"cwd":"((?:[^"\\]|\\.)*)"', line)
-                if m:
-                    cwd = json.loads('"' + m.group(1) + '"')
-                    break
-    d = definitions(cwd).get(role)
+    d = definitions(session_cwd(sid)).get(role)
     if not d or not d.get("file"):
         return {"role": role, "name": role, "source": "built-in", "text": "This is a built-in agent type: its instructions are part of Claude Code and not on disk."}
     try:
@@ -620,6 +625,118 @@ def role_prompt(sid, role):
         return {"error": "definition file not readable"}
     body = re.sub(r"\A---\n.*?\n---\n?", "", t, flags=re.S)
     return {"role": role, "name": d["name"], "description": d["description"], "source": d["file"], "text": body.strip()}
+
+
+# ---- Tweak files: the person's additions to the lead and the roles (README, "Tweaking the prompts") ----
+# Only lead.md and <team-kit role>.md, only in the personal folder and the session's project folder;
+# the client names a scope and a role, never a path.
+
+TWEAK_MAX = 20 * 1024  # the hook reads this much of each file and cuts the rest
+TOKEN = secrets.token_urlsafe(24)  # the page gets it from the served page; writes must send it back
+
+
+def tweak_names():
+    return ["lead"] + sorted(p.stem for p in (HERE / "agents").glob("*.md"))
+
+
+def project_tweak_dir(cwd):
+    """As the hook finds it: the nearest existing .claude/team-kit from the session's folder upward,
+    stopping at the git root or before the home folder; none there: <cwd>/.claude/team-kit.
+    None when the session runs in the home folder itself (its folder is the personal one)."""
+    if not cwd:
+        return None
+    start = Path(cwd)
+    if start == HOME:
+        return None
+    d = start
+    for _ in range(64):
+        if d == HOME:
+            break
+        if (d / ".claude" / "team-kit").is_dir():
+            return d / ".claude" / "team-kit"
+        if (d / ".git").exists() or d.parent == d:
+            break
+        d = d.parent
+    return start / ".claude" / "team-kit"
+
+
+def tweak_dirs(sid):
+    out = {"personal": HOME / ".claude" / "team-kit"}
+    proj = project_tweak_dir(session_cwd(sid))
+    if proj and proj.resolve() != out["personal"].resolve():
+        out["project"] = proj
+    return out
+
+
+def digest(text):
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16] if text is not None else ""
+
+
+def tweaks_view(sid):
+    names, scopes = tweak_names(), {}
+    for scope, d in tweak_dirs(sid).items():
+        files = {}
+        for n in names:
+            f = d / f"{n}.md"
+            if f.is_file():
+                try:
+                    t = f.read_bytes()[: 4 * TWEAK_MAX].decode("utf-8", "replace")
+                except OSError:
+                    continue
+                files[n] = {"text": t, "size": f.stat().st_size, "hash": digest(t)}
+        scopes[scope] = {"dir": str(d), "exists": d.is_dir(), "files": files}
+    return {"scopes": scopes, "names": names, "max": TWEAK_MAX, "cwd": session_cwd(sid)}
+
+
+def tweak_write(sid, body):
+    """One change: write or delete <name>.md in one scope's folder, or create the personal folder."""
+    scope, name, action = body.get("scope"), body.get("name"), body.get("action")
+    dirs = tweak_dirs(sid)
+    if scope not in dirs:
+        return {"ok": False, "error": "unknown scope" if scope != "project" else "this session has no project folder (it runs in the home folder)"}
+    d = dirs[scope]
+    if action == "init":  # only the empty personal folder: it stops the first-run hint
+        if scope != "personal":
+            return {"ok": False, "error": "init is for the personal folder only"}
+        d.mkdir(parents=True, exist_ok=True)
+        return {"ok": True, "dir": str(d)}
+    if name not in tweak_names():
+        return {"ok": False, "error": "unknown name: use lead or a team-kit role"}
+    f = d / f"{name}.md"
+    try:
+        old = f.read_bytes()[: 4 * TWEAK_MAX].decode("utf-8", "replace") if f.is_file() else None
+    except OSError:
+        old = None
+    # The page says which version it saw; a file changed since then is not overwritten.
+    if "base" in body and body.get("base") != digest(old):
+        return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True}
+    if action == "delete":
+        if f.is_file():
+            f.unlink()
+        return {"ok": True, "path": str(f), "deleted": True}
+    if action != "write":
+        return {"ok": False, "error": "unknown action"}
+    text = body.get("text")
+    if not isinstance(text, str):
+        return {"ok": False, "error": "text must be a string"}
+    data = text.encode("utf-8")
+    if len(data) > TWEAK_MAX:
+        return {"ok": False, "error": f"too big: {len(data)} bytes, the most is {TWEAK_MAX} (20 KB)"}
+    d.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        mask = os.umask(0); os.umask(mask)
+        os.chmod(tmp, 0o666 & ~mask)  # a plain file, as an editor would make it (mkstemp makes it private)
+        os.replace(tmp, f)
+    except OSError as err:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return {"ok": False, "error": f"could not write: {err.strerror}"}
+    return {"ok": True, "path": str(f), "size": len(data), "hash": digest(text)}
 
 
 PAGE = HERE / "orgchart.html"
@@ -633,13 +750,13 @@ PORT = None  # the port this server listens on, set at start
 TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events
 
 
-def open_page(sid):
+def open_page(sid, panel=None):
     """Opens the page in the person's default browser when no tab has it open; at most once per 30 s."""
     with TABS["lock"]:
         if TABS["open"] > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
         TABS["opened_at"] = time.time()
-    url = f"http://127.0.0.1:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}"
+    url = f"http://127.0.0.1:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=setup" if panel == "setup" else "")
     try:
         wsl = "microsoft" in Path("/proc/version").read_text().lower()
     except OSError:
@@ -669,6 +786,8 @@ def resolve_view(sid, want):
         return "call", "Voice call"
     if w in ("lead", "main", "me"):
         return "lead", "Lead"
+    if w in ("setup", "set up", "wizard"):
+        return "setup", "the Setup panel"
     v = session_view(sid)
     hs = sorted(v.get("helpers", []), key=lambda h: h.get("last") or 0, reverse=True)
     for h in hs:
@@ -695,11 +814,27 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def local_host(self):
+        """Only requests addressed to this server by its local name: a page on another site that
+        points its own name at 127.0.0.1 (DNS rebinding) sends its own Host and is refused."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        name, _, port = host.rpartition(":") if host.count(":") == 1 else (host, "", "")
+        return name in ("127.0.0.1", "localhost") and (not port or port == str(PORT))
+
+    def token_ok(self):
+        return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if not self.local_host():
+            return self.send_error(403)
         if u.path == "/":
-            self.send(PAGE.read_bytes(), "text/html")
+            self.send(PAGE.read_bytes().replace(b"{{TOKEN}}", TOKEN.encode()), "text/html")
+        elif u.path == "/api/tweaks":
+            if not self.token_ok():
+                return self.send_error(403)
+            self.send(tweaks_view(q.get("id") or DEFAULT))
         elif u.path == "/vendor/modern-screenshot.js":
             self.send((HERE / "vendor" / "modern-screenshot.js").read_bytes(), "text/javascript")
         elif u.path == "/api/sessions":
@@ -787,8 +922,21 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         # JSON only: a browser page elsewhere cannot send this without asking first.
-        if "application/json" not in (self.headers.get("Content-Type") or ""):
+        if "application/json" not in (self.headers.get("Content-Type") or "") or not self.local_host():
             return self.send_error(404)
+        if u.path == "/api/tweaks":
+            if not self.token_ok():
+                return self.send_error(403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 4 * TWEAK_MAX + 4096:
+                    return self.send({"ok": False, "error": "too big"})
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send({"ok": False, "error": "bad request"})
+            return self.send(tweak_write(body.get("session") or DEFAULT, body))
         if u.path == "/api/snap":
             return self.snap()
         if u.path == "/api/snap-upload":
@@ -806,7 +954,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return self.send({"ok": False, "error": "bad request"})
         VIEW.update(agent=agent, seq=VIEW["seq"] + 1)
-        opened = open_page(body.get("session") or DEFAULT)
+        opened = open_page(body.get("session") or DEFAULT, agent)
         self.send({"ok": True, "showing": label, "openedTab": opened, "tabsOpen": TABS["open"]})
 
 

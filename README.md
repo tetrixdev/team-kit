@@ -10,7 +10,11 @@ A lead and eight helper roles for Claude Code, as a plugin.
 
 ## First time
 
-Run `/team-kit:setup`. A short guided conversation: what the lead and the eight roles do, a check that `/team-chart` can run (`python3`), and a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart). It shows the tweak file it would write from your answers (`lead.md`, in addition mode) and writes it only when you say yes, never over an existing file without asking. Rerun it any time. Until `~/.claude/team-kit/` exists, a new interactive session shows a short "New to team-kit?" hint (in at most three sessions).
+Run `/team-kit:setup`, or press **Setup** in the org chart page (`/team-chart`). The page's Setup panel explains the lead and the eight roles (each links to its full instructions), asks a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart), and shows the exact `lead.md` text and path it would write, for all your projects or only this project. It writes nothing until you press Save; an existing file is shown first, with the choice to add to its end, replace it, or leave it. The panel opens by itself on your first visit while `~/.claude/team-kit/` does not exist; until that folder exists, a new interactive session also shows a short "New to team-kit?" hint (in at most three sessions).
+
+In the page, each role's instructions (click a role, or "Lead instructions") also have a **Your additions** editor: the personal and the project file for that role, with Save, Delete and an optional `mode: replace`.
+
+The page only writes `lead.md` or `<role>.md` in those two folders, at most 20 KB, and only for requests that carry the page's own random token; it serves on 127.0.0.1 only.
 
 ## Tweaking the prompts
 
