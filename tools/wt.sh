@@ -3,7 +3,9 @@
 # each other's files, and the shared folder (the one the running plugin and the page on 8765 load
 # from) only ever changes by a fast-forward of checked commits.
 #
-#   tools/wt.sh new <name>          worktree ../team-kit-wt/<name> on branch wt/<name>, from main
+#   tools/wt.sh new <name>          worktree ../team-kit-wt/<name> on branch wt/<name>, from main,
+#                                   and a scratch folder of its own (printed) for probes and pictures;
+#                                   it stays after rm, so pictures named in a report still open
 #   tools/wt.sh serve <name> [sid]  its own page server for a session (default: the newest), on a
 #                                   port of its own (8820-8899); prints the URL; live reload works there
 #   tools/wt.sh land <name>         rebase on origin/main, tools/check.sh, fast-forward main in the
@@ -23,7 +25,9 @@ new)
   need; [ -e "$D" ] && die "$D exists"
   git -C "$ROOT" fetch -q origin 2>/dev/null
   git -C "$ROOT" worktree add -q "$D" -b "wt/$name" main || exit 1
-  echo "$D (branch wt/$name). Edit there; land with: tools/wt.sh land $name" ;;
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/team-kit-$name-XXXX")
+  echo "$D (branch wt/$name). Edit there; land with: tools/wt.sh land $name"
+  echo "scratch folder, yours alone (never the session's shared one): $scratch" ;;
 serve)
   need; [ -d "$D" ] || die "no worktree $D"
   sid=${3:-$(ls -t ~/.claude/projects/*/*.jsonl 2>/dev/null | head -1 | xargs -r basename | sed 's/\.jsonl$//')}
