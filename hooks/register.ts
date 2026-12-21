@@ -427,7 +427,7 @@ export const register: Register = (on) => {
     let read: { tweaks: Tweak[]; notes: string[] } = { tweaks: [], notes: [] }
     try { read = await readTweaks($, 'lead.md') } catch { /* no tweaks */ }
     const { base, additions } = splitTweaks(read.tweaks)
-    let text = base ? `${base.text}\n\n(These lead instructions come from ${base.label}, which replaces team-kit's own.)` : lead
+    let text = base ? `${base.text.split('{{root}}').join($.plugin.root)}\n\n(These lead instructions come from ${base.label}, which replaces team-kit's own.)` : lead
     if (additions.length) {
       text += `\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n${additionsText(additions)}`
     }

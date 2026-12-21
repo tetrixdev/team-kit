@@ -121,6 +121,15 @@ and your text is used instead of the plugin's (`mode` is not case-sensitive; any
 
 How it reaches the model: the lead's text is in the main session's system prompt. A helper's role prompt is its agent definition (`agents/<role>.md`), which a hook cannot swap; so the team's text is added to the helper's task, after it, marked as standing instructions from the team and not part of the task. With `mode: replace` it says these take precedence over the role's built-in instructions where they differ.
 
+## Agent types
+
+The org chart page's server lists every agent type with its instructions (`GET /api/agents`): the lead, team-kit's roles, and your own agents from `~/.claude/agents/` and the project's `.claude/agents/` (looked for up to the git root). For the lead and the roles it shows the original, your personal and project additions or override, and the text that a new helper really gets from them. Claude Code's built-in types are left out: their instructions are not on disk.
+
+- Adding to or overriding the lead or a role writes the files described in "Tweaking the prompts"; deleting that file brings the original back. The plugin's own files are never written. The lead's file also holds your Settings answers.
+- Your own agents are plain Claude Code agent files. Create, change or delete them here: a name has only lowercase letters, digits and hyphens (at most 40), a file at most 64 KB. A change rewrites only the lines that differ, so fields the page doesn't know stay as they are. A file that is a link, read-only or not UTF-8 is shown but not changed.
+- A deleted agent is kept in `~/.claude/team-kit/deleted-agents/`, and can be put back from there byte for byte.
+- These files steer agents, so a write needs the page's own token and must come from the page itself: other sites, other local apps and a page in the side window are refused. A save names the version it read; if the file changed meanwhile, nothing is written and you get the present text.
+
 ## Install
 
 At the prompt of a Claude Code terminal session:

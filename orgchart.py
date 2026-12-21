@@ -180,18 +180,10 @@ class Summary:
 
 def frontmatter(path):
     try:
-        t = Path(path).read_text(encoding="utf-8")
+        parts = agent_split(Path(path).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return None
-    m = re.match(r"---\n(.*?)\n---", t, re.S)
-    if not m:
-        return None
-    d = {}
-    for line in m.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            d[k.strip()] = v.strip()
-    return d
+    return {k: v[0] for k, v in parts[2].items()} if parts else None
 
 
 def definitions(cwd):
@@ -970,6 +962,38 @@ def tweaks_view(sid):
     return {"scopes": scopes, "names": names, "max": TWEAK_MAX, "cwd": session_cwd(sid)}
 
 
+def put_file(f, data, old):
+    """Writes f whole or not at all: a temporary file beside it, then a rename. old: it replaces the file that is
+    there and keeps its owner, mode and access list; else no file may be there. Returns what went wrong, or None."""
+    tmp = None
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        to = f.resolve()  # a link stays a link: the file it stands for gets the text
+        fd, tmp = tempfile.mkstemp(prefix=f".{f.stem}.", suffix=".tmp", dir=to.parent)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if old:
+            was, new = to.stat(), os.stat(tmp)
+            if (was.st_uid, was.st_gid) != (new.st_uid, new.st_gid):
+                os.chown(tmp, was.st_uid, was.st_gid)
+            shutil.copystat(to, tmp)
+            os.utime(tmp)
+        else:
+            mask = os.umask(0); os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)  # a plain file, as an editor would make it (mkstemp makes it private)
+            if os.path.lexists(to):
+                raise FileExistsError(0, "a file of that name is there already")
+        os.replace(tmp, to)
+    except (OSError, RuntimeError) as err:  # RuntimeError: a link that leads to itself
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return f"could not write: {getattr(err, 'strerror', None) or err}"
+    return None
+
+
 def tweak_write(sid, body):
     """One change: write or delete <name>.md in one scope's folder."""
     scope, name, action = body.get("scope"), body.get("name"), body.get("action")
@@ -986,7 +1010,7 @@ def tweak_write(sid, body):
     # file, is refused: nothing is overwritten unseen.
     base = body.get("base") or ""
     if base != (old["hash"] if old else ""):
-        return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True}
+        return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True, "current": tweak_view(f)}
     if old and old["why"]:
         return {"ok": False, "error": old["why"]}
     if action == "delete":
@@ -1004,30 +1028,9 @@ def tweak_write(sid, body):
         return {"ok": False, "error": "the text holds half an emoji, which can't be stored: take it out and save again"}
     if len(data) > TWEAK_MAX:
         return {"ok": False, "error": f"too big: {len(data)} bytes, the most is {TWEAK_MAX} (20 KB)"}
-    tmp = None
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-        to = f.resolve()  # a link stays a link: the file it stands for gets the text
-        fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=to.parent)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        if old:  # the same owner, mode and access list as before
-            was, new = to.stat(), os.stat(tmp)
-            if (was.st_uid, was.st_gid) != (new.st_uid, new.st_gid):
-                os.chown(tmp, was.st_uid, was.st_gid)
-            shutil.copystat(to, tmp)
-            os.utime(tmp)
-        else:
-            mask = os.umask(0); os.umask(mask)
-            os.chmod(tmp, 0o666 & ~mask)  # a plain file, as an editor would make it (mkstemp makes it private)
-        os.replace(tmp, to)
-    except (OSError, RuntimeError) as err:  # RuntimeError: a link that leads to itself
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        return {"ok": False, "error": f"could not write: {getattr(err, 'strerror', None) or err}"}
+    err = put_file(f, data, bool(old))
+    if err:
+        return {"ok": False, "error": err}
     return {"ok": True, "path": str(f), "size": len(data), "hash": digest(data)}
 
 
@@ -1070,6 +1073,12 @@ def tweak_apply(f, label):
     return {"label": label, "text": text, "replace": replace, "notes": notes}
 
 
+def tweak_view(f):
+    """tweak_read plus what the hook makes of it: mode (add or replace) and body (without the frontmatter)."""
+    t, got = tweak_read(f), tweak_apply(f, "")
+    return t and {**t, "mode": "replace" if got and got["replace"] else "add", "body": got["text"] if got else ""}
+
+
 def agent_effective(role, original, dirs):
     """What the lead, or a new helper of a team-kit role, gets: its instructions and what the tweak files make of
     them. A role's own instructions always stay (a hook can't take them away); a replacement comes after them,
@@ -1089,7 +1098,8 @@ def agent_effective(role, original, dirs):
     added = "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in adds)
     noted = "\n\n## Notes from team-kit about these files\n\nTell the person, they may not know:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
     if role == "lead":
-        text = f"{base['text']}\n\n(These lead instructions come from {base['label']}, which replaces team-kit's own.)" if base else original
+        own_text = base and base["text"].replace("{{root}}", str(HERE))
+        text = f"{own_text}\n\n(These lead instructions come from {base['label']}, which replaces team-kit's own.)" if base else original
         if adds:
             text += f"\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n{added}"
         return text + noted
@@ -1137,6 +1147,7 @@ def agent_value(v):
     if not first and more and all(x.startswith("-") for x in more):
         return ", ".join(agent_value(x[1:].strip()) for x in more)
     one = " ".join([first, *more]).strip()
+    one = re.sub(r"""\A("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s+#.*""", r"\1", one)  # a comment after a quoted text
     if one[:1] == "[" and one[-1:] == "]":
         return ", ".join(agent_value(x.strip()) for x in one[1:-1].split(",") if x.strip())
     if len(one) > 1 and one[0] == one[-1] == '"':
@@ -1233,16 +1244,131 @@ def agents_view(sid):
     for a in agents:
         a.update(editable=False, why=own, effective=agent_effective(a["name"], a["original"], dirs), tweaks={"personal": None, "project": None})
         for scope, d in dirs.items():
-            f = d / f"{a['name']}.md"
-            t = tweak_read(f)
-            if t:
-                got = tweak_apply(f, "")
-                a["tweaks"][scope] = {**t, "mode": "replace" if got and got["replace"] else "add", "body": got["text"] if got else ""}
+            a["tweaks"][scope] = tweak_view(d / f"{a['name']}.md")
     scopes = {}
     for scope, ds in agent_scopes(sid).items():
         scopes[scope] = {"dir": home_short(dirs[scope]) if scope in dirs else None, "agentsDir": home_short(ds[0]), "why": agent_outside(ds[0], scope)}
         agents += [agent_view(a, scope) for _, a in sorted(agent_files(sid, scope).items())]
-    return {"agents": agents, "scopes": scopes, "max": AGENT_MAX, "tweakMax": TWEAK_MAX}
+    return {"agents": agents, "scopes": scopes, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "root": str(HERE)}
+
+
+AGENT_LOCK = threading.Lock()
+AGENT_BIN = HOME / ".claude" / "team-kit" / "deleted-agents"  # not in ~/.cache, which may be cleared
+
+
+def yaml_text(v):
+    """One line of YAML that reads back as this text."""
+    plain = re.fullmatch(r"[^\W\d_][\w .,;()/*+-]*", v) and v.lower() not in ("true", "false", "null", "yes", "no", "on", "off", "y", "n")
+    return v if plain else json.dumps(v, ensure_ascii=False)
+
+
+def agent_compose(old, fields, text):
+    """The file with these fields and this text. old: agent_split of the file now, or None. Every line of the
+    frontmatter that does not change stays as it is, byte for byte; an empty value takes its field out."""
+    head, body, have = old or ("---\n---\n", "\n", {})
+    lines = head.split("\n")
+    cr = "\r" if lines[0].endswith("\r") else ""
+    end = next(i for i in range(len(lines) - 1, 0, -1) if lines[i].startswith("---"))
+    changed = {k: [f"{k}: {yaml_text(v)}{cr}"] if v else [] for k, v in fields.items() if v != have.get(k, ("",))[0]}
+    lines[end:end] = [x for k, new in changed.items() if k not in have for x in new]
+    for k in sorted(changed.keys() & have.keys(), key=lambda k: -have[k][1]):  # from below: the places above stay right
+        lines[have[k][1]:have[k][2]] = changed[k]
+    head = "\n".join(lines)
+    if text is not None and text != body.strip():
+        body = body[:len(body) - len(body.lstrip())] + text.replace("\n", cr + "\n") + cr + "\n"
+        if not head.endswith("\n"):  # the file ended at its closing ---
+            head += cr + "\n"
+    return head + body
+
+
+def agent_write(sid, body):
+    """One change to an own agent file: create, save, delete, or restore a deleted one. The page names a scope and an
+    agent; the file is looked up here, never taken from the page."""
+    no = lambda why, **more: {"ok": False, "error": why, **more}
+    scope, name, action = body.get("scope"), body.get("name"), body.get("action")
+    dirs = agent_scopes(sid).get(scope) if isinstance(scope, str) else None
+    if not dirs:
+        return no("this session has no project folder (it runs in the home folder)" if scope == "project" else "unknown scope")
+    if action not in ("create", "save", "delete", "restore"):
+        return no("unknown action")
+    if not isinstance(name, str) or not name:
+        return no("the agent needs a name")
+    if any(v is not None and not isinstance(v, str) for v in (body.get(k) for k in ("description", "model", "tools", "text", "hash", "backup"))):
+        return no("every field must be text")
+    fields = {k: body[k].strip() for k in ("description", "model", "tools") if body.get(k) is not None}
+    text = body["text"].replace("\r\n", "\n").replace("\r", "\n").strip() if body.get("text") is not None else None
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "".join(fields.values())) or re.search(r"\n", fields.get("model", "") + fields.get("tools", "")):
+        return no("the description, model or tools hold a character that can't be stored")
+    with AGENT_LOCK:
+        old = agent_files(sid, scope).get(name)
+        now = lambda: agent_view(old, scope) if old else None
+        if action in ("create", "restore"):
+            if old:
+                return no("there is already an agent of that name", conflict=True, current=now())
+            f, data, mode = dirs[0] / f"{name}.md", None, None
+            if action == "restore":
+                m = re.fullmatch(r"\d{8}-\d{6}(?:-\d+)?-(personal|project)-([0-9a-f]{16})-([^/\\\0]+\.md)", (body.get("backup") or "").rpartition("/")[2])
+                kept = AGENT_BIN / m[0] if m else None
+                d = next((d for d in dirs if m and digest(os.fsencode(d)) == m[2]), None)
+                if not m or m[1] != scope or body["backup"] != home_short(kept):
+                    return no("that is not a backup of this agent")
+                if not d:
+                    return no("that agent was deleted from another folder; the file is still at " + home_short(kept))
+                a = agent_file(kept, "backup")
+                if not a or a["why"] or a["name"] != name:
+                    return no("the backup is gone, or is not of this agent")
+                f, data, mode = d / m[3], a["raw"], kept.stat().st_mode & 0o777
+            elif not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+                return no("a name has only lowercase letters, digits and hyphens, at most 40, and starts with a letter or digit")
+            elif name in tweak_names():
+                return no("that is the name of one of team-kit's own agents; add to it or override it instead")
+            elif not fields.get("description") or not text:
+                return no("an agent needs a description (it tells Claude when to use it) and instructions")
+            if agent_outside(f.parent, scope):
+                return no(agent_outside(f.parent, scope))
+            if os.path.lexists(f):
+                return no("there is already a file of that name", conflict=True, current=None)
+        else:
+            if not old or (body.get("hash") or "") != digest(old["raw"]):
+                return no("the file changed since the page read it; reload and try again" if old else "that agent is not there any more",
+                          conflict=True, current=now())
+            if old["why"]:
+                return no(old["why"])
+            f, data, mode = old["file"], None, None
+        if action == "delete":
+            stem = f"{scope}-{digest(os.fsencode(f.parent))}-{f.name}"
+            stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
+            while os.path.lexists(kept := AGENT_BIN / f"{stamp}{f'-{n}' if n else ''}-{stem}"):
+                n += 1
+            err = put_file(kept, old["raw"], False)
+            if err:
+                return no(f"not deleted, because the backup failed: {err}")
+            try:
+                kept.chmod(f.stat().st_mode & 0o777)
+                f.unlink()
+            except OSError as e:
+                return no(f"could not delete: {e.strerror}")
+            return {"ok": True, "deleted": True, "path": home_short(f), "backup": home_short(kept)}
+        if data is None:
+            if old and (fields.get("description") == "" or text == ""):
+                return no("an agent needs a description and instructions")
+            if action == "create":
+                fields = {"name": name, **fields}
+            try:
+                data = agent_compose(old and old["parts"], fields, text).encode("utf-8")
+            except UnicodeEncodeError:
+                return no("the text holds half an emoji, which can't be stored: take it out and save again")
+            if len(data) > AGENT_MAX:
+                return no(f"too big: {len(data)} bytes, the most is {AGENT_MAX} ({AGENT_MAX // 1024} KB)")
+            made = agent_split(data.decode())
+            if not made or any(made[2].get(k, ("",))[0] != v for k, v in {"name": name, **fields}.items()):
+                return no("this frontmatter can't be changed safely here; edit the file itself")
+        err = put_file(f, data, bool(old)) if not old or data != old["raw"] else None
+        if err:
+            return no(err)
+        if mode is not None:
+            f.chmod(mode)
+        return {"ok": True, "path": home_short(f), "hash": digest(data)}
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -4597,19 +4723,20 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(403)
         if u.path == "/api/pane":
             return self.pane_post()
-        if u.path == "/api/tweaks":
+        if u.path in ("/api/tweaks", "/api/agents"):
             if not self.token_ok():
                 return self.send_error(403)
+            most, write = (TWEAK_MAX, tweak_write) if u.path == "/api/tweaks" else (AGENT_MAX, agent_write)
             try:
                 n = int(self.headers.get("Content-Length") or 0)
-                if n > 4 * TWEAK_MAX + 4096:
+                if not 0 <= n <= 4 * most + 4096:
                     return self.send({"ok": False, "error": "too big"})
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
             except ValueError:
                 return self.send({"ok": False, "error": "bad request"})
-            answer = tweak_write(body.get("session") or DEFAULT, body)
+            answer = write(body.get("session") or DEFAULT, body)
             return self.send(answer, status=409 if answer.get("conflict") else 200)
         if u.path == "/api/net":  # the network maximum: Settings, and the measure_network tool
             if not self.token_ok():
