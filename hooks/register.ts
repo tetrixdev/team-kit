@@ -530,6 +530,7 @@ export const register: Register = (on) => {
     if (t) text += t.ok ? ` ssh test: works (as ${t.user}).` : ` ssh test FAILED: ${t.error}. The card will show this error until it works.`
     text += ' The org chart page shows it within seconds (first check up to 30 s).'
     if (a.removed) text = `Removed "${String(a.removed)}" from ${String(a.path)}. The page drops it within seconds.`
+    if (a.approved) text = `Approved "${String(a.approved)}" on this computer (${String(a.path)}).` + (a.note ? ` ${String(a.note)}.` : ' The page checks it within 30 s.')
     return { result: text }
   })
 
