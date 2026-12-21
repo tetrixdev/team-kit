@@ -167,10 +167,13 @@ async function take(b, tab, o) {
       if (tab.loaded && now - Math.max(from, tab.loadedAt) > 4000 && now - tab.lastNew >= quiet && ![...tab.inflight.values()].some(q => q.first)) break
       await sleep(50)
     }
-    // The org chart with its timeline still empty (many tabs loading at once): wait for it, at most 10 s.
-    for (const until = Date.now() + 10000; Date.now() < until; await sleep(50)) {
-      const r = await b.send('Runtime.evaluate', { expression: 'typeof tl === "undefined" || !tl.agents || tl.agents.length > 0', returnByValue: true }, s)
+    // The org chart draws its first timeline after a chain of requests, and other updates can paint the
+    // empty frame before that: wait for the line above it (#tlkick, written by layout()) or an error.
+    // Never go on with an empty page: a check reading it would report wrong findings.
+    for (const until = Date.now() + 12000; ; await sleep(50)) {
+      const r = await b.send('Runtime.evaluate', { expression: '(q => { const k = q("#tlkick"), e = q("#tledge"); return !k || !!k.textContent.trim() || !!(e && e.textContent.trim()) || !!window.tlError })(s => document.querySelector(s))', returnByValue: true }, s)
       if (r.result.value !== false) break
+      if (Date.now() > until) throw new Error('the page opened but its timeline is still empty after 12 s')
     }
     await b.send('Runtime.evaluate', { expression: 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, s)
   }

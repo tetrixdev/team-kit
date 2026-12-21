@@ -3061,6 +3061,7 @@ if __name__ == "__main__":
     if not all_s:
         sys.exit("No Claude Code sessions found in ~/.claude/projects")
     DEFAULT = args[0] if args else all_s[0]["id"]
+    ThreadingHTTPServer.request_queue_size = 128  # the default 5 dropped connections when several pages loaded at once
     for p in range(port, port + 20):  # next free port if this one is taken
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", p), H)
