@@ -10,6 +10,7 @@
 #    7-14 s and the type check was silently skipped. Started first, in the background.
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
+#    beside it tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
 #  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
 # Fixture: $TK_FIXTURE (a folder shaped like ~/.claude/projects) or, made once, a copy of
@@ -88,6 +89,7 @@ if [ ! -d "$FX" ]; then
   mkdir -p "$FX/$proj/$(basename "$sd")" && cp "$sd.jsonl" "$FX/$proj/" && cp -r "$sd/subagents" "$FX/$proj/$(basename "$sd")/"
   echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
 fi
+timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!   # read at the end
 SJ=$(ls -t "$FX"/*/*.jsonl | head -1); SID=$(basename "$SJ" .jsonl)
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 TEAM_CHART_PROJECTS="$FX" python3 -I "$DIR/orgchart.py" "$SID" --port "$PORT" > "$W/srv.log" 2>&1 & SRV=$!
@@ -135,6 +137,7 @@ PY
   2>&1); then ok "orgchart.py serves the fixture: $out"; else bad "endpoints:"; sed 's/^/        /' <<<"$out" | tail -15; fi
   grep -i 'traceback\|error' "$W/srv.log" | head -5 | sed 's/^/        server: /'
   grep -qi traceback "$W/srv.log" && bad "server printed a traceback"
+  if wait $PANE; then ok "side window: $(cat "$W/pane.out")"; else bad "side window (tools/test-pane.py):"; sed 's/^/        /' "$W/pane.out" | head -15; fi
   # 5
   if [ $PAGE = 1 ]; then
     NH=$(ls "$(dirname "$SJ")/$SID/subagents/"agent-*.meta.json | wc -l); WANT=$((NH + 1))

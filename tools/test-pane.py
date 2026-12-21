@@ -1,0 +1,243 @@
+"""python3 tools/test-pane.py <projects folder> [plugin dir]   The side window's server side, about 2-4 s.
+
+Starts orgchart.py on a free port with a home folder of its own (nothing of the person's is touched),
+keeps one event stream open (so no browser is opened) and checks: content, actions, width, live event,
+reload on save, restart; and that a shown page can't reach anything outside its folder or the API."""
+import http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+projects = Path(sys.argv[1]).resolve()
+root = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).parent.parent).resolve()
+sid = max(projects.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime).stem
+fails, n = [], 0
+
+
+def need(ok, what):
+    global n
+    n += 1
+    if not ok:
+        fails.append(what)
+
+
+tmp = tempfile.TemporaryDirectory()
+T = Path(tmp.name)
+(T / "home").mkdir(); (T / "site" / "sub").mkdir(parents=True); (T / "outside").mkdir()
+S = T / "site"
+(S / "index.html").write_text("<!doctype html><title>My &amp; page</title><script src=app.js></script>")
+(S / "app.js").write_text("1"); (S / "sub" / "a b.css").write_text("a{}"); (S / "data.json").write_text("{}")
+(S / ".env").write_text("secret"); (S / "notes.sqlite").write_text("secret"); (T / "outside" / "s.txt").write_text("secret")
+(S / "link.txt").symlink_to(T / "outside" / "s.txt"); (S / "envlink.txt").symlink_to(S / ".env"); (S / "dir").symlink_to(T / "outside")
+(S / "out.html").symlink_to(T / "outside" / "x.html"); (T / "outside" / "x.html").write_text("secret")
+os.mkfifo(S / "pipe.txt")
+
+
+def start(port):
+    p = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(port)], stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, "HOME": str(T / "home"), "TEAM_CHART_PROJECTS": str(projects)})
+    return p, int(re.search(r"127\.0\.0\.1:(\d+)", p.stdout.readline())[1])
+
+
+def req(method, path, body=None, **headers):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    c.putrequest(method, path, skip_host=True)
+    b = json.dumps(body).encode() if body is not None else b""
+    h = {"Host": f"127.0.0.1:{port}", **({"Content-Type": "application/json", "Content-Length": len(b)} if body is not None else {}),
+         **{k.replace("_", "-"): v for k, v in headers.items()}}
+    for k, v in h.items():
+        c.putheader(k, str(v))
+    c.endheaders(b)
+    r = c.getresponse()
+    return r.status, r.headers, r.read()
+
+
+def tool(**body):
+    return json.loads(req("POST", "/api/pane", {"id": sid, **body}, X_Team_Kit_Token=tok, X_Team_Kit_Plugin="1")[2])
+
+
+def hand(**body):
+    return json.loads(req("POST", "/api/pane", {"id": sid, **body}, X_Team_Kit_Token=tok)[2])
+
+
+def pane():
+    return json.loads(req("GET", f"/api/pane?id={sid}")[2])["pane"]
+
+
+events = []
+
+
+def listen():
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    c.request("GET", f"/api/events?id={sid}")
+    r, name = c.getresponse(), None
+    try:
+        while line := r.readline():
+            if line.startswith(b"event: "):
+                name = line[7:].strip()
+            elif line.startswith(b"data: ") and name == b"pane":
+                events.append(json.loads(line[6:])["pane"])
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+
+
+def until(cond, t=3):
+    end = time.time() + t
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def listening():
+    events.clear()
+    threading.Thread(target=listen, daemon=True).start()
+    need(until(lambda: events), "no pane event on connect")
+
+
+class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its path asks for
+    seen = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        App.seen.append((self.command, self.path, self.headers.get("Cookie")))
+        if self.path == "/slow":
+            time.sleep(4)
+        if self.path == "/nohead" and self.command == "HEAD":
+            return self.send_error(405)
+        self.send_response(302 if self.path in ("/file", "/tologin") else 200)
+        me = f"http://127.0.0.1:{port}"
+        for k, v in {"/deny": [("X-Frame-Options", "deny")], "/same": [("X-Frame-Options", "SAMEORIGIN")], "/nohead": [("X-Frame-Options", "DENY")],
+                     "/self": [("Content-Security-Policy", "default-src *; frame-ancestors 'self'")],
+                     "/none": [("Content-Security-Policy", "frame-ancestors 'none'")],
+                     "/us": [("X-Frame-Options", "DENY"), ("Content-Security-Policy", f"frame-ancestors 'self' {me}")],
+                     "/anyport": [("Content-Security-Policy", "frame-ancestors http://127.0.0.1:*")],
+                     "/https": [("Content-Security-Policy", "frame-ancestors https:")],
+                     "/two": [("Content-Security-Policy", "frame-ancestors *"), ("Content-Security-Policy", "frame-ancestors 'none'")],
+                     "/file": [("Location", "file:///etc/passwd")], "/tologin": [("Location", "/deny")]}.get(self.path, []):
+            self.send_header(k, v)
+        self.end_headers()
+
+    do_HEAD = do_GET
+
+
+srv, port = start(18900 + os.getpid() % 900)
+try:
+    tok = json.loads(req("GET", "/api/whoami", X_Team_Kit_Plugin="1")[2])["token"]
+    listening()
+    need(pane() is None, "a new session shows something")
+    need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")
+
+    # content
+    a = tool(html="<b>hi</b>", title="T")
+    p = a["pane"]
+    need(a["ok"] and p["kind"] == "html" and p["url"] == f"/pane/{p['key']}/" and len(p["key"]) >= 30 and p["title"] == "T" and p["state"] == "open", f"html: {a}")
+    need(a["openedTab"] is False and a["tabs"] == ["127.0.0.1"], f"tabs: {a}")
+    st, h, b = req("GET", p["url"])
+    need(st == 200 and b"<b>hi</b>" in b and b"<!doctype html>" in b, "html fragment not served")
+    csp = h["Content-Security-Policy"]
+    need(csp.startswith("sandbox ") and "same-origin" not in csp and "top-navigation" not in csp and "escape" not in csp, f"CSP {csp}")
+    need(h["X-Content-Type-Options"] == "nosniff" and h["Referrer-Policy"] == "no-referrer" and h["Access-Control-Allow-Origin"] is None, "headers of /pane/")
+    need(until(lambda: events[-1] and events[-1]["key"] == p["key"]), "no live event for a new pane")
+    p2 = tool(html="<b>2</b>")["pane"]
+    need(p2["key"] == p["key"] and p2["v"] > p["v"] and p2["rev"] > p["rev"], f"html again: {p2}")
+
+    # actions, width, the person's hand
+    r0 = pane()["rev"]
+    q = hand(action="minimise")["pane"]
+    need(q["state"] == "minimised" and q["rev"] == r0, f"by hand: {q}")
+    need(tool()["by"] == "person" and pane()["rev"] == r0, "asking must change nothing and tell who minimised")
+    q = hand(action="restore", width=35.5)["pane"]
+    need((q["width"], q["personWidth"], q["state"], q["rev"]) == (None, 35.5, "open", r0), f"width by hand: {q}")
+    q = tool(width=100)["pane"]
+    need((q["width"], q["personWidth"], q["rev"]) == (100, None, r0 + 1), f"width by tool: {q}")
+    q2 = tool(action="reload")["pane"]
+    need(q2["v"] == q["v"] + 1 and q2["key"] == q["key"], f"reload: {q2}")
+    for bad in (dict(width=10), dict(width=101), dict(width=True), dict(width="50"), dict(action="explode"), dict(url="http://a.b", html="x"),
+                dict(action="close", html="x"), dict(url="file:///etc/passwd"), dict(url="javascript:alert(1)"), dict(url="http://u:p@localhost/"),
+                dict(url=f"http://localhost:{port}/"), dict(url="http://[::1"), dict(file="rel.html"), dict(file=str(S / "app.js")),
+                dict(file=str(S / "none.html")), dict(file=str(S / "out.html")), dict(html=5)):
+        a = tool(**bad)
+        need(not a["ok"] and a["error"] and pane()["v"] == q2["v"], f"accepted {bad}: {a}")
+    for bad in (dict(html="x"), dict(file=str(S / "index.html")), dict(url="http://a.b"), dict(action="reload")):
+        need(not hand(**bad)["ok"], f"the page itself may not do {bad}")
+
+    # a file and what lies next to it
+    f = tool(file=str(S / "index.html"))
+    p = f["pane"]
+    need(p["title"] == "My & page" and p["key"] != p2["key"], f"file: {p}")
+    need(req("GET", f"/pane/{p2['key']}/")[0] == 404, "the old key still answers")
+    for path, want in {"": 200, "index.html": 200, "app.js": 200, "sub/a%20b.css": 200, "data.json": 200, "sub/": 404, "sub": 404, ".env": 404,
+                       "%2eenv": 404, "../outside/s.txt": 404, "%2e%2e/outside/s.txt": 404, "..%2foutside%2fs.txt": 404, "sub/../app.js": 404,
+                       "%2fetc%2fpasswd": 404, "/etc/passwd": 404, "link.txt": 404, "envlink.txt": 404, "dir/s.txt": 404, "pipe.txt": 404,
+                       "notes.sqlite": 404, "a%00.js": 404, "..%5coutside%5cs.txt": 404, "none.js": 404}.items():
+        st, h, b = req("GET", f"/pane/{p['key']}/{path}")
+        need(st == want and b"secret" not in b, f"/pane/<key>/{path}: {st}, want {want}")
+        need(st != 200 or h["Content-Security-Policy"] == csp, f"/pane/<key>/{path}: no sandbox")
+        need(h["Access-Control-Allow-Origin"] == ("null" if st == 200 and path.endswith(("js", "css")) else None), f"/pane/<key>/{path}: CORS")
+    need(req("GET", "/pane/" + "A" * 32 + "/")[0] == 404 and req("GET", "/pane//")[0] == 404, "a wrong key answers")
+    for name in ("index.html", "app.js"):  # a saved file, the page and an asset it loaded
+        v = pane()["v"]
+        (S / (name + ".new")).write_text((S / name).read_text() + " ")
+        os.replace(S / (name + ".new"), S / name)
+        need(until(lambda: events[-1]["v"] == v + 1), f"saving {name}: no event with a new v")
+
+    # what a shown page could try against the API
+    for path in ("/", f"/api/pane?id={sid}", f"/api/session?id={sid}", "/api/whoami"):
+        for hd in ({"Origin": "null"}, {"Origin": "http://127.0.0.1:1"}, {"Origin": "https://evil.example"}):
+            st, h, b = req("GET", path, **hd)
+            need(st == 403 and tok.encode() not in b, f"GET {path} with {hd}: {st}")
+    for site in ("cross-site", "same-site"):
+        need(req("GET", f"/api/session?id={sid}", Sec_Fetch_Site=site)[0] == 403, f"/api with Sec-Fetch-Site {site}")
+    need(req("GET", f"/api/pane?id={sid}", Sec_Fetch_Site="same-origin", Origin=f"http://127.0.0.1:{port}")[0] == 200, "the page's own request is refused")
+    need(req("GET", f"/api/pane?id={sid}", Host="evil.example")[0] == 403 and req("GET", p["url"], Host="evil.example")[0] == 403, "foreign Host")
+    need(req("POST", "/api/pane", {"id": sid, "action": "close"})[0] == 403, "POST without the token")
+    need(req("POST", "/api/pane", {"id": sid, "action": "close"}, X_Team_Kit_Token=tok, Origin="null")[0] == 403, "POST with Origin null")
+    need(req("POST", "/api/view", {"session": sid, "agent": "lead"}, Origin="null")[0] == 403, "POST /api/view with Origin null")
+    st, h, b = req("OPTIONS", "/api/pane", Origin="null", Access_Control_Request_Method="POST")
+    need(st >= 400 and h["Access-Control-Allow-Origin"] is None, "a preflight is answered")
+    for path in ("/", f"/api/pane?id={sid}", f"/api/session?id={sid}", "/api/whoami"):
+        need(not [k for k in req("GET", path)[1] if k.lower().startswith("access-control")], f"{path} sends CORS headers")
+    need(json.loads(req("GET", "/api/pane?id=other-session")[2]) == {"pane": None}, "another session sees this pane")
+
+    # view
+    for body, want in ((dict(view="overview"), {"view": "overview"}), (dict(agent="lead"), {"agent": "lead"}), (dict(agent="close", view="normal"), {"agent": None, "view": "normal"})):
+        need(json.loads(req("POST", "/api/view", {"session": sid, **body})[2])["ok"], f"view {body}")
+        v = json.loads(req("GET", f"/api/session?id={sid}")[2])["view"]
+        need({k: v[k] for k in v if k != "seq"} == want, f"view {body}: {v}")
+    need(not json.loads(req("POST", "/api/view", {"session": sid, "view": "x"})[2])["ok"], "an unknown view")
+
+    # a url: would it be framed? All at once would share one pane: one after another
+    app = http.server.ThreadingHTTPServer(("127.0.0.1", 0), App)
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    U = f"http://127.0.0.1:{app.server_port}"
+    for path, want in {"/ok": False, "/deny": True, "/same": True, "/nohead": True, "/self": True, "/none": True, "/us": False, "/anyport": False,
+                       "/https": True, "/two": True, "/tologin": True, "/file": None, "/slow": None}.items():
+        t = time.time()
+        q = tool(url=U + path)["pane"]
+        need(q["blocked"] is want and (want is False or q["why"]) and time.time() - t < 3, f"{path}: blocked {q['blocked']} ({q['why']}), {time.time() - t:.1f} s")
+        need(q["kind"] == "url" and q["url"] == U + path, f"{path}: {q}")
+    need(tool(url="http://127.0.0.1:9/")["pane"]["blocked"] is None, "a dead port")
+    need(all(c is None for _, _, c in App.seen), "cookies sent")
+    a = tool(url=U.replace("127.0.0.1", "localhost") + "/ok")
+    need(a["link"].startswith("http://localhost:") and a["pane"]["blocked"] is False, f"link for a localhost app: {a['link']}")
+
+    # a restart keeps it, also when killed
+    before = tool(file=str(S / "index.html"), width=60)["pane"]
+    need((T / "home/.cache/team-kit/panes" / f"{sid}.json").stat().st_mode & 0o077 == 0, "others can read the state file")
+    srv.send_signal(signal.SIGKILL); srv.wait()
+    srv, port = start(port)
+    need(req("GET", before["url"])[0] == 200, "the frame's address does not answer after a restart")
+    need(pane() == before, f"after a restart: {pane()} was {before}")
+    tok = json.loads(req("GET", "/api/whoami", X_Team_Kit_Plugin="1")[2])["token"]
+    listening()
+    hand(action="close")
+    need(pane() is None and req("GET", before["url"])[0] == 404 and until(lambda: events[-1] is None), "close")
+    a = tool()
+    need(a["ok"] and a["pane"] is None and a["closed"]["by"] == "person", f"asked after closing: {a}")
+    need(tool(html="x")["pane"]["rev"] > before["rev"], "rev fell after a close")
+finally:
+    srv.kill(); srv.wait(); tmp.cleanup()
+print("\n".join(fails) if fails else f"{n} side window checks")
+sys.exit(bool(fails))

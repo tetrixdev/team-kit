@@ -3,6 +3,7 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 // 1. Adds the lead instructions (lead.md) to the end of the main session's system prompt.
 // 2. /team-chart starts the org chart page (orgchart.py) for this session and gives its link.
 // 3. The show_in_chart tool lets Claude choose what the open page shows.
+//    show_page puts a web page or the AI's own HTML in the page's side window.
 // 4. Team tweaks: lead.md and <role>.md in ~/.claude/team-kit/ (personal) and
 //    <project>/.claude/team-kit/ (project) are added to the lead's system prompt and
 //    to each team-kit helper's task (lead: at a session's start; role: at each helper's start).
@@ -353,6 +354,36 @@ async function resourcesCli($: Engine, mode: string, input?: unknown, timeoutMs 
   }
 }
 
+type PageCall = { url?: string; file?: string; html?: string; title?: string; action?: string; width?: number }
+type PageAnswer = {
+  ok?: boolean; error?: string; link?: string; file?: string | null; by?: string; tabs?: string[]; openedTab?: boolean
+  closed?: { title: string; by: string } | null
+  pane?: {
+    kind: 'url' | 'html'; url: string; title: string; blocked: boolean | null; why: string | null
+    state: 'open' | 'minimised'; width: number | null; personWidth: number | null
+  } | null
+}
+
+// What show_page answers: what is shown, how, and what stands in the way.
+function pageText(a: PageAnswer): string {
+  const p = a.pane
+  if (!p) {
+    return `The side window shows nothing${a.closed ? ` ("${a.closed.title}" was closed by ${a.closed.by === 'person' ? 'the person' : 'you'})` : ''}. Page: ${a.link}`
+  }
+  const what = p.kind === 'url' ? p.url : a.file ?? 'your HTML'
+  const width = p.personWidth !== null ? `${p.personWidth}% wide (set by the person)` : p.width !== null ? `${p.width}% wide` : "width as the person's browser has it"
+  const out = [`Side window: "${p.title}" (${what}), ${p.state}${a.by === 'person' ? ' by the person' : ''}, ${width}. Page: ${a.link}`]
+  if (p.blocked) out.push(`The site refuses to be shown inside another page (${p.why}), so the window stays empty: give the person the address to open in a tab of its own.`)
+  else if (p.blocked === null) out.push(`Could not check whether the site can be shown in a window: ${p.why}.`)
+  const host = new URL(a.link ?? 'http://127.0.0.1').hostname
+  const tabs = a.tabs ?? []
+  if (!tabs.length) out.push(a.openedTab ? 'The page was just opened in their browser.' : 'No browser tab shows the page now: give the person the link.')
+  else if (p.kind === 'url' && ['localhost', '127.0.0.1'].includes(new URL(p.url).hostname) && !tabs.includes(host)) {
+    out.push(`The person's tab is open under ${tabs.join(', ')}, the app under ${host}: for the app's login to work in the window, they open the link above instead.`)
+  }
+  return out.join('\n')
+}
+
 type Candidate = {
   host: string; via: string[]; os?: string; online?: boolean; already?: string
   ssh?: { ok: boolean; user?: string; uname?: string; nvidia?: boolean; target?: string; error?: string; tried?: string[] }
@@ -458,11 +489,47 @@ export const register: Register = (on) => {
         "Choose which conversation the team org chart page (a timeline of the team) shows in its drawer, next to " +
         "the timeline: 'lead' for the main conversation, 'call' for the voice call, a role ('builder', 'breaker', ...: " +
         "its most recent helper), a helper's id or words from its task, or 'close' to close the drawer. Starts the page " +
-        'if it is not running and returns its link. Use when the person asks to see or look at an agent, a chat or the chart.',
+        'if it is not running and returns its link. Use when the person asks to see or look at an agent, a chat or the chart. ' +
+        "view switches the page between the 'normal' timeline and the 'overview' of the whole day; given alone, the open " +
+        'conversation stays as it is. Give agent, view or both.',
       inputSchema: {
         type: 'object',
-        properties: { agent: { type: 'string', description: "'lead', 'close', a role, a helper id, or words from its task" } },
-        required: ['agent'],
+        properties: {
+          agent: { type: 'string', description: "'lead', 'close', a role, a helper id, or words from its task" },
+          view: { type: 'string', enum: ['normal', 'overview'], description: 'Which view of the timeline to show' },
+        },
+      },
+      isDeferred: false,
+      isConcurrencySafe: true,
+    })
+    await $.tool.register({
+      name: 'show_page',
+      title: 'Show a page beside the chat',
+      description:
+        "Shows the person a web page, or any HTML you make yourself, in a window on the team org chart page, beside the chat and the agents' " +
+        'timeline. Use it whenever seeing beats reading: the app being worked on, a mock-up, a chart, a comparison, a small interactive tool; ' +
+        'and when the person asks to show, hide, widen, reload or close that window. Give exactly one of url, file or html. ' +
+        'Starts the page if it is not running and returns its link. ' +
+        'url: http or https. Many public sites refuse to be shown inside another page (the answer says so when their headers show it: then ' +
+        'give the person the link instead). A local app usually works, with its login, when the org chart page is open under the same host name as the app: ' +
+        '127.0.0.1 and localhost count as different, so use the name the person signs in on, and pass on the link the answer gives. ' +
+        'file: the absolute path of an .html file; scripts, styles, images and fonts next to it load too, and the window reloads each time ' +
+        'one of them is saved, so prefer it for anything you will keep changing. ' +
+        'html: a full document or a fragment. Your HTML may run scripts and load from the web, but it is sandboxed: no cookies, no local storage, ' +
+        'no access to the org chart page, and fetch() of a file next to it fails (put data in the page or in a .js file). ' +
+        "action: 'show' (default), 'minimise', 'restore', 'reload' or 'close'; without url, file or html, an action, width or title applies to what is " +
+        'already shown. width: percent of the space beside the chat, 20-100; 100 takes the place of the timeline. ' +
+        'Without arguments it changes nothing and tells what is shown now, including what the person changed by hand.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'http:// or https:// address to show' },
+          file: { type: 'string', description: 'Absolute path of an .html file to show' },
+          html: { type: 'string', description: 'A full HTML document or a fragment to show' },
+          title: { type: 'string', description: "Short name on the window; default the page's own title" },
+          action: { type: 'string', enum: ['show', 'minimise', 'restore', 'reload', 'close'] },
+          width: { type: 'number', minimum: 20, maximum: 100, description: 'Percent of the space beside the chat; 100 = in place of the timeline' },
+        },
       },
       isDeferred: false,
       isConcurrencySafe: true,
@@ -648,18 +715,39 @@ export const register: Register = (on) => {
   })
 
   on('tool.run', { tool: 'mcp__team-kit__show_in_chart' }, async ($, e) => {
-    const agent = String((e as unknown as { agent?: unknown }).agent ?? '')
+    const { agent = '', view } = e as unknown as { agent?: string; view?: string }
+    if (!agent && !view) return { deny: 'Give agent, view or both.' }
     const url = await ensureChart($)
     if (!url) return { deny: 'The org chart could not start (is python3 installed?).' }
     const env = await $.process.hookEnv()
     const res = await $.http.fetch(new URL('/api/view', url).toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agent, session: env.CLAUDE_CODE_SESSION_ID }),
+      body: JSON.stringify({ agent, view, session: env.CLAUDE_CODE_SESSION_ID }),
     })
     let answer: { ok?: boolean; showing?: string; error?: string } = {}
     try { answer = JSON.parse(res.text) } catch { /* left empty */ }
     if (!answer.ok) return { deny: answer.error ?? `The org chart answered ${res.status}.` }
     return { result: `The org chart now shows ${answer.showing}. Page: ${url}` }
+  })
+
+  on('tool.run', { tool: 'mcp__team-kit__show_page' }, async ($, e) => {
+    const { url, file, html, title, action, width } = e as unknown as PageCall
+    const chart = await ensureChart($)
+    if (!chart) return { deny: 'The org chart could not start (is python3 installed?).' }
+    const origin = new URL(chart).origin
+    const w = await whoami($, origin)
+    if (!w?.token) return { deny: 'The org chart did not answer.' }
+    const env = await $.process.hookEnv()
+    const res = await $.http.fetch(`${origin}/api/pane`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token, 'X-Team-Kit-Plugin': '1' },
+      body: JSON.stringify({ id: env.CLAUDE_CODE_SESSION_ID, url, file, html, title, action, width }),
+      timeoutMs: 25000, // a first call may open the browser
+    })
+    let answer: PageAnswer = {}
+    try { answer = JSON.parse(res.text) } catch { /* left empty */ }
+    if (!answer.ok) return { deny: `show_page: ${answer.error ?? `the org chart answered ${res.status}`}.` }
+    return { result: pageText(answer) }
   })
 }

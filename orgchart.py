@@ -10,7 +10,7 @@ Serves on 127.0.0.1 only. Uses the Python standard library alone.
 import json, sys, os, time, re, glob, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs, urlencode
+from urllib.parse import urlparse, parse_qs, urlencode, unquote
 
 HOME = Path.home()
 PROJECTS = Path(os.environ.get("TEAM_CHART_PROJECTS") or HOME / ".claude" / "projects")  # override: to look at a copied session
@@ -2696,13 +2696,14 @@ PORT = None  # the port this server listens on, set at start
 TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events
 
 
-def open_page(sid, panel=None):
+def open_page(sid, panel=None, view=None, host="127.0.0.1"):
     """Opens the page in the person's default browser when no tab shows this session; at most once per 30 s."""
     with TABS["lock"]:
         if SEEN.get(sid, 0) > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
         TABS["opened_at"] = time.time()
-    url = f"http://127.0.0.1:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=setup" if panel == "setup" else "")
+    url = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=setup" if panel == "setup" else "") \
+        + (f"&view={view}" if view in ("normal", "overview") else "")
     try:
         wsl = "microsoft" in Path("/proc/version").read_text().lower()
     except OSError:
@@ -2718,9 +2719,10 @@ def open_page(sid, panel=None):
         return True
     except (OSError, subprocess.SubprocessError):
         return False
-VIEWS = {}  # session id -> {"agent", "seq"}: what that session's page tabs should show; set by POST /api/view
+VIEWS = {}  # session id -> {"seq", "agent"?, "view"?} (left out = leave as it is): what that session's page tabs should show; set by POST /api/view
 # Screenshots the page takes of itself, per session: only a tab showing that session is asked.
 SNAP = {"seqs": {}, "done": threading.Condition(), "file": None, "size": None}
+TAB_HOSTS = {}  # (session id, host name in the address bar) -> number of those tabs
 SEEN = {}  # session id -> number of page tabs showing it (connected to /api/events)
 STARTED = time.time()  # tabs reconnect in the first seconds after a (re)start
 SHOTS = HOME / ".cache" / "team-kit" / "shots"
@@ -2749,6 +2751,292 @@ def resolve_view(sid, want):
         if w in (h["description"] or "").lower() or w in h["type"].lower():
             return h["id"], h["description"] or h["type"]
     raise LookupError(f"no helper matches '{want}'; helpers: " + ", ".join(f"{h['type']} ({h['description']})" for h in hs))
+
+
+# ---- The side window (the "pane"): a web page or the AI's own HTML beside the timeline ----
+# The show_page tool sets it with POST /api/pane, the page shows it in a frame, and the person can
+# minimise, resize or close it by hand. One pane per session, in a file of its own, so it survives
+# a restart and any server that is asked about this session says the same.
+#
+# HTML is served under /pane/<key>/ with a CSP sandbox (no allow-same-origin): it runs in an origin
+# of its own, also when opened directly, so it can't read /api/* or the write token.
+
+PANE_DIR = HOME / ".cache" / "team-kit" / "panes"
+PANE_HTML_MAX = 8 * 1024 * 1024
+PANE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals"
+PANES = {}  # session id -> {"stamp": the state file's mtime, "rev", "pane", "closed"}; see pane_load
+PANE_WATCH = {}  # pane key -> {path: mtime_ns} of its html file and of the assets the page asked for
+PANE_LOCK = threading.RLock()
+PANE_TYPES = {  # what a web page is made of; any other file next to it is not served
+    ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
+    ".json": "application/json", ".map": "application/json", ".wasm": "application/wasm", ".txt": "text/plain", ".csv": "text/csv",
+    ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".bmp": "image/bmp",
+    ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".mp4": "video/mp4", ".webm": "video/webm",
+}
+# Module scripts, fonts and wasm load only with a CORS header, since the sandboxed page's origin is
+# opaque ("null"). Only for these: a page shown from a folder must not read the data files beside it.
+PANE_CORS = {".js", ".mjs", ".css", ".wasm", ".woff2", ".woff", ".ttf", ".otf"}
+
+
+class PaneError(Exception):
+    pass
+
+
+def pane_file(sid):
+    return PANE_DIR / (re.sub(r"[^A-Za-z0-9_-]", "", sid) + ".json")
+
+
+def pane_load(sid):
+    """The session's pane state, read again when its file changed (another server may have written it)."""
+    try:
+        stamp = pane_file(sid).stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    st = PANES.get(sid)
+    if st and st["stamp"] == stamp:
+        return st
+    try:
+        d = json.loads(pane_file(sid).read_text(encoding="utf-8")) if stamp else {}
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    st = PANES[sid] = {"stamp": stamp, "rev": int(d.get("rev") or 0), "pane": d.get("pane") or None, "closed": d.get("closed")}
+    return st
+
+
+def pane_save(sid, st):
+    f = pane_file(sid)
+    try:
+        PANE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for old in PANE_DIR.glob("*.json"):
+            if time.time() - old.stat().st_mtime > 30 * 86400:
+                old.unlink()
+        fd, tmp = tempfile.mkstemp(prefix=".pane.", suffix=".tmp", dir=PANE_DIR)  # mkstemp: readable by its owner only
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({k: st[k] for k in ("rev", "pane", "closed")}, fh, ensure_ascii=False)
+        os.replace(tmp, f)
+        st["stamp"] = f.stat().st_mtime_ns
+    except OSError as err:  # it still works until a restart
+        print(f"pane: not saved: {err}", flush=True)
+
+
+def pane_view(sid):
+    """What GET /api/pane and the `pane` event say. Also notices a saved file: v goes up."""
+    with PANE_LOCK:
+        st = pane_load(sid)
+        p = st["pane"]
+        if not p:
+            return {"pane": None}
+        if p.get("file"):
+            seen = PANE_WATCH.setdefault(p["key"], {p["file"]: p["mtime"]})
+            changed = False
+            for path, was in list(seen.items()):
+                try:
+                    now = os.stat(path).st_mtime_ns
+                except OSError:  # being replaced by an editor, or gone: keep what is shown
+                    continue
+                if now != was:
+                    seen[path], changed = now, True
+            if changed:
+                p["mtime"], p["v"] = seen[p["file"]], p["v"] + 1
+                pane_save(sid, st)
+        out = {k: p.get(k) for k in ("key", "kind", "url", "title", "v", "at", "blocked", "why", "state", "width", "personWidth")}
+        return {"pane": {**out, "rev": st["rev"]}}
+
+
+def frame_ancestor_ok(src, page, url):
+    """Whether one frame-ancestors source lets `page` (an org chart origin, http://host:port) frame `url`."""
+    s, pg, target = src.lower(), urlparse(page), urlparse(url)
+    if s == "*":
+        return True
+    if s == "'self'":
+        return (pg.scheme, pg.netloc) == (target.scheme, target.netloc.lower())
+    if re.fullmatch(r"[a-z][a-z0-9+.-]*:", s):
+        return s == pg.scheme + ":"
+    m = re.fullmatch(r"(?:([a-z][a-z0-9+.-]*)://)?(\*|(?:\*\.)?[^:/*]+)(?::(\d+|\*))?(?:/.*)?", s)
+    if not m or (m[1] or target.scheme) != pg.scheme:
+        return False
+    host_ok = m[2] in ("*", pg.hostname) or (m[2].startswith("*.") and (pg.hostname or "").endswith(m[2][1:]))
+    return host_ok and (m[3] == "*" or int(m[3] or 80) == (pg.port or 80))
+
+
+def frame_refusal(headers, url, page):
+    """Why a browser would not show `url` in a frame on `page`; None when it would."""
+    lists = [d.split()[1:] for h in headers.get_all("Content-Security-Policy") or [] for policy in h.split(",")
+             for d in policy.split(";") if d.split()[:1] and d.split()[0].lower() == "frame-ancestors"]
+    if lists:  # with frame-ancestors, browsers ignore X-Frame-Options
+        bad = next((a for a in lists if not any(frame_ancestor_ok(s, page, url) for s in a)), None)
+        return None if bad is None else "its Content-Security-Policy allows framing only by: " + (" ".join(bad)[:120] or "nobody")
+    xfo = {v.strip().upper() for h in headers.get_all("X-Frame-Options") or [] for v in h.split(",")}
+    hit = next((v for v in ("DENY", "SAMEORIGIN") if v in xfo), None)
+    return f"it sends X-Frame-Options: {hit}" if hit else None
+
+
+def frame_check(url, page):
+    """(blocked, why) from the headers of `url`: True/False, or None when it can't be told within
+    2 seconds. No cookies, http and https only (also after a redirect), the body is never read."""
+    from urllib.request import (OpenerDirector, Request, ProxyHandler, HTTPHandler, HTTPSHandler,
+                                HTTPRedirectHandler, HTTPDefaultErrorHandler, HTTPErrorProcessor)
+    from urllib.error import HTTPError
+    box, end = [], time.time() + 2
+
+    class Redirect(HTTPRedirectHandler):
+        max_redirections = 5
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if urlparse(newurl).scheme not in ("http", "https") or time.time() > end:
+                return None
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    def look():
+        op = OpenerDirector()  # not build_opener: that one also opens file: and ftp:
+        for h in (ProxyHandler(), HTTPHandler(), HTTPSHandler(), Redirect(), HTTPDefaultErrorHandler(), HTTPErrorProcessor()):
+            op.add_handler(h)
+        for method in ("HEAD", "GET"):  # some servers answer HEAD with an error
+            left = end - time.time()
+            if left <= 0:
+                return
+            try:
+                r = op.open(Request(url, method=method, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"}), timeout=left)
+            except HTTPError as err:
+                r = err
+            except Exception as err:
+                box[:] = [(None, f"no answer: {str(getattr(err, 'reason', err))[:120]}")]
+                return
+            with r:
+                if r.status >= 400 and method == "HEAD":
+                    continue
+                if 300 <= r.status < 400:  # a redirect it may not follow
+                    box[:] = [(None, "it redirects somewhere this check does not follow")]
+                    return
+                why = frame_refusal(r.headers, r.url or url, page)
+                box[:] = [(bool(why), why)]
+                return
+
+    t = threading.Thread(target=look, daemon=True)
+    t.start()
+    t.join(2.2)  # the timeout above counts per read: this is the limit for all of it
+    return box[0] if box else (None, "no answer within 2 seconds")
+
+
+def pane_source(body):
+    """The new pane's content from a tool call: exactly one of url, file and html."""
+    given = [k for k in ("url", "file", "html") if body.get(k) not in (None, "")]
+    if len(given) != 1:
+        raise PaneError("give exactly one of url, file and html")
+    kind, val = given[0], body[given[0]]
+    if not isinstance(val, str):
+        raise PaneError(f"{kind} must be text")
+    if kind == "url":
+        val = val.strip()
+        try:
+            u = urlparse(val)
+            host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+        except ValueError:
+            raise PaneError("that url is not valid")
+        if u.scheme not in ("http", "https") or not host or re.search(r"[\s\x00-\x1f\\]", val):
+            raise PaneError("url must be a full http:// or https:// address")
+        if "@" in u.netloc:
+            raise PaneError("url must not hold a user name or password: browsers refuse those in a frame")
+        if host in ("127.0.0.1", "localhost") and port == PORT:
+            raise PaneError("that is the org chart page itself")
+        page = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{PORT}"
+        blocked, why = frame_check(val, page)
+        return {"kind": "url", "url": val, "title": host + (f":{u.port}" if u.port else ""), "blocked": blocked, "why": why}
+    if kind == "html":
+        if len(val.encode("utf-8", "replace")) > PANE_HTML_MAX:
+            raise PaneError("html is over 8 MB; write it to a file and give `file`")
+        text, out = val, {"kind": "html", "html": val, "title": "Page"}
+    else:
+        f = Path(val)
+        if not f.is_absolute():
+            raise PaneError("file must be an absolute path")
+        if f.suffix.lower() not in (".html", ".htm"):
+            raise PaneError("file must be an .html file")
+        try:
+            root, real = f.parent.resolve(strict=True), f.resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            raise PaneError(f"no such file: {val}")
+        if not real.is_file():
+            raise PaneError(f"not a file: {val}")
+        if pane_asset(root, f.name) != real:
+            raise PaneError("that file is hidden or a link to another folder; give its real path")
+        mtime = real.stat().st_mtime_ns
+        with real.open("rb") as fh:
+            text = fh.read(65536).decode("utf-8", "replace")
+        out = {"kind": "html", "file": str(real), "root": str(root), "mtime": mtime, "title": f.name}
+    m = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
+    if m and m[1].strip():
+        import html as htmllib
+        out["title"] = " ".join(htmllib.unescape(m[1]).split())
+    return {**out, "blocked": False, "why": None}
+
+
+def pane_asset(root, rel):
+    """The real path of `rel` inside `root`; None for anything hidden, outside it (.., links) or not a web file."""
+    parts = rel.split("/")
+    if any(not s or s.startswith(".") or "\\" in s or "\0" in s for s in parts):
+        return None
+    try:
+        real = Path(root, *parts).resolve(strict=True)
+        inside = real.relative_to(root)  # after following links
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if any(s.startswith(".") for s in inside.parts) or not real.is_file() or real.suffix.lower() not in PANE_TYPES:
+        return None
+    return real
+
+
+def pane_act(sid, body, tool):
+    """POST /api/pane. tool: the show_page call (may set content and reload, raises rev); else the person's hand."""
+    action, width = body.get("action"), body.get("width")
+    if action not in (None, "", "show", "minimise", "restore", "reload", "close"):
+        raise PaneError(f"unknown action '{action}': show, minimise, restore, reload or close")
+    if width is not None and (isinstance(width, bool) or not isinstance(width, (int, float)) or not 20 <= width <= 100):
+        raise PaneError("width must be a number from 20 to 100 (percent of the space beside the chat)")
+    has = any(body.get(k) not in (None, "") for k in ("url", "file", "html"))
+    if not tool and (has or action in ("show", "reload")):
+        raise PaneError("only the show_page tool can do that")
+    if has and action not in (None, "", "show"):
+        raise PaneError(f"'{action}' applies to what is already shown; leave url, file and html out")
+    if tool and not has and not action and width is None and not body.get("title"):
+        return  # only asking
+    new = pane_source(body) if has else None  # outside the lock: it may take 2 seconds
+    title = " ".join(str(body.get("title") or "").split())[:200]
+    with PANE_LOCK:
+        st = pane_load(sid)
+        p = st["pane"]
+        if new:
+            same = p and new["kind"] == p["kind"] and all(new.get(k) == p.get(k) for k in (("url",) if new["kind"] == "url" else ("file",)))
+            if not same:  # another page: a new address, and the old one stops answering
+                PANE_WATCH.pop((p or {}).get("key"), None)
+            key = p["key"] if same else secrets.token_urlsafe(24)
+            p = st["pane"] = {**new, "title": title or new["title"][:200], "key": key, "v": p["v"] + 1 if same else 1, "at": time.time(),
+                              "state": "open", "width": p["width"] if p else None, "personWidth": p.get("personWidth") if p else None, "by": "tool"}
+            if new["kind"] == "html":
+                p["url"] = f"/pane/{key}/"
+                if p.get("file"):
+                    PANE_WATCH.setdefault(key, {})[p["file"]] = p["mtime"]
+        elif not p:
+            if action == "close":
+                return
+            raise PaneError("nothing is shown; give a url, file or html")
+        elif title:
+            p["title"] = title
+        if action == "close":
+            PANE_WATCH.pop(p["key"], None)
+            st["pane"], st["closed"] = None, {"title": p["title"], "at": time.time(), "by": "tool" if tool else "person"}
+        elif action in ("minimise", "restore", "show"):
+            p["state"], p["by"] = "minimised" if action == "minimise" else "open", "tool" if tool else "person"
+        elif action == "reload":
+            p["v"] += 1
+        if width is not None and st["pane"]:
+            p["width"], p["personWidth"] = (width, None) if tool else (None, width)
+        if tool:
+            st["rev"] += 1
+        pane_save(sid, st)
 
 
 class H(BaseHTTPRequestHandler):
@@ -2782,6 +3070,112 @@ class H(BaseHTTPRequestHandler):
             return (self.headers.get("Tailscale-User-Login") or "") == REMOTE["owner"]
         return False
 
+    def own_page(self):
+        """Not a request made by another origin: a page in the side window (Origin: null), another
+        site, or an app on another port of this machine. Browsers add these headers themselves; the
+        plugin and curl send neither. No answer has a CORS header, so none could be read anyway."""
+        origin = self.headers.get("Origin")
+        host = (self.headers.get("Host") or "").strip().lower()
+        if origin is not None and origin.lower() not in (f"http://{host}", f"https://{host}"):
+            return False
+        return (self.headers.get("Sec-Fetch-Site") or "none") in ("same-origin", "none") or not self.path.startswith("/api/")
+
+    def pane_page(self, path):
+        """/pane/<key>/...: the shown HTML, or a file from its own folder, sandboxed into an origin of its own."""
+        m = re.fullmatch(r"/pane/([A-Za-z0-9_-]{20,})/(.*)", path, re.S)
+        with PANE_LOCK:
+            p = next((st["pane"] for st in PANES.values() if m and st["pane"] and st["pane"]["kind"] == "html"
+                      and secrets.compare_digest(st["pane"]["key"], m[1])), None)
+            p = dict(p) if p else None
+        if not p:
+            return self.send_error(404)
+        rel, ext, file = unquote(m[2]), ".html", None
+        if not p.get("file"):
+            if rel:
+                return self.send_error(404)
+            body = p["html"]
+            if not re.match(r"\s*(<!--.*?-->\s*)*<(!doctype|html)\b", body, re.S | re.I):  # a fragment
+                body = ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                        '<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:16px}</style></head><body>\n' + body + "\n</body></html>")
+            body = body.encode("utf-8", "replace")
+            size = len(body)
+        else:
+            real = pane_asset(Path(p["root"]), rel) if rel else Path(p["file"])
+            try:
+                if not real:
+                    raise OSError
+                ext, file = real.suffix.lower(), os.fdopen(os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+            except OSError:
+                return self.send_error(404)
+            st = os.fstat(file.fileno())
+            size = st.st_size
+            with PANE_LOCK:  # saving this file from now on reloads the frame
+                seen = PANE_WATCH.get(p["key"])
+                if seen is not None and len(seen) < 200:
+                    seen.setdefault(str(real), st.st_mtime_ns)
+        ctype = PANE_TYPES[ext]
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Security-Policy", PANE_CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")  # the address holds the key
+            self.send_header("Cache-Control", "no-store")
+            if ext in PANE_CORS:
+                self.send_header("Access-Control-Allow-Origin", "null")
+            self.end_headers()
+            if file:
+                left = size  # never more than announced, if the file grows meanwhile
+                while left > 0 and (chunk := file.read(min(left, 1 << 18))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+                self.close_connection = True
+            else:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            if file:
+                file.close()
+
+    def pane_post(self):
+        if not self.token_ok():
+            return self.send_error(403)
+        tool = self.headers.get("X-Team-Kit-Plugin") == "1"  # the show_page tool; without it, the person's hand on the page
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= n <= (4 * PANE_HTML_MAX if tool else 4096):
+                return self.send({"ok": False, "error": "too big"})
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.send({"ok": False, "error": "bad request"})
+        s = find_session(str(body.get("id") or DEFAULT))
+        if not s:
+            return self.send({"ok": False, "error": "unknown session"})
+        sid = s["id"]
+        try:
+            pane_act(sid, body, tool)
+        except PaneError as err:
+            return self.send({"ok": False, "error": str(err)})
+        out = {"ok": True, **pane_view(sid)}
+        if not tool:
+            return self.send(out)
+        with PANE_LOCK:
+            st = pane_load(sid)
+            p = st["pane"] or {}
+            out.update(file=p.get("file"), by=p.get("by"), closed=st["closed"])
+        # The browser keeps an app's login in the frame only when the page's host name is the app's.
+        host = "localhost" if p.get("kind") == "url" and urlparse(p["url"]).hostname == "localhost" else "127.0.0.1"
+        shows = any(body.get(k) for k in ("url", "file", "html")) or body.get("action") in ("show", "restore")
+        out["openedTab"] = open_page(sid, host=host) if shows else False
+        with TABS["lock"]:
+            out["tabs"] = sorted(h for (i, h), n in TAB_HOSTS.items() if i == sid and n > 0)
+        out["link"] = f"http://{host}:{PORT}/?id={sid}"
+        self.send(out)
+
     def token_ok(self):
         return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
 
@@ -2791,6 +3185,10 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if not self.local_host():
+            return self.send_error(403)
+        if u.path.startswith("/pane/"):
+            return self.pane_page(u.path)
+        if not self.own_page():
             return self.send_error(403)
         if u.path == "/":
             self.send(PAGE.read_bytes().replace(b"{{TOKEN}}", TOKEN.encode()), "text/html")
@@ -2835,6 +3233,9 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             self.wfile.write(body)
+        elif u.path == "/api/pane":
+            s = find_session(q.get("id") or DEFAULT)
+            self.send(pane_view(s["id"]) if s else {"pane": None})
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":
@@ -2886,10 +3287,12 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver, cssv, res_seq, use_seq = None, 0.0, None, None, None, None
+        last, beat, ver, cssv, res_seq, use_seq, pane = None, 0.0, None, None, None, None, None
+        at = (s["id"], (self.headers.get("Host") or "").lower().rpartition(":")[0])
         with TABS["lock"]:
             TABS["open"] += 1
             SEEN[s["id"]] = SEEN.get(s["id"], 0) + 1
+            TAB_HOSTS[at] = TAB_HOSTS.get(at, 0) + 1
         res_start()
         try:
             while True:
@@ -2899,6 +3302,9 @@ class H(BaseHTTPRequestHandler):
                 if USE["seq"] != use_seq and sid == DEFAULT:  # usage per agent: after each process sample
                     use_seq = USE["seq"]
                     self.wfile.write(b"event: usage\ndata: " + json.dumps(usage_view(sid)).encode() + b"\n\n"); self.wfile.flush()
+                if (now := pane_view(s["id"])) != pane:  # the side window: the data itself, once on connect too
+                    pane = now
+                    self.wfile.write(b"event: pane\ndata: " + json.dumps(pane).encode() + b"\n\n"); self.wfile.flush()
                 if version() != ver:
                     ver = version()
                     self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
@@ -2917,6 +3323,7 @@ class H(BaseHTTPRequestHandler):
             with TABS["lock"]:
                 TABS["open"] -= 1
                 SEEN[s["id"]] -= 1
+                TAB_HOSTS[at] -= 1
 
     def snap(self, sid):
         """Asks a page tab showing session sid for a picture of itself and waits for it: the saved file's path.
@@ -2965,6 +3372,10 @@ class H(BaseHTTPRequestHandler):
         # JSON only: a browser page elsewhere cannot send this without asking first.
         if "application/json" not in (self.headers.get("Content-Type") or "") or not self.local_host():
             return self.send_error(404)
+        if not self.own_page():
+            return self.send_error(403)
+        if u.path == "/api/pane":
+            return self.pane_post()
         if u.path == "/api/tweaks":
             if not self.token_ok():
                 return self.send_error(403)
@@ -3011,7 +3422,11 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            agent, label = resolve_view(body.get("session") or DEFAULT, body.get("agent"))
+            view, agent, label = body.get("view") or None, None, None
+            if view not in (None, "normal", "overview"):
+                raise LookupError("view must be 'normal' or 'overview'")
+            if body.get("agent") or not view:  # only a view: the open conversation stays as it is
+                agent, label = resolve_view(body.get("session") or DEFAULT, body.get("agent"))
         except LookupError as err:
             return self.send({"ok": False, "error": str(err)})
         except ValueError:
@@ -3020,8 +3435,9 @@ class H(BaseHTTPRequestHandler):
         if not s:
             return self.send({"ok": False, "error": "unknown session"})
         old = VIEWS.get(s["id"], {"seq": 0})
-        VIEWS[s["id"]] = {"agent": agent, "seq": old["seq"] + 1}
-        opened = open_page(s["id"], agent)
+        VIEWS[s["id"]] = {"seq": old["seq"] + 1, **({"agent": agent} if label else {}), **({"view": view} if view else {})}
+        label = " and ".join(x for x in (label, f"the {view} view" if view else None) if x)
+        opened = open_page(s["id"], agent, view)
         self.send({"ok": True, "showing": label, "openedTab": opened, "tabsOpen": SEEN.get(s["id"], 0)})
 
 
@@ -3102,6 +3518,7 @@ if __name__ == "__main__":
         hist_load()  # loaded by the sampler thread instead, /api/usage?hist=1 had none for a second
     except Exception:
         pass
+    pane_view(DEFAULT)  # so an open frame's address answers right after a restart
     res_start()  # resources and usage per agent are measured while the server runs, page open or not
     use_start()
 
