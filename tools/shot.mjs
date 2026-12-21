@@ -20,11 +20,16 @@
 // (about 0.2-0.3 s instead of 1.4 s). A reused tab is reloaded first when the page's code
 // changed (the server's version differs from the page's window.codeVersion) and is never reused
 // after --eval (that may have changed the page). Page errors are those since the tab's last load,
-// as a fresh load would report. The daemon quits after 30 minutes without a request.
+// as a fresh load would report. All worktrees with the same shot.mjs share one daemon, started
+// from the main checkout's copy, so it outlives a worktree. It quits after 10 minutes without a
+// request, or within 15 s when its own file is gone (worktree removed) or changed; it closes its
+// tabs, and the browser too when no other page is open in it.
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
 import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 
 const argv = process.argv.slice(2)
 const opt = { size: '1270x1100', quiet: 400, timeout: 30, port: 9333 }
@@ -39,7 +44,9 @@ const t0 = Date.now()
 const die = (m) => { console.error('shot: ' + m); process.exit(1) }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 const ME = fileURLToPath(import.meta.url)
-const SOCK = `${process.env.TMPDIR || '/tmp'}/team-kit-shotd-${opt.port}-${Math.floor(statSync(ME).mtimeMs)}.sock`
+const hashOf = (f) => { try { return createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 12) } catch { return '' } }
+const HASH = hashOf(ME)
+const SOCK = `${process.env.TMPDIR || '/tmp'}/team-kit-shotd-${opt.port}-${HASH}.sock`
 
 function findBrowser() {
   if (process.env.SHOT_BROWSER) return process.env.SHOT_BROWSER
@@ -184,9 +191,21 @@ function line(o, r, ms) {
 async function daemon() {
   const b = await browser()
   const tabs = new Map(), queues = new Map()
-  let idle
-  const bump = () => { clearTimeout(idle); idle = setTimeout(quit, 30 * 60 * 1000) }
-  const quit = () => { try { unlinkSync(SOCK) } catch {}; process.exit(0) }
+  let last = Date.now(), active = 0, quitting = false
+  const idleMs = Number(process.env.SHOT_IDLE_MS || 10 * 60 * 1000)
+  const quit = async () => {
+    if (quitting) return
+    quitting = true
+    try { unlinkSync(SOCK) } catch {}  // first: a request from now on starts a new daemon
+    setTimeout(() => process.exit(0), 3000)
+    try {
+      for (const t of tabs.values()) await b.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {})
+      const { targetInfos } = await b.send('Target.getTargets')
+      if (!targetInfos.some(t => t.type === 'page' && t.url !== 'about:blank')) await b.send('Browser.close')
+    } catch {}
+    process.exit(0)
+  }
+  setInterval(() => { if (!active && (Date.now() - last > idleMs || hashOf(ME) !== HASH)) quit() }, Math.min(15000, idleMs))
   b.ws.onclose = quit
   const run = async (o) => {
     const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`
@@ -232,7 +251,7 @@ async function daemon() {
     let buf = ''
     c.on('data', async (d) => {
       buf += d; if (!buf.includes('\n')) return
-      bump()
+      last = Date.now(); active++
       const o = JSON.parse(buf), t = Date.now(), key = `${o.size} ${o.url}`
       const prev = queues.get(key) || Promise.resolve()
       const limit = Math.max(1, Number(o.timeout || 30) - 1) * 1000
@@ -243,10 +262,12 @@ async function daemon() {
       })])
       const p = prev.then(timed).then(r => ({ ok: true, ...r, line: line(o, r, Date.now() - t) }), e => ({ ok: false, error: String(e.message || e) }))
       queues.set(key, p.catch(() => {}))
-      c.end(JSON.stringify(await p) + '\n')
+      const answer = await p
+      last = Date.now(); active--
+      c.end(JSON.stringify(answer) + '\n')
     })
     c.on('error', () => {})
-  }).listen(SOCK, bump)
+  }).listen(SOCK)
 }
 
 async function viaDaemon(o) {
@@ -258,7 +279,9 @@ async function viaDaemon(o) {
     c.on('error', rej)
   })
   try { return await ask() } catch {}
-  spawn(process.execPath, [ME, '--daemon', '--port', String(opt.port)], { detached: true, stdio: 'ignore' }).unref()
+  let main = ''  // the main checkout's copy, when it is the same file: that one outlives this worktree
+  try { main = join(dirname(execFileSync('git', ['-C', dirname(ME), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()), 'tools/shot.mjs') } catch {}
+  spawn(process.execPath, [main && hashOf(main) === HASH ? main : ME, '--daemon', '--port', String(opt.port)], { detached: true, stdio: 'ignore', cwd: '/' }).unref()
   for (let i = 0; i < 200; i++) { await sleep(50); if (existsSync(SOCK)) { try { return await ask() } catch {} } }
   throw new Error('the shot daemon did not start')
 }
