@@ -53,7 +53,7 @@ Each role is its own helper with its own context. The point is that no one judge
 
 | Role | Does | May never |
 |-|-|-|
-| **Lead** (the main chat) | agrees goals with the person, briefs helpers, passes findings on, checks claims on a saved version, decides what is next, reports | take a helper's number over unchecked; do the long work itself |
+| **Lead** (the main chat) | agrees goals with the person, briefs helpers, passes findings on, checks claims on a saved version, decides what is next, reports | take a helper's number over unchecked; do the work itself: no edits, not even a small one, and no long work either |
 | **Builder** | makes the thing better, up to ~50 tries per idea, writes down what was tried and why it stayed or went | change a test, a goal or a limit; open the hidden tests |
 | **Breaker** | finds where it fails, forms a hypothesis, says what would disprove it, owns the tests | change the product; write a test for one single failure |
 | **Critic** | looks at the result beside the real thing without knowing which is which; names the first thing that gives it away | see scores or the key beforehand; fix anything |
