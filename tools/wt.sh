@@ -1,0 +1,66 @@
+#!/bin/bash
+# tools/wt.sh: one git worktree per helper, so several Builders work at once without touching
+# each other's files, and the shared folder (the one the running plugin and the page on 8765 load
+# from) only ever changes by a fast-forward of checked commits.
+#
+#   tools/wt.sh new <name>          worktree ../team-kit-wt/<name> on branch wt/<name>, from main
+#   tools/wt.sh serve <name> [sid]  its own page server for a session (default: the newest), on a
+#                                   port of its own (8820-8899); prints the URL; live reload works there
+#   tools/wt.sh land <name>         rebase on origin/main, tools/check.sh, fast-forward main in the
+#                                   shared folder, push. One landing at a time (lock). Exit 0 = landed
+#   tools/wt.sh rm <name>           stop its server, remove the worktree and the branch (if landed)
+#   tools/wt.sh ls                  worktrees, branches, servers
+set -u
+ROOT=$(cd "$(git -C "$(dirname "$0")" rev-parse --git-common-dir)/.." && pwd)   # the shared folder
+WTROOT=${TK_WT_ROOT:-$(dirname "$ROOT")/team-kit-wt}
+cmd=${1:-ls}; name=${2:-}
+die() { echo "wt: $*" >&2; exit 1; }
+need() { [ -n "$name" ] || die "usage: tools/wt.sh $cmd <name>"; [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "name: a-z, 0-9, -"; }
+D=$WTROOT/$name
+
+case $cmd in
+new)
+  need; [ -e "$D" ] && die "$D exists"
+  git -C "$ROOT" fetch -q origin 2>/dev/null
+  git -C "$ROOT" worktree add -q "$D" -b "wt/$name" main || exit 1
+  echo "$D (branch wt/$name). Edit there; land with: tools/wt.sh land $name" ;;
+serve)
+  need; [ -d "$D" ] || die "no worktree $D"
+  sid=${3:-$(ls -t ~/.claude/projects/*/*.jsonl 2>/dev/null | head -1 | xargs -r basename | sed 's/\.jsonl$//')}
+  [ -n "$sid" ] || die "no session found"
+  if [ -f "$D/.wt-server" ] && read -r url pid _ < "$D/.wt-server" && kill -0 "$pid" 2>/dev/null; then echo "$url/?id=$sid"; exit 0; fi
+  port=$((8820 + $(printf '%s' "$name" | cksum | cut -d' ' -f1) % 80))
+  free() { python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1",int(sys.argv[1])))' "$1" 2>/dev/null; }
+  for i in $(seq 80); do free $port && break; port=$((8820 + (port - 8819) % 80)); done
+  log=$D/.wt-server.log
+  ( cd "$D" && exec setsid python3 -I orgchart.py "$sid" --port "$port" ) < /dev/null > "$log" 2>&1 &
+  pid=$!
+  for i in $(seq 100); do grep -q 'http://127.0.0.1:' "$log" && break; kill -0 $pid 2>/dev/null || break; sleep 0.05; done
+  url=$(grep -o 'http://127.0.0.1:[0-9]*' "$log" | head -1)
+  [ -n "$url" ] || die "server did not start: $(tail -3 "$log")"
+  echo "$url $pid $sid" > "$D/.wt-server"
+  echo "$url/?id=$sid" ;;
+land)
+  need; [ -d "$D" ] || die "no worktree $D"
+  [ -z "$(git -C "$D" status --porcelain --untracked-files=no)" ] || die "commit first (uncommitted changes in $D)"
+  exec 9> "$(git -C "$ROOT" rev-parse --git-common-dir)/team-kit-land.lock"
+  flock -w 120 9 || die "another landing holds the lock for 2 min"
+  t0=$(date +%s%N)
+  git -C "$D" fetch -q origin || die "fetch failed"
+  git -C "$D" rebase -q origin/main || die "rebase on origin/main stopped: resolve in $D (git -C $D status), then land again"
+  out=$("$D/tools/check.sh" "$D" 2>&1) || { echo "$out" | grep -v '^ *❯' | tail -8; die "check.sh failed; nothing landed"; }
+  git -C "$ROOT" merge -q --ff-only "wt/$name" 2>&1 || die "main in $ROOT cannot fast-forward (local commits there or a file in the way); nothing pushed"
+  git -C "$ROOT" push -q origin main || die "push failed (main in $ROOT is updated)"
+  printf 'landed wt/%s as %s in %.1fs\n' "$name" "$(git -C "$ROOT" log --oneline -1 | cut -c1-80)" "$(echo "($(date +%s%N)-$t0)/1000000000" | bc -l)" ;;
+rm)
+  need
+  if [ -f "$D/.wt-server" ]; then read -r _ pid _ < "$D/.wt-server"; kill "$pid" 2>/dev/null; fi
+  rm -f "$D/.wt-server" "$D/.wt-server.log"
+  git -C "$ROOT" worktree remove "$D" || exit 1
+  git -C "$ROOT" branch -d "wt/$name" 2>/dev/null || echo "branch wt/$name kept: not landed (git branch -D to drop it)" ;;
+ls)
+  git -C "$ROOT" worktree list
+  for f in "$WTROOT"/*/.wt-server; do [ -f "$f" ] || continue; read -r url pid sid < "$f"
+    kill -0 "$pid" 2>/dev/null && echo "server $(basename "$(dirname "$f")"): $url/?id=$sid (pid $pid)"; done ;;
+*) sed -n 2,15p "$0"; exit 2 ;;
+esac

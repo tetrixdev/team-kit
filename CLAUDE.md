@@ -1,8 +1,11 @@
 # Working on team-kit
 
-- After every edit: `tools/check.sh` (about 2 s). Before reporting a page change: `tools/check.sh --page` (about 7 s, with screenshots).
-- Screenshots: `node tools/shot.mjs` (about 2 s) or the `chart_screenshot` tool when the person's tab is open. Never headless Edge with `--virtual-time-budget`: the page's live connection keeps it running until the timeout.
-- Live tests: `claude -p --plugin-dir .` in the foreground with a timeout (about 14 s with one helper). Never a fixed `sleep`. Interactive tests: `tools/tui.sh`.
+- **Your own worktree, always.** `tools/wt.sh new <name>` (0.5 s), edit there, `tools/wt.sh land <name>` to bring it in. The shared folder (`~/team-kit-plugin`) is what the running plugin and the page on 8765 load: an unchecked edit there breaks every helper's `plugin validate` and the person's page at once. Never edit, `git stash`, `checkout` or `rebase` in the shared folder; it only moves by `wt.sh land` (fast-forward of checked commits, one at a time). Two Builders in two worktrees never touch each other's files; if both change the same file, the second `land` stops at the rebase and says so.
+- **See it:** `tools/wt.sh serve <name>` starts your worktree's own page server (0.3 s, port 8820-8899, never 8765) on the live session; it reloads on every save like the main page. `node tools/shot.mjs <url> out.png --keep` takes a picture in about 1.2 s with the browser kept warm (cold: about 4 s).
+- **Check:** after every save `tools/check.sh --quick` (0.7 s: python compiles, every page script parses). `wt.sh land` runs the full `tools/check.sh` (about 3.5 s: plus validate and the fixture server); `--page` adds screenshots.
+- **Small change, the loop:** save, `check.sh --quick`, look (shot or the person's reload), say "saved, look now"; land after. Browser tests and a Breaker round come after, in batches, not between edits.
+- **Waiting:** run anything over a few seconds with run_in_background and wait for its notice, or a condition loop with a timeout. A Bash command starting with `sleep` of 10 s or more is refused by the plugin's hook.
+- Live tests: `claude -p --plugin-dir <your worktree>` in the foreground with a timeout (about 8-14 s). Interactive tests: `tools/tui.sh`.
 - The repo is public: no personal names, hosts or project names.
 - Usage of the tools: `tools/README.md`.
 

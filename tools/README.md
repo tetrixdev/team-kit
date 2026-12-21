@@ -2,8 +2,10 @@
 
 | Command | What | Time |
 |---|---|---|
-| `tools/check.sh [plugin-dir] [--page]` | orgchart.py compiles, the page's script parses, `claude plugin validate`, and orgchart.py serving a frozen copy of a real session (every endpoint; helper and row counts match the log files). `--page` adds screenshots of chart and timeline and fails if the page throws or does not draw one card/row per agent. Exit 0 = pass. | 2 s, 7 s with `--page` |
-| `node tools/shot.mjs <url> <out.png> [--wait CSS] [--eval JS] [--expect JS] [--full] [--keep]` | Screenshot of any page with headless Chrome/Chromium/Edge (also Windows Edge from WSL), taken once the page has loaded its data. | 1.5-2.5 s (under 1 s with `--keep`) |
+| `tools/wt.sh new/serve/land/rm/ls <name>` | One git worktree per helper (`../team-kit-wt/<name>`, branch `wt/<name>`). `serve`: its own page server on the newest (or given) session, port 8820-8899, reloads on save. `land`: rebase on origin/main, full check.sh, fast-forward main in the shared folder, push; a lock lets one land at a time; stops with the reason and lands nothing on a conflict or a failed check. `rm`: stops its server, removes the worktree and the branch if landed. | new 0.5 s, serve 0.3 s, land about 5 s |
+| `tools/check.sh --quick` | Only: orgchart.py compiles, page scripts parse. After each save. | 0.7 s |
+| `tools/check.sh [plugin-dir] [--page]` | orgchart.py compiles, the page's script parses, `claude plugin validate`, and orgchart.py serving a frozen copy of a real session (every endpoint; helper and row counts match the log files). `--page` adds screenshots of chart and timeline and fails if the page throws or does not draw one card/row per agent. Exit 0 = pass. | 3.5 s, 7 s with `--page` |
+| `node tools/shot.mjs <url> <out.png> [--wait CSS] [--eval JS] [--expect JS] [--full] [--keep]` | Screenshot of any page with headless Chrome/Chromium/Edge (also Windows Edge from WSL), taken once the page has loaded its data. | about 4 s cold; 1.2 s with `--keep` (browser kept warm on port 9333) on the live page |
 | `python3 tools/fa_vendor.py <package-dir>` | Refresh `vendor/fontawesome/` (three fonts, licence, the icon name list) from an unpacked official `@fortawesome/fontawesome-free` npm package (`npm pack`, check its integrity, `tar -xzf`). | under 1 s |
 | `tools/tui.sh start/send/wait/stop <name> ...` | Drive an interactive `claude` in tmux; `wait` returns as soon as claude is idle instead of a fixed `sleep 40`. | the answer's own time |
 

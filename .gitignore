@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+.wt-server
+.wt-server.log

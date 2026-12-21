@@ -151,3 +151,6 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   (mid-line, a last line with no newline), an in-place same-size edit, a bigger rewrite, a
   truncate and a new inode; 12 parallel requests during growth all equal. RSS 98 vs 110 MB.
   Not done: cold start (still one full parse per log), `/api/toolresult` (reads the log, ~30 ms).
+- **Worktree per helper, tools/wt.sh** (proposed): one uncommitted register.ts edit in the shared folder made `plugin validate` fail for every other helper, and a `git stash` there briefly took away another Builder's unsaved markdown.js change. Each helper works in `../team-kit-wt/<name>` (new 0.5 s), runs its own page server on 8820-8899 (0.3 s; a `/dev/tcp` port probe hung on this WSL, so a bind test picks the port), and lands by rebase + full check + fast-forward + push under a lock.
+- **check.sh --quick** (proposed): compile + parse only, 0.7 s against 3.5 s for the full check (validate 2 s, fixture server 1.5 s). After each save; the full one at landing.
+- **Warm browser** (measured): shot.mjs on the live page 4.5 s cold vs 1.2 s with `--keep`, after the server cache (page ready in 0.8 s, was 4.2 s: 3.5 s of it was /api/session re-parsing an 18 MB log twice).

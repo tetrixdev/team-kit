@@ -1,5 +1,6 @@
 #!/bin/bash
-# tools/check.sh [plugin-dir] [--page]   Fast checks of the plugin, in seconds. Exit 0 = all pass.
+# tools/check.sh [plugin-dir] [--page|--quick]   Fast checks of the plugin, in seconds. Exit 0 = all pass.
+#  --quick: only 1 and 2 (about 0.5 s), for after each save of the page; tools/wt.sh land runs the full one.
 #  1 orgchart.py compiles          2 every inline <script> in orgchart.html parses (node --check)
 #  3 claude plugin validate (manifests, agents, skills, hooks/register.ts types); fails on TS errors
 #    and on 'not type-checked' too (validate itself exits 0 on both). It runs on a copy without the
@@ -14,7 +15,7 @@
 # the local session with the most helpers, at ${TMPDIR:-/tmp}/team-kit-fixture. Delete it to refresh.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-PAGE=0; ARG=; for a in "$@"; do if [ "$a" = --page ]; then PAGE=1; else ARG=$a; fi; done
+PAGE=0; QUICK=0; ARG=; for a in "$@"; do if [ "$a" = --page ]; then PAGE=1; elif [ "$a" = --quick ]; then QUICK=1; else ARG=$a; fi; done
 DIR=$(cd "${ARG:-$HERE/..}" 2>/dev/null && pwd) || { echo "no such plugin dir: $ARG"; exit 2; }
 T0=$(date +%s%N); FAIL=0; W=$(mktemp -d)
 ok()   { printf '  ok    %s\n' "$1"; }
@@ -24,7 +25,7 @@ trap cleanup EXIT
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
-if command -v claude >/dev/null; then
+if [ $QUICK = 0 ] && command -v claude >/dev/null; then
   mkdir "$W/p" && tar -C "$DIR" --exclude=./.git --exclude=./.claude-plugin/types -cf - . | tar -C "$W/p" -xf -
   ( cd "$W" && timeout 120 claude plugin validate "$W/p" > "$W/validate.out" 2>&1; echo $? > "$W/validate.rc" ) & VAL=$!
 fi
@@ -48,6 +49,7 @@ for f in $JS; do n=$((n+1)); [ -f "$DIR/$f" ] || { bad "orgchart.html loads $f, 
   if ! out=$(timeout 20 node --check "$DIR/$f" 2>&1); then bad "$f: $(echo "$out" | head -5)"; fi; done
 if [ -n "$JS" ]; then (cd "$DIR" && cat $JS) > "$W/all.js"; if ! out=$(timeout 20 node --check "$W/all.js" 2>&1); then bad "static/js together: $(echo "$out" | head -5)"; fi; fi
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
+if [ $QUICK = 1 ]; then printf '%s in %.1fs (quick: no validate, no server)\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"; exit $FAIL; fi
 # 3
 if [ -n "${VAL:-}" ]; then
   wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")
