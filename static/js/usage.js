@@ -71,8 +71,8 @@ function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== n
 
 // ---- Usage over time, in the Timeline: CPU and memory of this machine stacked by agent (each in
 // its lane's colour, Claude Code itself and other work in greys). Samples every 10 s from the server (kept a day there, and saved over restarts); Overview
-// asks for 1-minute averages. Tokens come per minute, for the hover (tokHour). ----
-const uh = { pts: [], lastT: 0, tok: {}, tokT: 0, cpus: 1, mem: 0, day: null, watts: [] };
+// asks for 1-minute averages. Tokens come per quarter of an hour, always for the whole session, for the hover (tokHour). ----
+const uh = { pts: [], lastT: 0, tok: {}, cpus: 1, mem: 0, day: null, watts: [] };
 const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8", "other:rest": "#c3c3c8" };
 // The groups in "other" get muted tones, in order of first sight; kept while the page is open.
 const OTHER_N = 6;  // --ot0..5 in orgchart.css
@@ -80,9 +80,9 @@ function greyOthers(ids) {
   for (const id of ids) if (isOther(id) && !USE_GREY[id]) USE_GREY[id] = `var(--ot${(Object.keys(USE_GREY).length - 3) % OTHER_N})`;
 }
 async function loadUseHist(after, before) {
-  if (uh.day !== tl.day) Object.assign(uh, { pts: [], lastT: 0, tok: {}, tokT: 0, day: tl.day });  // Normal and Overview use other steps
+  if (uh.day !== tl.day) Object.assign(uh, { pts: [], lastT: 0, day: tl.day });  // Normal and Overview use other steps
   const live = !before, step = tl.day ? 60 : 0;
-  const a = live ? Math.min(uh.lastT ? uh.lastT + 0.01 : after, uh.tokT ? uh.tokT - 60 : after) : after;  // the last minute again: it grew
+  const a = live && uh.lastT ? uh.lastT + 0.01 : after;
   try {
     const d = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
     if (d.cpus) { uh.cpus = d.cpus; uh.mem = d.memTotal || 0; }
@@ -92,10 +92,7 @@ async function loadUseHist(after, before) {
       uh.pts = uh.pts.concat(d.procHist.filter(p => !have.has(p[0]) && !(step && p[0] >= d.now - step))).sort((x, y) => x[0] - y[0]);  // an unfinished minute waits
       uh.lastT = Math.max(uh.lastT, ...uh.pts.slice(-1).map(p => p[0]));
     }
-    for (const [id, v] of Object.entries(d.agents || {})) {
-      const m = uh.tok[id] ||= new Map();
-      for (const b of v.buckets || []) { m.set(b[0], b[1]); uh.tokT = Math.max(uh.tokT, b[0]); }
-    }
+    for (const [id, v] of Object.entries(d.agents || {})) uh.tok[id] = v.quarters || [];
   } catch {}
 }
 // Called from resLines(): the "This machine" strip gets the CPU band under its lines, and a second

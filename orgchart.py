@@ -484,7 +484,7 @@ LOGS_LOCK = threading.Lock()
 
 def log_events(path):
     """The log as compact events, read incrementally: ('a', t, message id, [calls], stop reason) for the
-    model's output, ('u', t, [tool result ids], said, [ids of failed results]) for what came back or was said to it."""
+    model's output, ('u', t, [tool result ids], said, [ids of failed results], task notification?) for what came back or was said to it."""
     path = str(path)
     try:
         size = os.path.getsize(path)
@@ -541,7 +541,8 @@ def log_events(path):
                 said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
                 if results or said:
                     errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and b.get("is_error")]
-                    c["events"].append(("u", t, results, said, errs))
+                    note = not results and (e.get("origin") or {}).get("kind") == "task-notification"
+                    c["events"].append(("u", t, results, said, errs, note))
         c["events"].sort(key=lambda ev: ev[1])
         return c["events"]
 
@@ -569,7 +570,7 @@ def segments(events, end):
         # After a tool result or a call it is surely working; after words said to it only if a
         # reply follows (a local command such as /voice is said to no one).
         # After its own words only if that same reply goes on.
-        if prev_kind in ("result", "out") or (prev_kind == "said-to" and reply) or writing:
+        if prev_kind in ("result", "out") or (prev_kind in ("said-to", "noticed") and reply) or writing:
             return "thinking", "", None
         return "idle", "", None
 
@@ -597,11 +598,16 @@ def segments(events, end):
             push(t, False, not ev[2])
             for rid in ev[2]:
                 pending.pop(rid, None)
-            prev_kind = "result" if ev[2] else "said-to"
+            # A task notification after its turn had ended is often never answered: noticed, not yet at work.
+            if ev[5] and (prev_kind == "noticed" or prev_kind == "said" and stop != "tool_use"):
+                prev_kind = "noticed"
+            else:
+                prev_kind = "result" if ev[2] else "said-to"
         prev = t
     if end is not None and prev is not None and end > prev:
         # still open at the end: what it is doing now (words of a reply that will end in a call: writing that call)
-        push(end, True, writing=prev_kind == "said" and stop == "tool_use")
+        # A message said to it will be answered; a notification counts only once something of its own follows.
+        push(end, prev_kind != "noticed", writing=prev_kind == "said" and stop == "tool_use")
     return out
 
 
@@ -2403,8 +2409,8 @@ def use_start():
 
 
 def usage_view(sid, hist=False, after=None, before=None, step=None):
-    """Per agent: Claude tokens (all, last hour, and per-minute buckets [minute, all tokens, output]
-    when hist) and, while the sampler runs, its processes now and (hist) the samples in [after,
+    """Per agent: Claude tokens (all, last hour, and when hist all tokens per quarter of an hour
+    [start, tokens], over the whole session whatever [after, before) is) and, while the sampler runs, its processes now and (hist) the samples in [after,
     before), averaged over `step` seconds when given; plus 'claude' and 'other:<group>' (older
     samples: one 'other')."""
     paths = session_agents(sid)
@@ -2414,14 +2420,11 @@ def usage_view(sid, hist=False, after=None, before=None, step=None):
         fp = fold(p, Footprint)
         a = {"tokens": tokens_of(fp["usage"]), "hour": tokens_of(fp["usage"], now - 3600)}
         if hist:
-            lo, hi, b = after or 0, before or float("inf"), {}
+            b = {}  # quarters: every time zone's clock hours are made of whole ones
             for u in fp["usage"]:
-                if lo <= u[0] < hi:
-                    k5 = int(u[0] // 60 * 60)
-                    b.setdefault(k5, [k5, 0, 0])
-                    b[k5][1] += u[1] + u[2] + u[3] + u[4]
-                    b[k5][2] += u[4]
-            a["buckets"] = sorted(b.values())
+                q = int(u[0] // 900 * 900)
+                b[q] = b.get(q, 0) + sum(u[1:5])
+            a["quarters"] = sorted(b.items())
         agents[aid] = a
     with USE["lock"]:
         cur = USE["now"] if sid == DEFAULT else None
