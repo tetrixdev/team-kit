@@ -14,7 +14,7 @@ const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The 
 const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 62, MAXLW = 110, MAXLW2 = 180, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
-  early: false, hover: null, lanes: {}, nl: 1, keys: [""], wt: null, need: new Set(), peak: 1, pk: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
+  early: false, hover: null, lanes: {}, nl: 1, keys: [""], roles: ["lead"], wt: null, need: new Set(), peak: 1, pk: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 const pad2 = n => String(n).padStart(2, "0");
 const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
 const dur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad2(Math.round(s % 60))}s` : `${Math.floor(s / 3600)}h ${pad2(Math.round(s % 3600 / 60))}m`;

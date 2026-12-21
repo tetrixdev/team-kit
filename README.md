@@ -98,6 +98,10 @@ In the page, each role's instructions (click a role, or "Lead instructions") als
 
 The page only writes `lead.md` or `<role>.md` in those two folders, at most 20 KB, and only for requests that carry the page's own random token; it serves on 127.0.0.1 only.
 
+## Agents
+
+Press **Agents** at the top right of the org chart page, or ask Claude to show the agents. In place of the timeline it shows the lead, the eight roles and your own agents (`~/.claude/agents/`, or `.claude/agents/` in the project). Click one to read what it is told: in use now, the original, and your changes. From there you can add your own instructions, write your own version, go back to the original (with an undo; your Settings answers stay), and create, change or delete agents of your own, for all your projects or only this one. The changes to the lead and the roles are the files described in the next section. Text you have not saved is kept while the tab is open, also when the page reloads.
+
 ## Tweaking the prompts
 
 Change the lead or a role without editing the plugin, so plugin updates never overwrite your changes. Put plain Markdown files in either or both folders:
