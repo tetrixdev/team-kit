@@ -117,6 +117,6 @@ function badge(type, letter, cls = "", ink = inkOf(type)) {
   const one = t => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter().segment(t)].length === 1 : [...t].length <= 2;
   const fa = ic?.fa && FA_FACE[ic.style] && /^[0-9a-f]{2,5}$/.test(ic.fa);
   const inner = fa ? `<i class="fa" style="font-family:${FA_FACE[ic.style][0]};font-weight:${FA_FACE[ic.style][2]}">&#x${ic.fa};</i>` : (ic?.emoji && one(ic.emoji) ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));
-  return `<span class="tile ${cls}" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${inner}</span>`;
+  return `<span class="tile ${cls}" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${type === "lead" ? "var(--lead-ink)" : ink}">${inner}</span>`;
 }
 

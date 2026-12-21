@@ -148,7 +148,8 @@ function agIdx(id) {
 }
 // For HTML (follows the theme by itself); agentPx is the same colour as the canvas needs it.
 const agentInk = id => id === "lead" ? inkOf("lead") : USE_GREY[id] || (agIdx(id) == null ? "var(--muted)" : `var(--ag${agIdx(id) % AG_N})`);
-const agentPx = id => { const v = agentInk(id), m = /^var\((.+)\)$/.exec(v); return m ? cssVar(m[1]) : v; };
+const inkPx = v => { const m = /^var\((.+)\)$/.exec(v); return m ? cssVar(m[1]) : v; };
+const agentPx = id => inkPx(agentInk(id));
 const agentBadge = (a, cls = "") => badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), cls, agentInk(a.id));
 const bandHatched = id => id !== "lead" && !USE_GREY[id] && Math.floor((agIdx(id) || 0) / AG_N) % 2 === 1;
 const hatchCache = new Map();

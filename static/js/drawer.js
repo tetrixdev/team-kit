@@ -32,12 +32,13 @@ function speaker(m) {
 }
 const fi = (code, cls = "") => `<i class="fi ${cls}" aria-hidden="true">&#x${code};</i>`;  // a Font Awesome solid glyph
 // The two sides of a conversation: in the lead's chat (and the call) the person and Claude; in a
-// helper's chat the lead (who briefs it) and the helper.
+// helper's chat the lead (who briefs it) and the helper. ink: the speaker's own colour, for the bubble,
+// the line to the bars and the highlight.
 function sides(src) {
   const h = src && src !== "lead" && src !== "call" ? lastData?.helpers?.find(x => x.id === src) : null;
-  if (!h) return { you: { name: "You", av: `<span class="av you">${fi("f007")}</span>` }, claude: { name: "Claude", av: badge("lead", "L", "av") } };
+  if (!h) return { you: { name: "You", ink: "var(--you)", av: `<span class="av you">${fi("f007")}</span>` }, claude: { name: "Claude", ink: agentInk("lead"), av: badge("lead", "L", "av") } };
   const n = short(h.type || "helper");
-  return { you: { name: "Lead", av: badge("lead", "L", "av") }, claude: { name: n, av: badge(h.type, n.slice(0, 1).toUpperCase(), "av", agentInk(h.id)) } };
+  return { you: { name: "Lead", ink: agentInk("lead"), av: badge("lead", "L", "av") }, claude: { name: n, ink: agentInk(h.id), av: badge(h.type, n.slice(0, 1).toUpperCase(), "av", agentInk(h.id)) } };
 }
 // A message between agents: one quiet line, its full text on a click. The text is only turned into
 // HTML once the row is opened (amBody): a day has hundreds of them, up to 30,000 characters each.
@@ -69,7 +70,7 @@ function itemHtml(m, prev = null, S = sides()) {
   if (who === "sys") return `<div class="note sys"><details${detAttr(m)}><summary>${esc((m.text || "").replace(/<[^>]*>/g, " ").trim().slice(0, 80))}</summary><div class="md">${md(m.text)}</div></details></div>`;
   const s = S[who], cont = prev === who + (voice ? "v" : "");
   const hd = `<div class="hd">${s.av}<b>${esc(s.name)}</b>${voice ? `<span class="mic" title="said aloud on the call">${fi("f130")}</span>` : ""}<time>${t}</time></div>`;
-  return `<div class="msg ${who} ${voice ? "voice" : ""} ${cont ? "cont" : ""}" title="${esc(t)}">${cont ? "" : hd}<div class="md">${voice ? esc(m.text) : md(m.text)}</div></div>`;
+  return `<div class="msg ${who} ${voice ? "voice" : ""} ${cont ? "cont" : ""}" style="--who:${s.ink}" title="${esc(t)}">${cont ? "" : hd}<div class="md">${voice ? esc(m.text) : md(m.text)}</div></div>`;
 }
 // Rows for a list of items, with the grouping above. wrap(html, i) may wrap each row.
 function chatHtml(items, src, wrap = h => h) {

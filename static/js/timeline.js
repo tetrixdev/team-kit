@@ -362,12 +362,13 @@ function measureChat(items = tl.items || []) {
   const box = $("#tlchatin");
   // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
   // shows them together instead of jumping a whole message for a pixel of bar movement.
+  const S = sides(tl.src);
   let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = [];
   tl.cur = -1;  // the highlight is placed anew: the same row may stand elsewhere now
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i]; if (!it) continue;
     const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: S[speaker(it)]?.ink || "var(--muted)" });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -585,17 +586,17 @@ function chatLinks(g, G, off, leadL) {
   if (cur !== tl.cur) {
     let hl = $("#tlcur"); if (!hl) { hl = document.createElement("div"); hl.id = "tlcur"; $("#tlchatin").prepend(hl); }
     const c = cels[cur]; hl.style.display = c ? "block" : "none";
-    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; hl.style.setProperty("--hk", c.kind === "user" ? "var(--you)" : c.kind === "assistant" ? inkOf("lead") : "var(--muted)"); }
+    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; hl.style.setProperty("--hk", c.ink); }
     tl.cur = cur;
   }
-  const you = cssVar("--you"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
+  const xl = -GAP, mid = (xl + leadL) / 2;
   const head = (x, y, d, sz) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - d * sz, y - sz * 0.45); g.lineTo(x - d * sz, y + sz * 0.45); g.closePath(); g.fill(); };
   for (const i of vis) {
     const c = cels[i], on = i === cur; if (c.msg && !on) continue;  // between agents: its arrow is on the bars; a line only when hovered or at the bottom
     const yc = Math.max(cr.top + 2, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
     if (!on && (yb < off || yb > off + (cr.bottom - cr.top))) continue;
     const dir = c.kind === "user" ? 1 : c.kind === "assistant" ? -1 : 0;
-    g.strokeStyle = g.fillStyle = dir > 0 ? you : dir < 0 ? lead : muted;
+    g.strokeStyle = g.fillStyle = inkPx(c.ink);
     g.globalAlpha = on ? 0.95 : 0.3; g.lineWidth = on ? 2 : 1;
     g.beginPath(); g.moveTo(xl, yc); g.bezierCurveTo(mid, yc, mid, yb, leadL - (dir > 0 ? 6 : 0), yb); g.stroke();
     const sz = on ? 9 : 6;
@@ -610,7 +611,8 @@ function chatHover(i) {
   if (i === tl.chatHover && id === was) return;
   tl.chatHover = i; if (id !== was) tl.hover = id ? { type: "msg", id, chat: true } : null; paint();
 }
-$("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"), i = el ? (tl.cels || []).findIndex(c => c.el === el) : -1; chatHover(i < 0 ? null : i); });
+// The gap between two cards belongs to none: the last card stays until another is entered or the mouse leaves.
+$("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); if (!el) return; const i = (tl.cels || []).findIndex(c => c.el === el); chatHover(i < 0 ? null : i); });
 $("#tlchat").addEventListener("mouseleave", () => chatHover(null));
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
 // The role's name under a column's icon, only where all of it fits ("" otherwise).
