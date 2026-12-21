@@ -1093,6 +1093,29 @@ def kill_children():
         kill_group(pid)
 
 
+def server_log(port, rotate_only=False):
+    """~/.cache/team-kit/server-<port>.log, moved to .log.1 once it passes about 1 MB (one old copy
+    kept). Returns an fd open for appending, or with rotate_only, re-points fds 1 and 2 at a fresh file
+    when it rotated."""
+    f = HOME / ".cache" / "team-kit" / f"server-{port}.log"
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        rotated = f.exists() and f.stat().st_size > 1_000_000
+        if rotated:
+            os.replace(f, f.with_name(f.name + ".1"))
+        if rotate_only and not rotated:
+            return None
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        if rotate_only:
+            for n in (1, 2):
+                os.dup2(fd, n)
+            os.close(fd)
+            return None
+        return fd
+    except OSError:
+        return None if rotate_only else os.open(os.devnull, os.O_RDWR)
+
+
 def stopping(restart=False):
     """What the server does on every way out: take the page off the tailnet (not for a restart,
     which keeps it on), end its commands, keep the resource history."""
@@ -2843,8 +2866,10 @@ if __name__ == "__main__":
             os._exit(0)
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)
-        for fd in (0, 1, 2):
-            os.dup2(null, fd)
+        os.dup2(null, 0)
+        log = server_log(p)  # what it prints, and a traceback if it dies, also after a self-restart (the fds carry over)
+        for fd in (1, 2):
+            os.dup2(log, fd)
 
     def quit_when_still(hours=12):
         """Ends the server once the session's logs have not changed for `hours` (a fallback when
@@ -2882,6 +2907,22 @@ if __name__ == "__main__":
             except SyntaxError as err:
                 print(f"orgchart.py changed but does not compile ({err}); keeping the running version", flush=True)
                 continue
+            try:  # the new code must also load (an in-between commit can fail at import): else keep this one
+                chk = subprocess.run([sys.executable, "-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='tk_check')", str(me)],
+                                     capture_output=True, text=True, timeout=30)
+                bad = chk.returncode != 0 and (chk.stderr.strip()[-3000:] or f"exit {chk.returncode}")
+            except (OSError, subprocess.SubprocessError) as err:
+                bad = f"{type(err).__name__}: {err}"
+            if bad:
+                print(f"{time.strftime('%F %T')} orgchart.py changed but does not load; keeping the running version:\n{bad}", flush=True)
+                continue
+            print(f"{time.strftime('%F %T')} orgchart.py changed: restarting", flush=True)
+            try:
+                to_log = os.readlink("/proc/self/fd/1").endswith(f"server-{p}.log")
+            except OSError:
+                to_log = False
+            if to_log:  # detached, also after an earlier restart
+                server_log(p, rotate_only=True)
             srv.socket.close()
             stopping(restart=True)
             os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)] + (["--remote"] if REMOTE["on"] else []))
