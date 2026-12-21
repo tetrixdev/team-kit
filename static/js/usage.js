@@ -29,7 +29,7 @@ function useTip(id) {
       `  input ${k(t.in)} · cache write ${k(t.cacheWrite)} · cache read ${k(t.cacheRead)} · output ${k(t.out)}`);
   }
   if (p) out.push(`This machine now (estimate): CPU ${cpuText(p.cpu)} (100% = one core), memory ${MB(p.rss)}, ${p.n} process${p.n === 1 ? "" : "es"}${p.gpuProcs ? `, ${p.gpuProcs} on the GPU` : ""}`,
-    ...p.top.slice(0, 3).map(x => `  ${cpuText(x[0])} · ${MB(x[1])} · ${x[2].slice(0, 70)}`));
+    ...(p.top || []).slice(0, 3).map(x => `  ${cpuText(x[0])} · ${MB(x[1])} · ${x[2].slice(0, 70)}`));
   return out.join("\n");
 }
 // The machine's load by agent, for the hover of the "This machine" card.

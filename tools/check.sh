@@ -68,6 +68,7 @@ JSEOF
   while IFS=$'\t' read -r tag label msg; do [ "$tag" = FAIL ] && bad "$label: $msg"; done <<<"$out"
 fi
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
+out=$(timeout 20 node "$HERE/test-sleep.mjs" 2>&1) && ok "sleep hook: $out" || bad "sleep hook: $(tr '\n' ' ' <<<"$out")"
 if [ $QUICK = 1 ]; then printf '%s in %.1fs (quick: no validate, no server)\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"; exit $FAIL; fi
 # 3
 if [ -n "${VAL:-}" ]; then

@@ -1945,19 +1945,66 @@ def gpu_procs():
     return got
 
 
-def own_dirs(prints):
-    """Folder -> agent, for folders one agent works in: the deepest folder its tool calls named,
-    where it made at least 2/3 of the calls naming that folder. Never the home folder or above it."""
-    home = str(HOME)
-    total, best = {}, {}
+def shared_checkout():
+    """The main checkout this server's plugin folder belongs to (a worktree names it in its .git file)."""
+    g = HERE / ".git"
+    try:
+        if g.is_file():
+            m = re.match(r"gitdir:\s*(.+?)/\.git/worktrees/", g.read_text())
+            if m:
+                return m.group(1)
+    except OSError:
+        pass
+    return str(HERE)
+
+
+def broad_dir(d, wide):
+    """A folder many things run in: short paths (/mnt/c, /home/user), system folders, the home,
+    hidden folders, the
+    home, session and shared plugin folders with everything above them, and anything inside the shared one."""
+    parts = d.strip("/").split("/")
+    if parts[0] == "mnt":  # a mounted drive (/mnt/c): counted from its root, so /mnt/c/Users/name is broad too
+        parts = parts[2:] or ["mnt"]
+    if len(parts) < 3 or parts[0] in ("tmp", "usr", "etc", "proc", "dev", "var", "opt", "run") or any(x.startswith(".") for x in parts):
+        return True  # also hidden folders (~/.claude, ~/.cache, ~/.ssh): shared settings and caches
+    return any(w == d or w.startswith(d + "/") for w in wide["above"]) or any(d == w or d.startswith(w + "/") for w in wide["inside"])
+
+
+def own_dirs(prints, cwd=None):
+    """Folder -> agent, for folders one agent alone works in: its tool calls named it (or something
+    inside it) at least 3 times and no other agent's did, and the folder still exists (a removed
+    worktree's folder is no one's). Broad folders (see broad_dir) belong to no one."""
+    wide = {"above": [str(HOME)] + ([cwd] if cwd else []), "inside": [shared_checkout()]}
+    names = {}  # folder -> {agent: calls naming it or something inside it}
     for aid, fp in prints.items():
         for d, n in fp["dirs"].items():
-            if d == home or home.startswith(d + "/") or d in ("/tmp", "/usr", "/etc", "/proc", "/dev"):
-                continue
-            total[d] = total.get(d, 0) + n
-            if n > best.get(d, (None, 0))[1]:
-                best[d] = (aid, n)
-    return {d: a for d, (a, n) in best.items() if n >= 3 and n * 3 >= total[d] * 2}
+            parts = d.strip("/").split("/")
+            for i in range(len(parts), 0, -1):
+                up = "/" + "/".join(parts[:i])
+                names.setdefault(up, {})
+                names[up][aid] = names[up].get(aid, 0) + n
+    out = {}
+    for d, by in names.items():
+        if len(by) == 1 and next(iter(by.values())) >= 3 and not broad_dir(d, wide) and os.path.isdir(d):
+            out[d] = next(iter(by))
+    return out
+
+
+SECRET_RX = [
+    (re.compile(r"((?<![\w/.])--?[\w-]*(?:key|token|secret|passw(?:or)?d|pass|auth|cred)[\w-]*[= ])\S+", re.I), r"\1***"),
+    (re.compile(r"\b([A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|AUTH|CRED)[A-Z0-9_]*=)\S+"), r"\1***"),
+    (re.compile(r"(Bearer|Basic|token)\s+\S+", re.I), r"\1 ***"),
+    (re.compile(r"(://[^/\s:@]+:)[^@\s/]+@"), r"\1***@"),  # user:password@ in a URL
+    (re.compile(r"\b(?:sk|pk|ghp|gho|xox[abp])[-_][\w-]{10,}"), "***"),
+    (re.compile(r"[A-Fa-f0-9]{32,}|(?=[\w+-]*\d)(?=[\w+-]*[A-Za-z])[\w+-]{32,}={0,2}"), "***"),  # long hex or base64 runs (letters and digits)
+]
+
+
+def redact(cmd):
+    """A command line with anything that looks like a secret replaced by ***."""
+    for rx, to in SECRET_RX:
+        cmd = rx.sub(to, cmd)
+    return cmd
 
 
 SHELL_CMD = re.compile(r"^(?:\S*/)?(?:bash|sh|zsh|dash)\s+(?:-\S+\s+)*-c\s")
@@ -2008,7 +2055,7 @@ def sample_use():
     sid = DEFAULT
     paths = session_agents(sid)
     prints = {aid: fold(p, Footprint) for aid, p in paths.items()}
-    dirs = own_dirs(prints)
+    dirs = own_dirs(prints, session_cwd(sid))
     procs = read_procs()
     gpu = gpu_procs()
     now = time.time()
@@ -2040,11 +2087,13 @@ def sample_use():
             if p["pid"] in gpu:
                 a["gpuProcs"] += 1
                 a["gpuMem"] += gpu[p["pid"]] or 0
-            if cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu:
-                a["top"].append([round(cpu, 1), p["rss"], p["cmd"][:120] or p["comm"]])
+            if who not in ("claude", "other") and (cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu):
+                a["top"].append([round(cpu, 1), p["rss"], redact(p["cmd"] or p["comm"])[:120]])  # command lines only of the team's own work
         for a in agg.values():
             a["cpu"] = round(a["cpu"], 1)
             a["top"] = sorted(a["top"], key=lambda x: (-x[0], -x[1]))[:5]
+            if not a["top"]:
+                del a["top"]
         USE["prev"] = {**{k: {"ticks": p["ticks"]} for k, p in procs.items()}, "_t": now}
         USE["owner"] = owner
         if dt_ > 0:  # the first sample has no CPU figures yet

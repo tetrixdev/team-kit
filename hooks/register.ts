@@ -372,10 +372,16 @@ function candidateLine(c: Candidate): string {
 
 // A fixed wait of 10 s or more at the start of a Bash command ("sleep 100; cat out", "sleep 60 &&
 // ..."): the helper waits the full time whatever happens. 2194 s of helper time went to these in one
-// session. Sleeps inside a condition loop, a backgrounded "sleep N &" and quoted text are left alone.
+// session. Sleeps inside a condition loop, a backgrounded "sleep N &" or "sleep N && cmd &" and quoted
+// text are left alone. Tests: tools/test-sleep.mjs (run by tools/check.sh).
 function longLeadingSleep(command: string): number | undefined {
   const m = /^\s*(?:cd\s+[^;&|\n]+?\s*(?:&&|;)\s*)*sleep\s+(\d+(?:\.\d+)?)([smh]?)\s*(;|&&|\|\||\n|$)/.exec(command)
   if (!m) return undefined
+  // "sleep 30 && cmd &": the whole and-or list runs in the background, nothing waits. Not after a
+  // ";" or a new line: "sleep 30; cmd &" still waits in front.
+  const sep = m[3] ?? ''
+  const rest = command.slice(m.index + m[0].length - sep.length)
+  if ((sep === '&&' || sep === '||') && /(?<!&)&\s*$/.test(rest) && !/[;\n]/.test(rest)) return undefined
   const unit = m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1
   const secs = Number(m[1]) * unit
   return secs >= 10 ? secs : undefined
