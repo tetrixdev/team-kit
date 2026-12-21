@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, time, re, glob, base64, hashlib, secrets, tempfile, threading, subprocess, platform, datetime as dt
+import json, sys, os, time, re, glob, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -748,6 +748,568 @@ def tweak_write(sid, body):
     return {"ok": True, "path": str(f), "size": len(data), "hash": digest(text)}
 
 
+# ---- Resources: the team's machines and outside services (README, "Resources") ----
+# One list of sources, kept per starting folder: <start folder>/.claude/team-kit/resources.json
+# (start folder = the session's folder, or its git root inside a git project; the nearest existing
+# .claude/team-kit wins, as for the tweak files). A personal ~/.claude/team-kit/resources.json is
+# read too (the project's entry wins on the same name) and only written when asked for.
+# Each entry is a machine (local, or {"ssh": "user@host"}) or a service ({"command": "..."} that
+# prints JSON {"used", "limit", "unit", "note", "reset"}, or a list of those, or {"items": [...]}).
+# Built in, with no entry: this machine ("local") and Claude's own usage ("claude"); an entry
+# {"name": "local", "disabled": true} hides one. Nothing is installed on a machine: one shell
+# command per check, its output read here. A command from a project file runs only once approved
+# on this computer (~/.cache/team-kit/approved.json; resources_edit records it when it adds one),
+# so a cloned project cannot run commands just by being opened.
+
+RES_FILE = "resources.json"
+APPROVED = HOME / ".cache" / "team-kit" / "approved.json"
+MACHINE_EVERY, SERVICE_EVERY, CLAUDE_EVERY = 30, 60, 300  # seconds between checks
+MACHINE_TIMEOUT, SERVICE_TIMEOUT, CLAUDE_TIMEOUT = 20, 20, 60
+SSH_TARGET = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9._-]*$")  # no leading '-': never an ssh option
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
+
+# The standard machine check: plain POSIX sh, run locally or as `ssh <target> sh -s`.
+MACHINE_SH = r"""
+LC_ALL=C; export LC_ALL
+t() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
+echo "@uname"; uname -sn
+echo "@nproc"; nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null
+echo "@load"; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null
+echo "@stat1"; head -1 /proc/stat 2>/dev/null
+sleep 1
+echo "@stat2"; head -1 /proc/stat 2>/dev/null
+echo "@mem"; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null || { echo "MemTotalBytes: $(sysctl -n hw.memsize 2>/dev/null)"; vm_stat 2>/dev/null; }
+echo "@disk"; df -Pk / 2>/dev/null | tail -1
+echo "@gpu"
+for n in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
+  if command -v "$n" >/dev/null 2>&1; then t 8 "$n" --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>&1; break; fi
+done
+echo "@end"
+"""
+
+
+def parse_machine(out):
+    """The machine check's output as numbers: cpu % (over one second), load, memory and disk in
+    bytes, and one entry per NVIDIA GPU (util %, memory in MiB)."""
+    sec, cur = {}, None
+    for line in out.splitlines():
+        if line.startswith("@"):
+            cur = line[1:].strip(); sec[cur] = []
+        elif cur:
+            sec[cur].append(line)
+    if "end" not in sec:
+        raise ValueError("the check did not finish: " + (out.strip()[-200:] or "no output"))
+    d = {"cpu": None, "load": None, "cpus": None, "mem": None, "disk": None, "gpus": []}
+    un = (sec.get("uname") or [""])[0].split()
+    d["os"], d["host"] = (un[0] if un else ""), (un[1] if len(un) > 1 else "")
+    try:
+        d["cpus"] = int((sec.get("nproc") or [""])[0])
+    except ValueError:
+        pass
+    nums = re.findall(r"\d+(?:\.\d+)?", " ".join(sec.get("load") or []))
+    if len(nums) >= 3:
+        d["load"] = [float(x) for x in nums[:3]]
+    a, b = sec.get("stat1") or [], sec.get("stat2") or []
+    if a and b and a[0].startswith("cpu ") and b[0].startswith("cpu "):
+        x, y = [int(v) for v in a[0].split()[1:]], [int(v) for v in b[0].split()[1:]]
+        idle = lambda v: v[3] + (v[4] if len(v) > 4 else 0)
+        tot = sum(y) - sum(x)
+        if tot > 0:
+            d["cpu"] = round(100 * (1 - (idle(y) - idle(x)) / tot), 1)
+    mem = {}
+    for line in sec.get("mem") or []:
+        m = re.match(r"(\w+):\s+(\d+)", line)
+        if m:
+            mem[m.group(1)] = int(m.group(2))
+    if "MemTotal" in mem and "MemAvailable" in mem:  # Linux, in kB
+        d["mem"] = {"total": mem["MemTotal"] * 1024, "used": (mem["MemTotal"] - mem["MemAvailable"]) * 1024}
+    elif mem.get("MemTotalBytes"):  # macOS: free + inactive + speculative pages count as available
+        txt = "\n".join(sec.get("mem") or [])
+        page = int((re.search(r"page size of (\d+)", txt) or [0, 4096])[1])
+        pages = lambda k: int((re.search(rf"{k}:\s+(\d+)", txt) or [0, 0])[1])
+        avail = (pages("Pages free") + pages("Pages inactive") + pages("Pages speculative")) * page
+        d["mem"] = {"total": mem["MemTotalBytes"], "used": max(0, mem["MemTotalBytes"] - avail)}
+    disk = (sec.get("disk") or [""])[0].split()
+    if len(disk) >= 6 and disk[1].isdigit():
+        d["disk"] = {"total": int(disk[1]) * 1024, "used": int(disk[2]) * 1024, "free": int(disk[3]) * 1024, "mount": disk[5]}
+    for line in sec.get("gpu") or []:
+        p = [x.strip() for x in line.split(",")]
+        if len(p) == 4 and all(re.fullmatch(r"\d+(?:\.\d+)?", x) for x in p[1:]):
+            d["gpus"].append({"name": p[0], "util": float(p[1]), "memUsed": float(p[2]), "memTotal": float(p[3])})
+        elif line.strip():
+            d["gpuError"] = line.strip()[:200]
+    return d
+
+
+def child_env():
+    """The environment for commands this server runs: without the variables that tie a process to
+    the Claude Code session that started the server."""
+    return {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_ENTRYPOINT")}
+
+
+def run_cmd(argv, timeout, stdin=None, cwd=None):
+    try:
+        p = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=child_env())
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"no answer within {timeout} s")
+    except OSError as err:
+        raise RuntimeError(f"could not run {argv[0]}: {err.strerror}")
+    return p.returncode, p.stdout, p.stderr
+
+
+def check_machine(src):
+    argv = ["ssh", *SSH_OPTS, src["ssh"], "sh", "-s"] if src.get("ssh") else ["sh", "-s"]
+    rc, out, err = run_cmd(argv, MACHINE_TIMEOUT, stdin=MACHINE_SH)
+    if "@end" not in out:
+        raise RuntimeError((err.strip() or out.strip() or f"exit {rc}")[-300:])
+    return parse_machine(out)
+
+
+def meters_of(obj):
+    """A service command's JSON as meters: one object, a list, or {"items": [...]}."""
+    items = obj.get("items") if isinstance(obj, dict) and isinstance(obj.get("items"), list) else obj if isinstance(obj, list) else [obj]
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        num = lambda k: float(it[k]) if isinstance(it.get(k), (int, float)) and not isinstance(it.get(k), bool) else None
+        out.append({"label": str(it.get("label") or it.get("name") or "")[:80], "used": num("used"), "limit": num("limit"),
+                    "unit": str(it.get("unit") or "")[:20], "reset": str(it.get("reset") or it.get("resets") or "")[:80],
+                    "note": str(it.get("note") or "")[:200]})
+    if not out:
+        raise RuntimeError("the command printed no JSON object with used/limit")
+    return out
+
+
+def check_service(src):
+    argv = ["ssh", *SSH_OPTS, src["ssh"], src["command"]] if src.get("ssh") else ["sh", "-c", src["command"]]
+    rc, out, err = run_cmd(argv, SERVICE_TIMEOUT)
+    if rc != 0:
+        raise RuntimeError(f"exit {rc}: " + (err.strip() or out.strip())[-300:])
+    text = out.strip()
+    try:
+        obj = json.loads(text if text.startswith(("{", "[")) else text.splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError("not JSON: " + text[:200])
+    return {"meters": meters_of(obj)}
+
+
+USAGE_LINE = re.compile(r"^\s*(Current [^:]+):\s*(\d+(?:\.\d+)?)%\s*used(.*)$")
+
+
+def parse_usage(text):
+    """Claude Code's /usage text: one meter per 'Current ...: N% used · ... · resets ...' line."""
+    meters = []
+    for line in text.splitlines():
+        m = USAGE_LINE.match(line)
+        if m:
+            parts = [p.strip() for p in m.group(3).split("·") if p.strip()]
+            reset = next((p[len("resets "):] for p in parts if p.startswith("resets ")), "")
+            note = " · ".join(p for p in parts if not p.startswith("resets "))
+            meters.append({"label": m.group(1)[len("Current "):].strip(), "used": float(m.group(2)), "limit": 100.0,
+                           "unit": "%", "reset": reset, "note": note})
+    return meters
+
+
+def usage_estimate(hours=5):
+    """Fallback when /usage cannot be read: output tokens of this session's logs in the last hours."""
+    s = find_session(DEFAULT)
+    if not s:
+        return None
+    files = [Path(s["path"])] + list(Path(s["path"]).with_suffix("").glob("subagents/agent-*.jsonl"))
+    since, seen = time.time() - hours * 3600, {}
+    for f in files:
+        try:
+            if f.stat().st_mtime < since:
+                continue
+            with open(f, "rb") as fh:
+                for line in fh:
+                    if not line.startswith(b'{"type":"assistant"') or b'"output_tokens"' not in line:
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    t, m = ts(e.get("timestamp") or ""), e.get("message") or {}
+                    if t and t >= since and m.get("id"):
+                        seen[m["id"]] = (m.get("usage") or {}).get("output_tokens", 0)
+        except OSError:
+            continue
+    return sum(seen.values())
+
+
+def check_claude(src):
+    """Claude Code's own /usage, read with `claude -p --no-session-persistence /usage`: a local
+    command, so no model call and no tokens, and no session is saved. Falls back to an estimate."""
+    exe = shutil.which("claude")
+    if exe:
+        work = HOME / ".cache" / "team-kit" / "usage"  # a folder of its own, so no project's settings apply
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            rc, out, e2 = run_cmd([exe, "-p", "--no-session-persistence", "/usage"], CLAUDE_TIMEOUT, cwd=str(work))
+            meters = parse_usage(out)
+            if meters:
+                first = next((l.strip() for l in out.splitlines() if l.strip()), "")
+                return {"meters": meters, "route": "claude -p /usage", "note": first[:160]}
+            err = "/usage showed no limits: " + (out.strip() or e2.strip())[:200]
+        except RuntimeError as x:
+            err = str(x)
+    else:
+        err = "claude is not on this server's PATH"
+    n = usage_estimate()
+    if n is None:
+        raise RuntimeError(err)
+    return {"meters": [{"label": "this session, last 5 h", "used": float(n), "limit": None, "unit": "output tokens",
+                        "reset": "", "note": "estimate from the logs, not Claude's limit"}],
+            "estimate": True, "route": "estimate from the logs", "note": f"Claude's /usage could not be read: {err}"}
+
+
+def approval_key(scope_dir, command):
+    return hashlib.sha256(f"{scope_dir}\n{command}".encode()).hexdigest()[:24]
+
+
+def approved_keys():
+    try:
+        d = json.loads(APPROVED.read_text())
+        return set(x for x in d if isinstance(x, str)) if isinstance(d, list) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def read_res_file(path):
+    """(entries, the whole file, error) of one resources.json; a missing file is empty."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], {}, None
+    except OSError as err:
+        return [], {}, f"{path}: {err.strerror}"
+    try:
+        d = json.loads(raw) if raw.strip() else {}
+    except ValueError as err:
+        return [], {}, f"{path}: not valid JSON ({err})"
+    if isinstance(d, list):
+        d = {"sources": d}
+    if not isinstance(d, dict) or not isinstance(d.get("sources", []), list):
+        return [], {}, f"{path}: expected {{\"sources\": [...]}}"
+    return [e for e in d.get("sources", []) if isinstance(e, dict)], d, None
+
+
+def res_project_dir(cwd):
+    """The start folder's .claude/team-kit: the nearest existing one up to the git root (as for the
+    tweak files); with none yet, the git root's (or, outside git, the session folder's own)."""
+    found = project_tweak_dir(cwd)
+    if not found or found.is_dir():
+        return found
+    d = Path(cwd)
+    for _ in range(64):
+        if d == HOME or d.parent == d:
+            break
+        if (d / ".git").exists():
+            return d / ".claude" / "team-kit"
+        d = d.parent
+    return found
+
+
+def res_dirs(cwd):
+    out = {"personal": HOME / ".claude" / "team-kit"}
+    proj = res_project_dir(cwd)
+    if proj and proj.resolve() != out["personal"].resolve():
+        out["project"] = proj
+    return out
+
+
+def res_sources(cwd):
+    """Every source to check, in order: the built-ins, then personal, then project entries."""
+    dirs = res_dirs(cwd)
+    srcs = {"local": {"name": "local", "kind": "machine", "label": "This machine", "origin": "built-in"},
+            "claude": {"name": "claude", "kind": "claude", "label": "Claude usage", "origin": "built-in"}}
+    errors, approved = [], approved_keys()
+    for scope, d in dirs.items():
+        entries, _, err = read_res_file(d / RES_FILE)
+        if err:
+            errors.append(err)
+        for e in entries:
+            name = str(e.get("name") or e.get("ssh") or "").strip()[:60]
+            if not name:
+                continue
+            if e.get("disabled"):
+                srcs.pop(name, None)
+                continue
+            s = {"name": name, "label": str(e.get("label") or name)[:60], "origin": scope, "file": str(d / RES_FILE),
+                 "addedBy": str(e.get("added_by") or "")[:60], "addedAt": str(e.get("added_at") or "")[:40],
+                 "note": str(e.get("note") or "")[:200], "every": e.get("every")}
+            if e.get("command"):
+                s.update(kind="service", command=str(e["command"]))
+                if scope == "project" and approval_key(str(d), s["command"]) not in approved:
+                    s["blocked"] = "not run: a command from a project file runs only once approved on this computer (add it with the resources_edit tool)"
+            elif name == "claude" or e.get("kind") == "claude":
+                s.update(kind="claude", name="claude", label=s["label"] if e.get("label") else "Claude usage")
+            else:
+                s["kind"] = "machine"
+                if e.get("ssh") and not e.get("local"):
+                    s["ssh"] = str(e["ssh"]).strip()
+                elif name != "local" and not e.get("local"):
+                    s["blocked"] = "a machine needs \"ssh\": \"user@host\" or \"local\": true"
+            if e.get("ssh"):
+                s["ssh"] = str(e["ssh"]).strip()
+                if not SSH_TARGET.match(s["ssh"]):
+                    s["blocked"] = "ssh must be a plain user@host or host"
+            srcs[s["name"]] = s
+    return list(srcs.values()), errors
+
+
+RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None}
+
+
+def res_publish(name, **kv):
+    with RES["lock"]:
+        RES["state"].setdefault(name, {}).update(kv)
+        RES["seq"] += 1
+
+
+def res_run(src):
+    kind, name = src["kind"], src["name"]
+    try:
+        data = check_machine(src) if kind == "machine" else check_claude(src) if kind == "claude" else check_service(src)
+        res_publish(name, running=False, checked=time.time(), answered=time.time(), data=data, error=None)
+    except Exception as err:  # a failing source shows its error and keeps its last answer
+        res_publish(name, running=False, checked=time.time(), error=str(err)[:400] or type(err).__name__)
+
+
+def res_every(s):
+    e = s.get("every")
+    if isinstance(e, (int, float)) and not isinstance(e, bool) and e >= 10:
+        return e
+    return {"machine": MACHINE_EVERY, "claude": CLAUDE_EVERY}.get(s["kind"], SERVICE_EVERY)
+
+
+def res_loop():
+    """Checks every source when it is due, while a page is open or /api/resources was asked
+    in the last 2 minutes; each check in its own thread, so a slow one holds up nothing else."""
+    while True:
+        if TABS["open"] > 0 or time.time() - RES["wanted"] < 120:
+            try:
+                srcs, errors = res_sources(session_cwd(DEFAULT))
+            except Exception as err:
+                srcs, errors = [], [f"resources: {err}"]
+            with RES["lock"]:
+                if RES["sources"] != srcs or RES["errors"] != errors:
+                    RES["sources"], RES["errors"] = srcs, errors
+                    RES["seq"] += 1
+            now = time.time()
+            for s in srcs:
+                st = RES["state"].get(s["name"], {})
+                if s.get("blocked") or st.get("running") or now - st.get("checked", 0) < res_every(s):
+                    continue
+                res_publish(s["name"], running=True)
+                threading.Thread(target=res_run, args=(s,), daemon=True).start()
+        time.sleep(1)
+
+
+def res_start():
+    with RES["lock"]:
+        if RES["thread"] is None:
+            RES["thread"] = threading.Thread(target=res_loop, daemon=True)
+            RES["thread"].start()
+
+
+def resources_view():
+    with RES["lock"]:
+        out = []
+        for s in RES["sources"]:
+            st = RES["state"].get(s["name"], {})
+            out.append({**{k: v for k, v in s.items() if k != "command"}, "every": res_every(s), "running": bool(st.get("running")),
+                        "checked": st.get("checked"), "answered": st.get("answered"),
+                        "error": s.get("blocked") or st.get("error"), "data": st.get("data")})
+        return {"seq": RES["seq"], "sources": out, "errors": list(RES["errors"]), "now": time.time()}
+
+
+# ---- Resources from the command line: the resources_scan and resources_edit tools run these ----
+
+def ssh_try(target, timeout=12):
+    try:
+        rc, out, err = run_cmd(["ssh", *SSH_OPTS, target, "echo team-kit-ok; id -un; uname -sn; command -v nvidia-smi /usr/lib/wsl/lib/nvidia-smi 2>/dev/null | head -1"], timeout)
+    except RuntimeError as x:
+        return {"ok": False, "error": str(x)}
+    lines = out.strip().splitlines()
+    if rc == 0 and lines and lines[0] == "team-kit-ok":
+        return {"ok": True, "user": lines[1] if len(lines) > 1 else "", "uname": lines[2] if len(lines) > 2 else "", "nvidia": len(lines) > 3}
+    return {"ok": False, "error": ((err.strip().splitlines() or [f"exit {rc}"])[-1])[:200]}
+
+
+def resources_scan(cwd):
+    """Machines this one might use, each with a BatchMode ssh test: Tailscale peers, ~/.ssh/config
+    hosts, ssh user@host targets from the shell history, and local-network neighbours with port 22
+    open. Reads and connects only; adds nothing."""
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    cands, notes = {}, []
+
+    def add(host, via, user=None, **info):
+        host = host.strip().rstrip(".")
+        if not host or "@" in host or not SSH_TARGET.match(host):
+            return
+        c = cands.setdefault(host.lower(), {"host": host, "via": [], "users": []})
+        if via not in c["via"]:
+            c["via"].append(via)
+        if user and user not in c["users"] and SSH_TARGET.match(user):
+            c["users"].append(user)
+        for k, v in info.items():
+            c.setdefault(k, v)
+
+    ts_bin = shutil.which("tailscale")
+    if ts_bin:
+        try:
+            rc, out, err = run_cmd([ts_bin, "status", "--json"], 10)
+            d = json.loads(out) if rc == 0 else {}
+            if rc != 0:
+                notes.append(f"tailscale status: {(err or out).strip()[:120]}")
+            for p in (d.get("Peer") or {}).values():
+                name = (p.get("DNSName") or "").split(".")[0] or p.get("HostName") or ""
+                add(name, "tailscale", os=p.get("OS"), online=bool(p.get("Online")))
+        except (RuntimeError, ValueError) as x:
+            notes.append(f"tailscale: {x}")
+    else:
+        notes.append("tailscale: not installed")
+    try:
+        hosts = []
+        for line in (HOME / ".ssh" / "config").read_text(errors="replace").splitlines():
+            m = re.match(r"\s*(\w+)\s*[= ]\s*(.*?)\s*$", line)
+            if not m:
+                continue
+            k, v = m.group(1).lower(), m.group(2)
+            if k == "host":
+                hosts = [h for h in v.split() if not any(ch in h for ch in "*?!")]
+                for h in hosts:
+                    add(h, "ssh-config")
+            elif k == "match":
+                hosts = []
+            elif k == "user":
+                for h in hosts:
+                    add(h, "ssh-config", v)
+    except OSError:
+        pass
+    for hist in (HOME / ".bash_history", HOME / ".zsh_history"):
+        try:
+            text = hist.read_text(errors="replace")[-2_000_000:]
+        except OSError:
+            continue
+        for m in re.finditer(r"(?:^|[;&|\s:])ssh\s+(?:-\S+\s+)*?([A-Za-z0-9._-]+)@([A-Za-z0-9][A-Za-z0-9._-]*)", text, re.M):
+            add(m.group(2), "shell-history", m.group(1))
+    try:  # neighbours on the local network that answer on port 22
+        rc, out, _ = run_cmd(["ip", "neigh"], 5)
+        ips = [l.split()[0] for l in out.splitlines() if re.search(r"REACHABLE|STALE|DELAY", l) and re.fullmatch(r"[\d.]+", l.split()[0])]
+
+        def port22(ip):
+            try:
+                with socket.create_connection((ip, 22), timeout=1):
+                    return ip
+            except OSError:
+                return None
+        with ThreadPoolExecutor(16) as ex:
+            for ip in filter(None, ex.map(port22, ips[:64])):
+                add(ip, "local-network")
+    except RuntimeError:
+        pass
+    # The users to try: the candidate's own; else the users seen for other machines, then this user.
+    me = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    seen_users = []
+    for c in cands.values():
+        seen_users += [u for u in c["users"] if u not in seen_users]
+    fallback = seen_users + ([me] if me and me not in seen_users else [])
+    srcs, _ = res_sources(cwd)
+    have = {s["ssh"].split("@")[-1].lower(): s["name"] for s in srcs if s.get("ssh")}
+    jobs = []
+    for c in cands.values():
+        if c["host"].lower() in have:
+            c["already"] = have[c["host"].lower()]
+        if c.get("online") is False:
+            c["ssh"] = {"ok": False, "error": "offline in Tailscale: not tried"}
+        elif c.get("os") in ("windows", "android", "iOS"):
+            c["ssh"] = {"ok": False, "error": f"{c['os']}: not tried"}
+        else:
+            jobs.append((c, (c["users"] or fallback or [None])[:4]))
+
+    def test(job):
+        c, users = job
+        tried, r = [], {"ok": False, "error": "not tried"}
+        for u in users:
+            r = ssh_try(f"{u}@{c['host']}" if u else c["host"])
+            tried.append(u or "(default)")
+            if r["ok"]:
+                return c, {**r, "target": f"{r.get('user') or u}@{c['host']}", "tried": tried}
+        return c, {**r, "tried": tried}
+    with ThreadPoolExecutor(12) as ex:
+        for c, r in ex.map(test, jobs):
+            c["ssh"] = r
+    out = sorted(cands.values(), key=lambda c: (not c.get("ssh", {}).get("ok"), c["host"].lower()))
+    return {"candidates": out, "notes": notes, "file": str(res_dirs(cwd).get("project") or res_dirs(cwd)["personal"]) + "/" + RES_FILE,
+            "next": "Nothing was added. Ask the person which of the machines that answer to add; add each with resources_edit."}
+
+
+def resources_edit(cwd, req):
+    """Adds or removes one entry in resources.json: the start folder's (default) or the personal one."""
+    action = req.get("action")
+    dirs = res_dirs(cwd)
+    scope = req.get("scope") or ("project" if "project" in dirs else "personal")
+    if scope not in dirs:
+        return {"ok": False, "error": "this session runs in the home folder, so there is no project folder: use scope personal"}
+    d = dirs[scope]
+    f = d / RES_FILE
+    entries, data, err = read_res_file(f)
+    if err:
+        return {"ok": False, "error": err + "; fix or remove the file first"}
+    name = str(req.get("name") or req.get("ssh") or "").strip()
+    if not name or len(name) > 60:
+        return {"ok": False, "error": "name is required (at most 60 characters)"}
+    key = lambda x: str(x.get("name") or x.get("ssh") or "")
+    if action == "remove":
+        left = [e for e in entries if key(e) != name]
+        if len(left) == len(entries):
+            hint = "; to hide a built-in, add it with disabled: true" if name in ("local", "claude") else ""
+            return {"ok": False, "error": f"no entry named {name!r} in {f}{hint}"}
+        write_json(f, {**data, "sources": left})
+        return {"ok": True, "path": str(f), "removed": name}
+    if action != "add":
+        return {"ok": False, "error": "action must be add or remove"}
+    e = {"name": name}
+    for k in ("label", "ssh", "command", "note"):
+        if isinstance(req.get(k), str) and req[k].strip():
+            e[k] = req[k].strip()
+    for k in ("local", "disabled"):
+        if req.get(k) is True:
+            e[k] = True
+    if isinstance(req.get("every"), (int, float)) and not isinstance(req.get("every"), bool) and req["every"] >= 10:
+        e["every"] = req["every"]
+    kinds = [k for k in ("ssh", "command", "local", "disabled") if e.get(k)]
+    if not (len(kinds) == 1 or kinds == ["ssh", "command"]):
+        return {"ok": False, "error": "give one of: ssh (a machine), local: true (this machine), command (a service; with ssh it runs there), disabled: true (hide a built-in)"}
+    if e.get("ssh") and not SSH_TARGET.match(e["ssh"]):
+        return {"ok": False, "error": "ssh must be a plain user@host or host"}
+    e["added_by"] = str(req.get("added_by") or "unknown")[:60]
+    e["added_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    write_json(f, {**data, "sources": [x for x in entries if key(x) != name] + [e]})
+    out = {"ok": True, "path": str(f), "entry": e}
+    if e.get("command") and scope == "project":  # added through this tool, so the person allowed it
+        ap = approved_keys() | {approval_key(str(d), e["command"])}
+        write_json(APPROVED, sorted(ap))
+    if e.get("ssh") and not e.get("command"):
+        out["sshTest"] = ssh_try(e["ssh"])
+    return out
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    mask = os.umask(0); os.umask(mask)
+    os.chmod(tmp, 0o666 & ~mask)
+    os.replace(tmp, path)
+
+
 PAGE = HERE / "orgchart.html"
 
 
@@ -848,6 +1410,9 @@ class H(BaseHTTPRequestHandler):
             self.send((HERE / "vendor" / "modern-screenshot.js").read_bytes(), "text/javascript")
         elif u.path == "/api/whoami":  # the plugin looks for a server of its session before starting one
             self.send({"app": "team-kit-orgchart", "session": DEFAULT, "pid": os.getpid(), "token": TOKEN if self.headers.get("X-Team-Kit-Plugin") == "1" else None})
+        elif u.path == "/api/resources":
+            RES["wanted"] = time.time(); res_start()
+            self.send(resources_view())
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":
@@ -888,11 +1453,15 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver = None, 0.0, None
+        last, beat, ver, res_seq = None, 0.0, None, None
         with TABS["lock"]:
             TABS["open"] += 1
+        res_start()
         try:
             while True:
+                if RES["seq"] != res_seq:  # machines and services: the data itself, no fetch needed
+                    res_seq = RES["seq"]
+                    self.wfile.write(b"event: resources\ndata: " + json.dumps(resources_view()).encode() + b"\n\n"); self.wfile.flush()
                 if version() != ver:
                     ver = version()
                     self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
@@ -978,6 +1547,19 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args[:1] in (["--resources-scan"], ["--resources-edit"]):
+        # For the plugin's resources_scan and resources_edit tools: --cwd <session folder>; the edit
+        # request is JSON on standard input. Prints one JSON answer.
+        cwd = args[args.index("--cwd") + 1] if "--cwd" in args else os.getcwd()
+        if args[0] == "--resources-scan":
+            print(json.dumps(resources_scan(cwd), indent=1))
+        else:
+            try:
+                req = json.loads(sys.stdin.read() or "{}")
+            except ValueError:
+                req = None
+            print(json.dumps(resources_edit(cwd, req) if isinstance(req, dict) else {"ok": False, "error": "the request must be a JSON object"}, indent=1))
+        sys.exit(0)
     port = 8765
     detach = "--detach" in args
     if detach:
