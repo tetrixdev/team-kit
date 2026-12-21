@@ -88,27 +88,47 @@ function bandOrder() {  // lead, helpers in lane order, others, then Claude Code
   const lane = id => id === "claude" ? 1e6 : id === "other" ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
   return [...ids].sort((x, y) => lane(x) - lane(y));
 }
-// Each agent its own colour from a fixed palette of 12 that stay apart (ΔE76 >= 20 at the bands'
-// 60 % on light and dark), in order of its first sample today; kept while the page is open.
-// Agents 13-24 reuse the colours hatched; then it cycles.
-const BAND_PAL = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#f5d000", "#b07aa1", "#ff6fb5", "#9c755f", "#0099ff", "#1f3a93", "#8b0a50"];
-const bandSeen = new Map();  // id -> index, by first sample
-function bandIdx(id) {
-  if (!bandSeen.has(id)) for (const p of uh.pts) for (const x of Object.keys(p[1])) if (!USE_GREY[x] && !bandSeen.has(x)) bandSeen.set(x, bandSeen.size);
-  if (!bandSeen.has(id)) bandSeen.set(id, bandSeen.size);
-  return bandSeen.get(id);
+// One colour per agent, everywhere on the page (the icon's shape says the role): --ag0..--ag8 in
+// orgchart.css, a light and a dark tone each. Given in start order from the timeline's list, which
+// always holds every agent of the session; the lead has its own. An agent gets the colour that has
+// been free longest, so agents at work at the same time share one only when all are taken; every
+// second user of a colour is hatched in the bands. Kept in localStorage: an agent that is woken up
+// again after it ended would otherwise shift the later ones at a reload.
+const AG_N = 9;
+let agOf = { sid: null, at: null, map: {} };  // map: id -> n; colour n % AG_N, hatched when floor(n / AG_N) is odd
+function agIdx(id) {
+  if (agOf.sid !== sid) { let all = {}; try { all = JSON.parse(localStorage.getItem("teamKitAgentInk")) || {}; } catch {} agOf = { sid, at: null, map: all[sid] || {} }; }
+  if (agOf.at !== tl.agents) {
+    agOf.at = tl.agents; const m = agOf.map; let added = false;
+    const list = tl.agents.filter(a => a.id !== "lead" && a.first != null).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1));
+    for (const a of list) {
+      if (m[a.id] != null) continue;
+      const free = Array(AG_N).fill(-Infinity), top = Array(AG_N).fill(-1);  // when each colour's last user ended, its highest n
+      for (const b of list) { const n = m[b.id]; if (n == null) continue; const c = n % AG_N; free[c] = Math.max(free[c], b.done ? b.last ?? b.first : Infinity); top[c] = Math.max(top[c], n); }
+      let c = 0; for (let i = 1; i < AG_N; i++) if (free[i] < free[c] || (free[i] === free[c] && top[i] < top[c])) c = i;
+      m[a.id] = top[c] < 0 ? c : top[c] + AG_N; added = true;
+    }
+    if (added) try {
+      const all = JSON.parse(localStorage.getItem("teamKitAgentInk")) || {}; delete all[sid]; all[sid] = m;
+      localStorage.setItem("teamKitAgentInk", JSON.stringify(Object.fromEntries(Object.entries(all).slice(-20))));  // the last 20 sessions
+    } catch {}
+  }
+  return agOf.map[id];
 }
-const bandInk = id => USE_GREY[id] || BAND_PAL[bandIdx(id) % BAND_PAL.length];
-const bandHatched = id => !USE_GREY[id] && Math.floor(bandIdx(id) / BAND_PAL.length) % 2 === 1;
+// For HTML (follows the theme by itself); agentPx is the same colour as the canvas needs it.
+const agentInk = id => id === "lead" ? inkOf("lead") : USE_GREY[id] || (agIdx(id) == null ? "var(--muted)" : `var(--ag${agIdx(id) % AG_N})`);
+const agentPx = id => { const v = agentInk(id), m = /^var\((.+)\)$/.exec(v); return m ? cssVar(m[1]) : v; };
+const agentBadge = (a, cls = "") => badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), cls, agentInk(a.id));
+const bandHatched = id => id !== "lead" && !USE_GREY[id] && Math.floor((agIdx(id) || 0) / AG_N) % 2 === 1;
 const hatchCache = new Map();
 function bandFill(g, id) {
-  const ink = bandInk(id); if (!bandHatched(id)) return ink;
+  const ink = agentPx(id); if (!bandHatched(id)) return ink;
   let c = hatchCache.get(ink);
   if (!c) { c = document.createElement("canvas"); c.width = c.height = 6; const h = c.getContext("2d");
     h.strokeStyle = ink; h.lineWidth = 2; h.beginPath(); h.moveTo(-1, 7); h.lineTo(7, -1); h.moveTo(5, 7); h.lineTo(7, 5); h.moveTo(-1, 1); h.lineTo(1, -1); h.stroke(); hatchCache.set(ink, c); }
   return g.createPattern(c, "repeat");
 }
-function useType(id) { return id === "lead" ? "lead" : lastData?.helpers?.find(h => h.id === id)?.type; }
+function useType(id) { return id === "lead" ? "lead" : tl.by[id]?.type || lastData?.helpers?.find(h => h.id === id)?.type; }
 const bandVal = (kind, v) => kind === "cpu" ? v[0] / uh.cpus : uh.mem ? v[1] * 1e6 / uh.mem * 100 : 0;  // % of the machine
 function paintBand(g, st, X, t0, t1) {
   const kind = st.g.band, order = bandOrder(), gap = (tl.day ? 60 : 10) * 3.5;
@@ -133,14 +153,15 @@ function paintBand(g, st, X, t0, t1) {
   });
   g.restore();
 }
-// Hover rows for a band strip: each agent's share at that moment.
+// Hover rows for a band strip: each agent's share at that moment, with its icon as in the column header.
+const bandBadge = id => USE_GREY[id] ? `<span class="tile sm" style="background:${USE_GREY[id]}"></span>` : agentBadge({ id, type: useType(id) || "?" }, "sm");
 function bandRows(kind, t) {
   let lo = 0, hi = uh.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (uh.pts[m][0] < t) lo = m + 1; else hi = m; }
   const p = [uh.pts[lo - 1], uh.pts[lo]].filter(p => p && Math.abs(p[0] - t) < (tl.day ? 90 : 25)).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
   if (!p) return '<div class="muted" style="font-size:12px">No process sample at this time.</div>';
   const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2]).sort((a, b) => b[2] - a[2]);
   const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
-  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { ink: bandInk(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
+  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
     value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("");
 }
 // A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
@@ -164,7 +185,7 @@ function paintTokens(g, G, off, Hv) {
     const pts = [];
     for (let t = from; t <= to; t += bin) pts.push([x0 + w * (b.get(t) || 0) / (dayMax[dk(t)] || 1), Y(t + bin / 2)]);
     if (pts.length > 1) {
-      g.strokeStyle = g.fillStyle = inkOf(a.type); g.beginPath(); pts.forEach(([x, y], j) => j ? g.lineTo(x, y) : g.moveTo(x, y));
+      g.strokeStyle = g.fillStyle = agentPx(a.id); g.beginPath(); pts.forEach(([x, y], j) => j ? g.lineTo(x, y) : g.moveTo(x, y));
       g.globalAlpha = 0.5; g.stroke();
       g.lineTo(x0, pts[pts.length - 1][1]); g.lineTo(x0, pts[0][1]); g.closePath(); g.globalAlpha = 0.1; g.fill();  // a faint area from the lane's left edge
     }

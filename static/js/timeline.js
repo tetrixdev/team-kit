@@ -292,10 +292,10 @@ function layout() {
   edgeText(); if (tl.day) $("#tledge").textContent = "";
   // A header card at the top of each agent's stretch (one per agent, also when its start is not loaded).
   $("#tllabels").innerHTML = tl.agents.map(a => {
-    const k = tl.lanes[a.id], ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
+    const k = tl.lanes[a.id], sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const top = a.first == null ? -1 : Y(a.first) - HDR + 3, hide = tl.day || k == null || top < 0;
     return `<div class="sh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" data-k="${k || 0}" style="${hide ? "display:none;" : ""}top:${top}px;height:${HDR - 7}px">
-      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}
+      ${agentBadge(a)}
       <span class="txt"><span class="nm">${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("");
   placeLanes(G); $("#tledge").style.top = Math.max(8, tl.top - HDR - 28) + "px";
   drawChat();
@@ -479,7 +479,7 @@ function paint() {
     const y = Math.round(Y(m.t)) + 0.5, right = b > a; if (!vis(y, y)) continue;
     const cx = (k, x) => k ? Math.max(G.lo, Math.min(G.hi - 2, x)) : x;  // a lane scrolled out of view: to the edge
     const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
-    tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
+    tl.geo.push({ m, y, x1, x2, right, color: agentPx(m.from) });
   }
   // Overview: arrows faint, thin and headless; those of the hovered lane or arrow at full strength.
   const ha = tl.day ? (tl.hover?.agent || tl.storyAgent || null) : null, hot = t => t.m.id === hm || (ha && (t.m.from === ha || t.m.to === ha));
@@ -572,10 +572,10 @@ function laneHeads(G, off, Hv) {
     const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
-    const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
+    const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
     return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" data-prompt="${esc(a.id === "lead" ? "lead" : a.type)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick for its role instructions.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
-      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
+      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -638,7 +638,7 @@ function resPop(ev, t, grp) {
 function showPop(ev, m) {
   const A = tl.by[m.from] || { id: m.from, type: "?" }, B = tl.by[m.to] || { id: m.to, type: "?" }, pop = $("#tlpop");
   const kind = m.kind === "start" ? '<span class="pill">started it</span>' : m.kind === "report" ? '<span class="pill">report</span>' : "";
-  pop.innerHTML = fill("t-msgpop", { fromBadge: badge(A.type, nameOf(A).slice(0, 1).toUpperCase(), "sm"), from: esc(nameOf(A)), toBadge: badge(B.type, nameOf(B).slice(0, 1).toUpperCase(), "sm"), to: esc(nameOf(B)),
+  pop.innerHTML = fill("t-msgpop", { fromBadge: agentBadge(A, "sm"), from: esc(nameOf(A)), toBadge: agentBadge(B, "sm"), to: esc(nameOf(B)),
     when: `· ${clock(m.t, true)}`, kind, summary: m.summary && m.kind !== "report" ? m.summary : "", body: md(m.text) });
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
@@ -667,7 +667,7 @@ function segPopDraw() {
   const { a, s, x: cx, y: cy } = tl.segAt || {}; if (!a) return;
   const r = segOut.get(segKey(a, s)), pop = $("#tlpop"), think = s[2] === "thinking";
   const out = !segKey(a, s) ? "" : r === undefined || r === null ? "loading…" : r.error ? r.error : r.pending ? "(still running: no output yet)" : (r.text || (think ? "(no text written here: the stretch ended in a tool call)" : "(no output)"));
-  pop.innerHTML = fill("t-segpop", { badge: badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), "sm"), name: esc(nameOf(a)), what: `· ${KLABEL[s[2]] || s[2]}`,
+  pop.innerHTML = fill("t-segpop", { badge: agentBadge(a, "sm"), name: esc(nameOf(a)), what: `· ${KLABEL[s[2]] || s[2]}`,
     when: `${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}${r?.secs != null && !think ? ` · the call took ${dur(r.secs)}` : ""}`,
     use: useText(a.id, a.status !== "done"), cmd: s[3] || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""), outhead: segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
     out, outcls: `out${r?.isError ? " err" : ""}`, hint: pop.classList.contains("pinned") ? "Pinned: select or scroll the text; Esc or a click elsewhere closes it." : "Click the bar to pin this." });

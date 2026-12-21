@@ -74,7 +74,7 @@ function dayStory(box) {
   tl.dayRows = rows;
   box.innerHTML = (rows.length ? "" : `<p class="muted">Nothing happened today yet.</p>`) + rows.map((r, i) => {
     const e = r.e, a = tl.by[e.agent];
-    const icon = e.kind === "start" && a ? badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), "sm") : evIcon(e.kind);
+    const icon = e.kind === "start" && a ? agentBadge(a, "sm") : evIcon(e.kind);
     return `<div class="dm ${e.kind}" data-r="${i}" style="top:${Math.max(0, Math.round(r.y - ROWH / 2))}px">${icon}<span>${esc(e.text.slice(0, 140))}</span>${r.more.length ? `<b>+${r.more.length}</b>` : ""}</div>`;
   }).join("");
 }
@@ -138,7 +138,7 @@ function strPop(ev, h) {
   const a = tl.by[h.agent], st = tl.str[h.agent]?.[h.i]; if (!st) return;
   const pop = $("#tlpop"), tot = Object.values(st.mix).reduce((n, v) => n + v, 0);
   pop.classList.remove("seg", "pinned");
-  pop.innerHTML = `<div class="ph">${badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), "sm")}${esc(nameOf(a))} <span class="t">· ${clock(st.t0)}–${clock(st.t1)} · ${dur(st.t1 - st.t0)}</span></div>` +
+  pop.innerHTML = `<div class="ph">${agentBadge(a, "sm")}${esc(nameOf(a))} <span class="t">· ${clock(st.t0)}–${clock(st.t1)} · ${dur(st.t1 - st.t0)}</span></div>` +
     (a.description ? `<div class="sm">${esc(a.description)}</div>` : "") +
     KORDER.filter(k => st.mix[k] >= 1).map(k => `<div class="mixrow"><i style="background:var(--k-${k})"></i><span>${KLABEL[k]}</span><b>${dur(st.mix[k])}</b><em>${Math.round(100 * st.mix[k] / tot)}%</em></div>`).join("") +
     `<div class="sm">${st.calls} tool call${st.calls === 1 ? "" : "s"}${st.fails ? `, <span class="bad">${st.fails} failed</span>` : ""}${st.longest ? ` · longest ${dur(st.longest[1] - st.longest[0])}: ${esc(String(st.longest[3] || "").slice(0, 90))}` : ""}</div>` +

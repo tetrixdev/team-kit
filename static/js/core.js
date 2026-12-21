@@ -99,7 +99,7 @@ function fill(id, d) {
   return box.innerHTML;
 }
 // Logos: the plugin's roles have their own, icons.json can assign one to any agent type (an emoji
-// or an image); the rest keep a letter. Drawn in the agent's colour on a tinted tile.
+// or an image); the rest keep a letter. Drawn in the agent's colour (`ink`, agentInk() in usage.js; without it the role's) on a tinted tile.
 let ICONS = {};
 // Font Awesome Free, from the plugin's own copy: a browser loads each font only when a logo of
 // that style is shown, and caches it for good (the URL carries the version).
@@ -112,8 +112,8 @@ async function loadIcons(strict = false) {  // strict: throw on failure, so star
       `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};font-display:block;src:url(/vendor/fontawesome/${file}.woff2?v=${encodeURIComponent(d.fa)}) format("woff2")}`).join("")}</style>`);
   } catch (e) { if (strict) throw e; }
 }
-function badge(type, letter, cls = "") {
-  const ink = inkOf(type), ic = ICONS[type] || ICONS[short(String(type))];
+function badge(type, letter, cls = "", ink = inkOf(type)) {
+  const ic = ICONS[type] || ICONS[short(String(type))];
   const one = t => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter().segment(t)].length === 1 : [...t].length <= 2;
   const fa = ic?.fa && FA_FACE[ic.style] && /^[0-9a-f]{2,5}$/.test(ic.fa);
   const inner = fa ? `<i class="fa" style="font-family:${FA_FACE[ic.style][0]};font-weight:${FA_FACE[ic.style][2]}">&#x${ic.fa};</i>` : (ic?.emoji && one(ic.emoji) ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));

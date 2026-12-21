@@ -37,7 +37,7 @@ function sides(src) {
   const h = src && src !== "lead" && src !== "call" ? lastData?.helpers?.find(x => x.id === src) : null;
   if (!h) return { you: { name: "You", av: `<span class="av you">${fi("f007")}</span>` }, claude: { name: "Claude", av: badge("lead", "L", "av") } };
   const n = short(h.type || "helper");
-  return { you: { name: "Lead", av: badge("lead", "L", "av") }, claude: { name: n, av: badge(h.type, n.slice(0, 1).toUpperCase(), "av") } };
+  return { you: { name: "Lead", av: badge("lead", "L", "av") }, claude: { name: n, av: badge(h.type, n.slice(0, 1).toUpperCase(), "av", agentInk(h.id)) } };
 }
 // One row. prev is the speaker of the message before (tools and notes between keep a run together):
 // a run of messages from one speaker shows its name, logo and time once.
