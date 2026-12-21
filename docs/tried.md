@@ -34,3 +34,12 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - **Timeline load line** (built in 1c7ba50, then taken out of the page): the server keeps each machine's CPU and busiest-GPU % per check (24 h at most, only while a page is open), at `/api/resources?hist=1`. The page part was removed because the Timeline view is being redesigned elsewhere; the history endpoint stays for it.
 - **Long-lived token** (`claude setup-token`, `CLAUDE_CODE_OAUTH_TOKEN`): when /usage gives no limits and that variable is set, the card says usage can't be read with a long-lived token and to sign in with `claude` on that machine. Checked with a fake token only; a real setup token was not tried.
 - **`claude plugin validate` got 6.5 s slower** (open): with the `tool.run` hook for `resources_edit` in register.ts, validate takes 7.5 s instead of 1 s, so check.sh takes 8 s instead of 2 s. It is the type check: an empty hook body costs the same; renaming its tool to an existing one (show_in_chart) makes it fast; other names, plain schema without enums, and a loosely typed schema constant are all still slow. Not solved.
+
+## Resources, Breaker check (December 2026)
+
+| Idea | Result | Kept? |
+|---|---|---|
+| ssh value `-Fcfg@x` in a project file (user part may start with '-') | passed SSH_TARGET; with an approved one-word command + ssh, ssh read `cfg@x` from the server's folder and its ProxyCommand ran locally (reproduced) | fixed in 909a219: user part may not start with '-' |
+| Service printing `{"used": NaN}` | /api/resources became invalid JSON; the page silently dropped the whole Resources strip | fixed in 909a219: non-finite numbers become null |
+| Hung command with a child (`sleep &`) | timeout kills only `sh`; children stay, one or two more per check | open: run in its own process group, kill the group |
+| Command printing 300 MB | server peaked at 910 MB resident | open: read at most ~1 MB |
