@@ -136,3 +136,18 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   this. Now a list block must start with an item; otherwise it is a paragraph. A numbered list
   that resumes at "3." keeps its number (`<ol start>`). Kept.
 - **Refuse long leading sleeps** (stayed): helpers waited 2194 s in 58 fixed sleeps (`sleep 100; cat task.output`, tmux `sleep 30`) in one session, still happening after the rule "never a fixed sleep" was in every prompt. A `tool.call` hook on Bash refuses a command that starts with `sleep` >= 10 s (also after `cd x &&`), not in run_in_background, not inside loops or quotes, not `sleep N &`. 16 regex cases right; live `claude -p`: `sleep 12; echo done` refused with the hint, `sleep 1; echo fine` runs.
+
+- **Org chart server: logs folded once, then only the new bytes** (Speed, stayed). `/api/session` and
+  `/api/conversation` parsed every transcript whole on every request (each log change sends
+  "update", so the page refetched and the parse ran again). Now `fold(path, Class)` keeps per log
+  and per kind (Summary, Conversation, Written) the result so far and the byte offset, feeds only
+  new complete lines, and starts over when the file shrank, has another inode, changed mtime at
+  the same size, or the 64 bytes before the offset differ. Views return copies; helper links of
+  tool calls are filled in at view time from the meta files, as before. Frozen copy of an 18 MB
+  lead log + 25 helpers: /api/session 800-1060 ms -> 6-7 ms unchanged; /api/conversation lead
+  210 ms -> 13-15 ms; cold parse about the same (730 ms). Old and new servers side by side, 49-59
+  endpoint replies each (session, every conversation, windows, written, toolresult, prompt,
+  timeline with `before`): identical on the frozen copy, the check fixture, and after appends
+  (mid-line, a last line with no newline), an in-place same-size edit, a bigger rewrite, a
+  truncate and a new inode; 12 parallel requests during growth all equal. RSS 98 vs 110 MB.
+  Not done: cold start (still one full parse per log), `/api/toolresult` (reads the log, ~30 ms).

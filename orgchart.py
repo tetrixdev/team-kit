@@ -38,18 +38,82 @@ def find_session(sid):
     return None
 
 
-def read_jsonl(path):
-    rows = []
+FOLDS = {}  # (log path, fold class) -> the fold of the log so far and the byte offset it reached
+FOLDS_LOCK = threading.Lock()
+LINE_END = re.compile(rb"\r\n|\r|\n")  # what reading the log as text (universal newlines) splits on
+
+
+def fold(path, make, *args):
+    """make().view(*args) after make().feed(row) for every JSON row of the log, in order.
+    The logs only grow, so each fold is kept per path and fed only the lines added since the last
+    call; it starts over when the file shrank or is another file (inode). A last line without a
+    line end counts once it parses (a JSON object cannot grow into another one), as it did when
+    the whole file was read each time. A file rewritten in place is caught by its mtime changing
+    at the same size, or by the bytes just before the offset no longer matching. view() runs
+    under the fold's lock and must return objects the caller may keep and change: never the
+    fold's own lists or dicts."""
+    path = str(path)
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    rows.append(json.loads(line))
-                except ValueError:
-                    pass
+        st = os.stat(path)
     except OSError:
-        pass
-    return rows
+        return make().view(*args)
+    key = (path, make)
+    with FOLDS_LOCK:
+        c = FOLDS.get(key)
+        if (c is None or c["file"] != (st.st_dev, st.st_ino) or st.st_size < c["off"]
+                or (st.st_size == c["off"] and c["mtime"] not in (None, st.st_mtime_ns))):
+            if len(FOLDS) > 512:
+                FOLDS.clear()
+            c = FOLDS[key] = {"file": (st.st_dev, st.st_ino), "off": 0, "mtime": None, "mark": b"", "acc": make(), "lock": threading.Lock()}
+    with c["lock"]:
+        if c["acc"] is None:  # dropped by a failed feed while this call waited
+            return fold(path, make, *args)
+        if st.st_size != c["off"]:
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(c["off"] - len(c["mark"]))
+                    data = fh.read()
+            except OSError:
+                data = c["mark"]
+            if not data.startswith(c["mark"]):  # not the file that was read before: start over
+                with FOLDS_LOCK:
+                    if FOLDS.get(key) is c:
+                        del FOLDS[key]
+                c["acc"] = None
+                return fold(path, make, *args)
+            data, start = data[len(c["mark"]):], c["off"]
+            cr = b"\r" in data
+            end = max(data.rfind(b"\n"), data.rfind(b"\r") if cr else -1) + 1
+            lines = (LINE_END.split(data[:end]) if cr else data[:end].split(b"\n"))[:-1]
+            acc = c["acc"]
+            try:
+                for line in lines:
+                    try:
+                        row = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        acc.feed(row)
+                c["off"] += end
+                if end < len(data):  # a last line with no line end yet
+                    try:
+                        row = json.loads(data[end:].decode("utf-8", "replace"))
+                    except ValueError:
+                        row = None  # still being written: read again next time
+                    else:
+                        if isinstance(row, dict):
+                            acc.feed(row)
+                        c["off"] += len(data) - end
+                used = data if c["off"] - start == len(data) else data[:end]
+                c["mark"] = (c["mark"] + used)[-64:]
+            except Exception:
+                c["acc"] = None  # half fed: drop it; the next call starts over
+                with FOLDS_LOCK:
+                    if FOLDS.get(key) is c:
+                        del FOLDS[key]
+                raise
+        c["mtime"] = st.st_mtime_ns if c["off"] == st.st_size else None  # read past the stat: not known
+        return c["acc"].view(*args)
 
 
 def text_of(content):
@@ -67,36 +131,51 @@ def clean(t):
     return t.strip()
 
 
-def summarize(rows):
-    """Stats over one transcript: first ask, last step, tokens, times."""
-    seen, first, last, cwd, ask, last_step, ctx = {}, None, None, None, None, None, 0
-    for e in rows:
+class Summary:
+    """Stats over one transcript, fed row by row (see fold): first ask, last step, tokens, times;
+    and the session's title and whether a voice call is open (used for the lead's log)."""
+
+    def __init__(self):
+        self.seen, self.first, self.last, self.cwd, self.ask, self.last_step, self.ctx, self.steps = {}, None, None, None, None, None, 0, 0
+        self.title, self.call = None, {"open": False, "since": None}
+
+    def feed(self, e):
         t = ts(e.get("timestamp") or "")
         if t:
-            first = first or t
-            last = t
-        cwd = cwd or e.get("cwd")
+            self.first = self.first or t
+            self.last = t
+        self.cwd = self.cwd or e.get("cwd")
         m = e.get("message") or {}
-        if e.get("type") == "user" and ask is None:
+        if e.get("type") == "user" and self.ask is None:
             c = clean(text_of(m.get("content")))
             if c and not note_of(c):  # the first thing really asked, not a command or a notice
-                ask = c
+                self.ask = c
         u = m.get("usage")
         if u and m.get("id"):
-            seen[m["id"]] = (u.get("output_tokens", 0),
-                             u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
-            ctx = seen[m["id"]][1]
-        if e.get("type") == "assistant" and isinstance(m.get("content"), list):
-            for b in m["content"]:
-                if b.get("type") == "tool_use" and b.get("name") != "VoiceCallRecord":
-                    last_step = call_title(b.get("name") or "", b.get("input"))
-                elif b.get("type") == "text" and b.get("text", "").strip():
-                    last_step = "wrote: " + b["text"].strip()[:120]
-    return {
-        "first": first, "last": last, "cwd": cwd, "ask": (ask or "")[:400],
-        "lastStep": last_step, "outTokens": sum(v[0] for v in seen.values()), "context": ctx,
-        "steps": sum(1 for e in rows if e.get("type") == "assistant"),
-    }
+            self.seen[m["id"]] = (u.get("output_tokens", 0),
+                                  u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
+            self.ctx = self.seen[m["id"]][1]
+        if e.get("type") == "assistant":
+            self.steps += 1
+            if isinstance(m.get("content"), list):
+                for b in m["content"]:
+                    if b.get("type") == "tool_use" and b.get("name") != "VoiceCallRecord":
+                        self.last_step = call_title(b.get("name") or "", b.get("input"))
+                    elif b.get("type") == "text" and b.get("text", "").strip():
+                        self.last_step = "wrote: " + b["text"].strip()[:120]
+        if self.title is None and e.get("type") in ("summary", "custom-title"):
+            self.title = e.get("summary") or e.get("title") or None
+        if e.get("type") == "system" and e.get("subtype") == "local_command":  # the last '/voice call' start or end
+            mk = CALL_MARK.search(str(e.get("content") or ""))
+            if mk:
+                self.call = {"open": mk.group(1) == "Started a call", "since": e.get("timestamp")}
+
+    def view(self):
+        return {
+            "first": self.first, "last": self.last, "cwd": self.cwd, "ask": (self.ask or "")[:400],
+            "lastStep": self.last_step, "outTokens": sum(v[0] for v in self.seen.values()), "context": self.ctx,
+            "steps": self.steps,
+        }, self.title, dict(self.call)
 
 
 def frontmatter(path):
@@ -133,24 +212,11 @@ def definitions(cwd):
 CALL_MARK = re.compile(r"<local-command-stdout>(Started a call|Ended the call)")
 
 
-def call_state(rows):
-    """Whether a voice call is open: the last '/voice call' start with no end after it."""
-    state = {"open": False, "since": None}
-    for e in rows:
-        if e.get("type") == "system" and e.get("subtype") == "local_command":
-            m = CALL_MARK.search(str(e.get("content") or ""))
-            if m:
-                state = {"open": m.group(1) == "Started a call", "since": e.get("timestamp")}
-    return state
-
-
 def session_view(sid):
     s = find_session(sid)
     if not s:
         return {"error": f"no session {sid}"}
-    lead_rows = read_jsonl(s["path"])
-    lead = summarize(lead_rows)
-    title = next((e.get("summary") or e.get("title") for e in lead_rows if e.get("type") in ("summary", "custom-title") and (e.get("summary") or e.get("title"))), None)
+    lead, title, call = fold(s["path"], Summary)
     folder = Path(s["path"]).with_suffix("")
     helpers = []
     for meta in sorted((folder / "subagents").glob("agent-*.meta.json")):
@@ -159,7 +225,7 @@ def session_view(sid):
         except (OSError, ValueError):
             md = {}
         aid = meta.name[len("agent-"):-len(".meta.json")]
-        st = summarize(read_jsonl(meta.with_name(f"agent-{aid}.jsonl")))
+        st = fold(meta.with_name(f"agent-{aid}.jsonl"), Summary)[0]
         now = time.time()
         if md.get("finished"):
             status = "done"
@@ -172,7 +238,7 @@ def session_view(sid):
     defs = definitions(lead["cwd"])
     for h in helpers:  # roles used that have no definition file (built-in types)
         defs.setdefault(h["type"], {"type": h["type"], "name": h["type"], "description": "built-in agent type", "source": "built-in"})
-    return {"view": VIEW, "snap": SNAP["seq"], "session": {**s, "path": None}, "title": title, "call": call_state(lead_rows), "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
+    return {"view": VIEW, "snap": SNAP["seq"], "session": {**s, "path": None}, "title": title, "call": call, "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
 
 
 def tail(path, n=58):
@@ -238,6 +304,78 @@ def note_of(text):
     return None
 
 
+class Conversation:
+    """The chat rows of one log, fed row by row (see fold). A tool call's helper (the helper its
+    Agent call started) is filled in by view(), from the meta files as they are now."""
+
+    def __init__(self):
+        self.items, self.calls, self.heard, self.run = [], {}, set(), None
+
+    def add(self, item):
+        self.items.append(item)
+        self.run = None
+
+    def feed(self, e):
+        items, calls, heard, add = self.items, self.calls, self.heard, self.add
+        m = e.get("message") or {}
+        kind, when = e.get("type"), e.get("timestamp")
+        c = m.get("content")
+        if kind == "api-request-blob":  # voice call records travel only in these rows
+            for b in c if isinstance(c, list) else []:
+                raw = b.get("text") if b.get("type") == "text" else text_of(b.get("content")) if b.get("type") == "tool_result" else ""
+                for talk in re.findall(r"<voice-call-talk>\s*(.*?)\s*</voice-call-talk>", raw or "", re.S):
+                    if talk not in heard:
+                        heard.add(talk)
+                        who, _, said = talk.partition(":")
+                        items.append({"kind": "voice", "who": who.strip(), "text": said.strip()[:4000]})
+            return
+        if kind == "system" and e.get("subtype") == "voice_call_talk":
+            for who, said in re.findall(r"^(\w[\w ]*?) \(voice\): (.*)$", str(e.get("content") or ""), re.M):
+                talk = f"{who} (voice): {said}"
+                if talk not in heard:
+                    heard.add(talk)
+                    items.append({"kind": "voice", "who": who + " (voice)", "text": said[:4000], "time": when})
+            return
+        if kind == "system" and e.get("subtype") == "local_command":
+            mk = CALL_MARK.search(str(e.get("content") or ""))
+            if mk:
+                add({"kind": "note", "text": "Call started" if mk.group(1) == "Started a call" else "Call ended", "detail": "", "time": when})
+            return
+        if kind not in ("user", "assistant"):
+            return
+        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else (c or [])
+        for b in blocks:
+            k = b.get("type")
+            if k == "text":
+                t = clean(b.get("text"))
+                if not t or "VoiceCallRecord" in t:
+                    continue
+                n = note_of(t) if kind == "user" else None
+                if n:
+                    add({"kind": "note", "text": n[0][:200], "detail": n[1][:4000], "time": when})
+                else:
+                    add({"kind": kind, "text": t[:8000], "time": when})
+            elif k == "tool_use" and b.get("name") != "VoiceCallRecord":
+                if self.run is None:
+                    self.run = {"kind": "tools", "calls": [], "time": when}
+                    items.append(self.run)
+                call = {"id": b.get("id"), "name": b.get("name"), "title": call_title(b.get("name") or "", b.get("input")),
+                        "input": json.dumps(b.get("input"), ensure_ascii=False, indent=1)[:2000],
+                        "result": None, "error": False, "helper": None}
+                self.run["calls"].append(call)
+                calls[call["id"]] = call
+            elif k == "tool_result" and b.get("tool_use_id") in calls:
+                r = b.get("content")
+                r = r if isinstance(r, str) else text_of(r)
+                call = calls[b["tool_use_id"]]
+                call["result"], call["error"] = clean(r)[:3000], bool(b.get("is_error"))
+
+    def view(self, helper_of):
+        """Copies of the rows, for the caller to change."""
+        return [{**it, "calls": [{**x, "helper": helper_of.get(x["id"])} for x in it["calls"]]} if it["kind"] == "tools" else dict(it)
+                for it in self.items]
+
+
 def conversation(sid, aid, after=None, before=None):
     """The chat as rows: words said, and each stretch of tool calls between them as one run.
     Each row carries `t` (epoch seconds; a row without its own time has the one before it).
@@ -259,66 +397,7 @@ def conversation(sid, aid, after=None, before=None):
             tid = None
         if tid:
             helper_of[tid] = meta.name[len("agent-"):-len(".meta.json")]
-    items, calls, heard, run = [], {}, set(), None
-
-    def add(item):
-        nonlocal run
-        items.append(item)
-        run = None
-
-    for e in read_jsonl(path):
-        m = e.get("message") or {}
-        kind, when = e.get("type"), e.get("timestamp")
-        c = m.get("content")
-        if kind == "api-request-blob":  # voice call records travel only in these rows
-            for b in c if isinstance(c, list) else []:
-                raw = b.get("text") if b.get("type") == "text" else text_of(b.get("content")) if b.get("type") == "tool_result" else ""
-                for talk in re.findall(r"<voice-call-talk>\s*(.*?)\s*</voice-call-talk>", raw or "", re.S):
-                    if talk not in heard:
-                        heard.add(talk)
-                        who, _, said = talk.partition(":")
-                        items.append({"kind": "voice", "who": who.strip(), "text": said.strip()[:4000]})
-            continue
-        if kind == "system" and e.get("subtype") == "voice_call_talk":
-            for who, said in re.findall(r"^(\w[\w ]*?) \(voice\): (.*)$", str(e.get("content") or ""), re.M):
-                talk = f"{who} (voice): {said}"
-                if talk not in heard:
-                    heard.add(talk)
-                    items.append({"kind": "voice", "who": who + " (voice)", "text": said[:4000], "time": when})
-            continue
-        if kind == "system" and e.get("subtype") == "local_command":
-            mk = CALL_MARK.search(str(e.get("content") or ""))
-            if mk:
-                add({"kind": "note", "text": "Call started" if mk.group(1) == "Started a call" else "Call ended", "detail": "", "time": when})
-            continue
-        if kind not in ("user", "assistant"):
-            continue
-        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else (c or [])
-        for b in blocks:
-            k = b.get("type")
-            if k == "text":
-                t = clean(b.get("text"))
-                if not t or "VoiceCallRecord" in t:
-                    continue
-                n = note_of(t) if kind == "user" else None
-                if n:
-                    add({"kind": "note", "text": n[0][:200], "detail": n[1][:4000], "time": when})
-                else:
-                    add({"kind": kind, "text": t[:8000], "time": when})
-            elif k == "tool_use" and b.get("name") != "VoiceCallRecord":
-                if run is None:
-                    run = {"kind": "tools", "calls": [], "time": when}
-                    items.append(run)
-                call = {"id": b.get("id"), "name": b.get("name"), "title": call_title(b.get("name") or "", b.get("input")),
-                        "input": json.dumps(b.get("input"), ensure_ascii=False, indent=1)[:2000],
-                        "result": None, "error": False, "helper": helper_of.get(b.get("id"))}
-                run["calls"].append(call)
-                calls[call["id"]] = call
-            elif k == "tool_result" and b.get("tool_use_id") in calls:
-                r = b.get("content")
-                r = r if isinstance(r, str) else text_of(r)
-                call = calls[b["tool_use_id"]]
-                call["result"], call["error"] = clean(r)[:3000], bool(b.get("is_error"))
+    items = fold(path, Conversation, helper_of)
     # A spoken line the call passed on is also a typed message: show it once, as the message.
     norm = lambda x: " ".join(x.split())[:200]
     typed = {norm(it["text"]) for it in items if it["kind"] == "user"}
@@ -586,29 +665,26 @@ def log_row(data, needle, kind, block, field, use):
     return None
 
 
-WRITTEN = {}  # log path -> (size, mtime, [(time, text)]): the agent's own words, read once per change of the log
+class Written:
+    """The agent's own words with their times, [(time, text)], fed row by row (see fold)."""
+
+    def __init__(self):
+        self.rows = []
+
+    def feed(self, e):
+        t = ts(e.get("timestamp") or "") if e.get("type") == "assistant" else None
+        if t is None:
+            return
+        for b in (e.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
+                self.rows.append((t, b["text"].strip()))
+
+    def view(self):
+        return list(self.rows)
 
 
 def written_rows(path):
-    try:
-        st = path.stat()
-    except OSError:
-        return []
-    got = WRITTEN.get(str(path))
-    if got and got[:2] == (st.st_size, st.st_mtime_ns):
-        return got[2]
-    rows = []
-    for e in read_jsonl(str(path)):
-        t = ts(e.get("timestamp") or "") if e.get("type") == "assistant" else None
-        if t is None:
-            continue
-        for b in (e.get("message") or {}).get("content") or []:
-            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
-                rows.append((t, b["text"].strip()))
-    if len(WRITTEN) > 64:
-        WRITTEN.clear()
-    WRITTEN[str(path)] = (st.st_size, st.st_mtime_ns, rows)
-    return rows
+    return fold(path, Written)
 
 
 def written_text(sid, aid, t0, t1):
