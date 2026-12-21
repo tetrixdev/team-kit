@@ -8,6 +8,10 @@ A lead and eight helper roles for Claude Code, as a plugin.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
 - `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): the lead, a column per role with each running helper under it, and every conversation a click away. `/team-chart stop` ends it. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
 
+## First time
+
+Run `/team-kit:setup`. A short guided conversation: what the lead and the eight roles do, a check that `/team-chart` can run (`python3`), and a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart). It shows the tweak file it would write from your answers (`lead.md`, in addition mode) and writes it only when you say yes, never over an existing file without asking. Rerun it any time. Until `~/.claude/team-kit/` exists, a new interactive session shows a short "New to team-kit?" hint (in at most three sessions).
+
 ## Tweaking the prompts
 
 Change the lead or a role without editing the plugin, so plugin updates never overwrite your changes. Put plain Markdown files in either or both folders:

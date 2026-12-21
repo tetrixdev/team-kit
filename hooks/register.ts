@@ -7,6 +7,8 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 //    <project>/.claude/team-kit/ (project) are added to the lead's system prompt and
 //    to each team-kit helper's task (lead: at a session's start; role: at each helper's start).
 //    See README "Tweaking the prompts".
+// 5. First-run hint: in an interactive main session, while ~/.claude/team-kit/ does not exist,
+//    a toast "New to team-kit? Run /team-kit:setup", once per session and in at most a few sessions.
 // The page server's state: one server per session, ended by the stream's loop.
 let chartUrl: string | undefined
 let chartStop: (() => void) | undefined
@@ -225,6 +227,23 @@ function helperLine(h: Helper, self?: string): string {
   return `- ${parts.join(' | ')}`
 }
 
+// The first-run hint: shown in at most this many sessions in all (kept in $.store).
+const HINT_SESSIONS = 3
+let interactive = false
+let hintDone = false
+
+// Shows the setup hint once in this session, if no personal tweak folder exists yet.
+async function maybeHint($: Engine): Promise<void> {
+  if (hintDone || !interactive) return
+  hintDone = true
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+  if (!home || (await $.fs.exists(`${home}/.claude/team-kit`))) return
+  const shown = Number((await $.store.get('setupHintShown')) ?? 0)
+  if (shown >= HINT_SESSIONS) return
+  await $.store.set('setupHintShown', shown + 1)
+  $.ui.toast('New to team-kit? Run /team-kit:setup', { timeoutMs: 15000 })
+}
+
 export const register: Register = (on) => {
   let lead: string | undefined
 
@@ -232,6 +251,8 @@ export const register: Register = (on) => {
     const result = await next(e)
     // Not for teammates or --bare sessions: they have their own prompt.
     if (e.traits.includes('teammate') || e.traits.includes('bare')) return result
+    // The main session's first request: the setup hint, if it applies (never for teammates or -p).
+    if (!e.traits.includes('print')) await maybeHint($).catch(() => undefined)
     if (lead === undefined) {
       const raw = await $.fs.read(`${$.plugin.root}/lead.md`)
       lead = (typeof raw === 'string' ? raw : '').split('{{root}}').join($.plugin.root)
@@ -274,6 +295,7 @@ export const register: Register = (on) => {
   })
 
   on('session.start', async ($, e, next) => {
+    interactive = e.isInteractive
     await $.command.register({
       name: 'team-chart',
       description: 'Open the team org chart for this session in your browser (team-chart stop ends it)',
