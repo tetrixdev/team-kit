@@ -238,8 +238,10 @@ def note_of(text):
     return None
 
 
-def conversation(sid, aid):
-    """The chat as rows: words said, and each stretch of tool calls between them as one run."""
+def conversation(sid, aid, after=None, before=None):
+    """The chat as rows: words said, and each stretch of tool calls between them as one run.
+    Each row carries `t` (epoch seconds; a row without its own time has the one before it).
+    With `after`/`before` only the rows in [after, before) come back (for the timeline)."""
     s = find_session(sid)
     if not s:
         return {"error": "no session"}
@@ -329,6 +331,14 @@ def conversation(sid, aid):
             it["failed"] = sum(1 for x in it["calls"] if x["error"])
             it["running"] = sum(1 for x in it["calls"] if x["result"] is None)
             it["helpers"] = sum(1 for x in it["calls"] if x["helper"])
+    t = None
+    for it in items:
+        t = ts(it.get("time") or "") or t
+        it["t"] = t
+    if after is not None or before is not None:
+        lo, hi = after or 0, before or float("inf")
+        sel = [it for it in items if it["t"] is not None and lo <= it["t"] < hi]
+        return {"items": sel[-2000:], "total": len(sel)}
     return {"items": items[-300:], "total": len(items)}
 
 
@@ -484,8 +494,11 @@ def helper_metas(folder):
     return out
 
 
-def timeline(sid, window):
-    """Per agent its time segments in the window, and the messages between agents."""
+def timeline(sid, window, before=None):
+    """Per agent its time segments in the window ending at `before` (default: now or the session's
+    end), and the messages between agents. Every agent comes back with its lifetime, also when it
+    did nothing in the window, so the page can lay out its columns the same way for every window.
+    Segments that cross the window's edges come back whole."""
     s = find_session(sid)
     if not s:
         return {"error": f"no session {sid}"}
@@ -499,6 +512,9 @@ def timeline(sid, window):
     first = min((ev[0][1] for ev in logs.values() if ev), default=now)
     live = now - last < 3600  # an old session ends at its last event, not now
     end = now if live else last
+    edge = end  # where open segments end: the live end, whatever the window
+    if before is not None:
+        end = max(first, min(end, before))
     start = max(first, end - window) if window else first
 
     # Who started whom: the Agent call that started a helper is in its caller's log.
@@ -550,10 +566,10 @@ def timeline(sid, window):
     for aid, evs in logs.items():
         md = metas.get(aid, {})
         done = bool(md.get("finished"))
-        segs = segments(evs, None if done else end)
-        segs = [[max(a, start), min(b, end), k, ti] for a, b, k, ti in segs if b > start and a < end]
-        busy = sum(b - a for a, b, k, _ in segs if k != "idle")
-        think = sum(b - a for a, b, k, _ in segs if k == "thinking")
+        segs = segments(evs, None if done else edge)
+        segs = [x for x in segs if x[1] > start and x[0] <= end]
+        busy = sum(min(b, end) - max(a, start) for a, b, k, _ in segs if k != "idle")
+        think = sum(min(b, end) - max(a, start) for a, b, k, _ in segs if k == "thinking")
         calls = [x for x in segs if x[2] not in ("idle", "thinking")]
         longest = max(calls, key=lambda x: x[1] - x[0], default=None)
         recent = evs[-1][1] if evs else None
@@ -561,7 +577,7 @@ def timeline(sid, window):
         agents.append({
             "id": aid, "type": "lead" if aid == "lead" else (md.get("agentType") or "general-purpose"),
             "description": md.get("description", ""), "parent": None if aid == "lead" else parent.get(aid, "lead"),
-            "first": evs[0][1] if evs else None, "last": recent, "status": status,
+            "first": evs[0][1] if evs else None, "last": recent, "status": status, "done": done,
             "busy": busy, "thinking": think,
             "longest": {"secs": longest[1] - longest[0], "title": longest[3], "kind": longest[2]} if longest else None,
             "segs": segs, "active": busy > 0 or any(m["from"] == aid or m["to"] == aid for m in messages),
@@ -579,20 +595,11 @@ def timeline(sid, window):
         for k in sorted(kids.get(a["id"], []), key=lambda x: x["first"] or 0):
             walk(k, depth + 1)
     walk(by_id["lead"], 0)
-    # Show the agents that did something in the window, with whoever started them for context.
-    keep = {"lead"}
-    for a in order:
-        if a["active"]:
-            x = a
-            while x and x["id"] not in keep:
-                keep.add(x["id"])
-                x = by_id.get(x["parent"])
-    order = [a for a in order if a["id"] in keep]
-    for a in order:
-        a.pop("active", None)
-    messages = [m for m in messages if m["from"] in keep and m["to"] in keep]
+    hidden = sum(1 for a in order if not a.pop("active", None))
+    # The last thing that happened before the window, so the page can skip an empty stretch in one step.
+    prev = max((ev[1] for evs in logs.values() for ev in evs if ev[1] < start), default=None)
     return {"start": start, "end": end, "now": now, "live": live, "window": window, "first": first,
-            "agents": order, "messages": messages, "hidden": len(agents) - len(order)}
+            "edge": edge, "prev": prev, "agents": order, "messages": messages, "hidden": hidden}
 
 
 def session_cwd(sid):
@@ -1569,11 +1576,16 @@ class H(BaseHTTPRequestHandler):
                 window = max(0, int(float(q.get("window") or 3600)))
             except ValueError:
                 window = 3600
-            self.send(timeline(q.get("id") or DEFAULT, window))
+            try:
+                before = float(q["before"]) if q.get("before") else None
+            except ValueError:
+                before = None
+            self.send(timeline(q.get("id") or DEFAULT, window, before))
         elif u.path == "/api/prompt":
             self.send(role_prompt(q.get("id") or DEFAULT, q.get("role", "lead")))
         elif u.path == "/api/conversation":
-            self.send(conversation(q.get("id") or DEFAULT, q.get("agent", "lead")))
+            num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
+            self.send(conversation(q.get("id") or DEFAULT, q.get("agent", "lead"), num("after"), num("before")))
         else:
             self.send_error(404)
 
