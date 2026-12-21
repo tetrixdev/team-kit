@@ -158,3 +158,16 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - **wt.sh serve: setsid forked** (fixed): with `setsid` the recorded pid was setsid's own (it forks), so `rm` could not stop the server; now the pid comes from the process listening on the port.
 - **Faster checks and landing** (stayed): page scripts parsed by one node (`vm.Script`, the same early errors as `node --check`, a duplicate `let`/`const` across files included; `.mjs` blocks still `node --check`): `--quick` 0.7 s to 0.2 s. Landing ran fetch, rebase, check, ff, push one after another (8.2 s measured, check 5.2 s of it at load 15): the check now runs while the fetch goes and again only if the rebase changed the tree, and validate (2 s) is skipped, and says so, when no file it reads changed since main. Full check 2.7-3 s, without validate 1.4 s. Endpoint requests side by side in the check: no gain (the cold parse of the 24 MB fixture dominates), kept as harmless. Not done: a smaller fixture would be faster but would check less real data.
 - **Stylesheet swapped in place** (stayed, approved by the person): `version()` leaves out `static/orgchart.css`, which gets its own `css` event; the page clones the `<link>` with `?v=<mtime>`, removes the old one on load and sends a `resize` so the canvas timeline repaints with the new colours. Scroll, popups and the drawer stay. shot.mjs waits for `window.cssVersion` and `window.cssReady` instead of opening a fresh tab. Measured on a worktree server with the live session: 6 of 6 CSS edits shown with the right colour and the same `performance.timeOrigin` (no reload), shot 0.5-0.7 s (was 1.0-1.4 s, a reload); a JS edit still reloads (new timeOrigin), 1.1 s. Most of the 0.5 s is the shot's 400 ms network-quiet wait after the stylesheet fetch.
+
+## Timeline Overview (whole day on one screen)
+
+- Zoom is now Normal (100 px/min) or Overview (`&zoom=day`). Compact and Roomy are gone.
+- Overview runs linear from local midnight, or from the start of an agent still at work after
+  midnight, down to now. It fits one screen height and folds nothing. Ticks fall on the local clock.
+  The header cards are hidden there. Arrows and dots are drawn smaller.
+- In Overview the chat is a dot per thing the person said, with text beside it only where there is
+  room, and the full text on hover. A first try put text beside every dot; dense hours were
+  unreadable, so text now shows only where it doesn't overlap.
+- A click on the columns or on a dot opens Normal with that moment at the bottom line. Checked: a
+  click at 09:54 opens Normal at 09:54.
+- Loading back to the day's start shares `fetchBefore()` with the scroll-up loading.

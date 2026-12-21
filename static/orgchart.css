@@ -249,3 +249,10 @@
   .res .rerr { color: #b3261e; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .res.stale .meter { opacity: .5; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* Timeline overview: the whole day on one screen; the chat is a marker per thing the person said */
+  #tlchat .dm { position: absolute; left: 0; right: 0; height: 14px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; }
+  #tlchat .dm i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  #tlchat .dm.voice i { opacity: .5; }
+  #tlchat .dm span { overflow: hidden; text-overflow: ellipsis; }
+  #tlchat .dm:hover { color: var(--ink); }
+  body.tlday #tlcols { cursor: zoom-in; }

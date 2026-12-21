@@ -10,9 +10,9 @@ const KLABEL = Object.fromEntries(KINDS);
 const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", "#7f8a99", "#b59a2f", "#5aa0e0"];
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
-const ZOOMS = [[50, "Compact"], [100, "Normal"], [200, "Roomy"]];  // px per minute
-const HDR = 40, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
-const tl = { ppm: +(params.get("zoom") || 100), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
+const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The whole day on one screen"]];
+const HDR = 40, DTOP = 10, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 let mode = params.get("view") === "timeline" ? "timeline" : "chart";
@@ -34,13 +34,30 @@ function setMode(m) {
   closeLabel();
 }
 document.querySelectorAll(".modes button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
-$("#tlzoom").innerHTML = ZOOMS.map(([v, l]) => `<button type="button" data-zoom="${v}" title="${v} px per minute">${l}</button>`).join("");
-$("#tlzoom").onclick = e => {
-  const b = e.target.closest("[data-zoom]"); if (!b || !tl.lo) return;
-  const tRef = tAt(refY());  // keep the time at the bottom line where it is
-  tl.ppm = +b.dataset.zoom; const p = new URLSearchParams(location.search); p.set("zoom", tl.ppm); history.replaceState(null, "", "?" + p);
-  layout(); if (!tl.pinned) scrollToY(Y(tRef));
-};
+$("#tlzoom").innerHTML = ZOOMS.map(([v, l, t]) => `<button type="button" data-zoom="${v}" title="${t}">${l}</button>`).join("");
+$("#tlzoom").onclick = e => { const b = e.target.closest("[data-zoom]"); if (b && tl.lo !== null) setDay(b.dataset.zoom === "day"); };
+// Overview: the whole day (from local midnight, or from the start of an agent still at work after it)
+// on one screen, linear. Normal: 100 px per minute, folded quiet stretches, scrolls.
+function setDay(on, t) {
+  const p = new URLSearchParams(location.search); on ? p.set("zoom", "day") : p.delete("zoom"); history.replaceState(null, "", "?" + p);
+  const tRef = t ?? (tl.day ? null : tAt(refY()));
+  tl.day = on; $("#tlpop").classList.remove("show", "seg", "pinned");
+  if (on) { tl.pinned = true; layout(); ensureDay(); return; }
+  tl.pinned = t == null; layout(); if (tRef != null && t != null) scrollToY(Y(tRef));
+}
+function dayStart() {
+  const d = new Date(); d.setHours(0, 0, 0, 0); let s = d / 1000;
+  for (const a of tl.agents) if (a.first != null && a.first < s && endOf(a) >= s) s = Math.min(s, a.first);
+  return Math.max(s, tl.first ?? s);
+}
+async function ensureDay() {  // load back to the day's start (once; live updates add the rest)
+  if (!tl.day || tl.lo === null || tl.lo <= dayStart() + 0.5) return;
+  if (tl.busy || tl.early) { setTimeout(ensureDay, 200); return; }
+  tl.early = true;
+  try { await fetchBefore(Math.ceil(tl.lo - dayStart() + 60)); layout(); } catch {}
+  tl.early = false;
+  if (tl.again) { tl.again = false; loadTimeline(); }
+}
 function tlReset() { Object.assign(tl, { res: null, resT: 0, resl: [], lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, hover: null, early: false }); }
 
 // ---- Data: windows of the run, merged; earlier windows load when the person scrolls up ----
@@ -68,7 +85,7 @@ async function loadTimeline(force) {
   try {
     tl.lastFetch = Date.now();
     if (tl.lo === null) {  // first load: the last hour (or ?win=), whole segments
-      const d = await api("timeline", `window=${tl.win}`);
+      const d = await api("timeline", `window=${tl.day ? Math.ceil(Date.now() / 1000 - dayStart() + 60) : tl.win}`);
       if (d.error) { $("#tledge").textContent = d.error; throw 0; }
       takeAgents(d); tl.lo = d.start; tl.end = d.end; tl.prev = d.prev; tl.msgs = new Map(d.messages.map(m => [m.id, m])); mergeSegs(d, null);
       const cs = await Promise.all(convSrcs().map(s => convQ(s, tl.lo)));
@@ -83,35 +100,44 @@ async function loadTimeline(force) {
       srcs.forEach((s, i) => { const old = tl.conv[s]; tl.conv[s] = old ? old.filter(it => it.t < from).concat(cs[i].items || []) : (cs[i].items || []); });
     }
     await loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
-    layout();
+    layout(); if (tl.day && tl.lo > dayStart() + 0.5) setTimeout(ensureDay);
   } catch (e) { if (e !== 0) $("#tldetail").innerHTML = `<div class="muted">Can't reach the org chart server.</div>`; }
   tl.busy = false;
   if (tl.again) { tl.again = false; loadTimeline(); }
 }
+async function fetchBefore(win) {  // one more window before what is loaded, merged in
+  const lo = tl.lo, d = await api("timeline", `before=${lo}&window=${win}`), srcs = convSrcs();
+  const cs = await Promise.all(srcs.map(s => convQ(s, d.start, lo)));
+  for (const m of d.messages) if (m.t < lo) tl.msgs.set(m.id, m);
+  takeAgents(d); mergeSegs(d, null); tl.lo = d.start; tl.prev = d.prev;
+  srcs.forEach((s, i) => tl.conv[s] = (cs[i].items || []).concat(tl.conv[s] || []));
+  await loadRes(d.start - 120, lo - 120);
+}
 async function loadEarlier() {
-  if (tl.early || tl.lo === null || tl.lo <= tl.first + 0.5) return;
+  if (tl.day || tl.early || tl.lo === null || tl.lo <= tl.first + 0.5) return;
   if (tl.busy) { setTimeout(loadEarlier, 200); return; }  // a live update is being merged: right after it
   tl.early = true; $("#tledge").textContent = "Loading earlier…";
   try {
     // An hour back, or further when nothing happened in that hour (to just before the last thing that did).
-    const lo = tl.lo, win = Math.ceil(Math.max(CHUNK, tl.prev ? lo - tl.prev + 600 : 0));
-    const d = await api("timeline", `before=${lo}&window=${win}`), srcs = convSrcs();
-    const cs = await Promise.all(srcs.map(s => convQ(s, d.start, lo)));
     const tRef = tAt(refY());
-    for (const m of d.messages) if (m.t < lo) tl.msgs.set(m.id, m);
-    takeAgents(d); mergeSegs(d, null); tl.lo = d.start; tl.prev = d.prev;
-    srcs.forEach((s, i) => tl.conv[s] = (cs[i].items || []).concat(tl.conv[s] || []));
-    await loadRes(d.start - 120, lo - 120);
+    await fetchBefore(Math.ceil(Math.max(CHUNK, tl.prev ? tl.lo - tl.prev + 600 : 0)));
     layout(); scrollToY(Y(tRef));  // the scroll position stays on the same moment
   } catch {}
   tl.early = false; edgeText();
   if (tl.again) { tl.again = false; loadTimeline(); }
-  if (mode === "timeline" && $("#tlcols").getBoundingClientRect().top > -900) setTimeout(loadEarlier, 50);  // an empty hour adds no height: keep going
+  if (mode === "timeline" && !tl.day && $("#tlcols").getBoundingClientRect().top > -900) setTimeout(loadEarlier, 50);  // an empty hour adds no height: keep going
 }
 
 // ---- The time scale: linear, with folded empty stretches ----
 function buildScale() {
-  const S = tl.ppm / 60, busy = [];
+  if (tl.day) {  // one screen: the day's start at the top, now at the bottom, nothing folded
+    const d0 = tl.d0 = dayStart(), pageTop = $("#tlcols").getBoundingClientRect().top + scrollY;
+    tl.top = DTOP; tl.folds = [];
+    const room = Math.max(120, innerHeight - ($("#tldetail").offsetHeight || 50) - pageTop - DTOP - BOT - 2);
+    tl.S = room / Math.max(60, tl.end - d0); tl.bp = [[d0, DTOP], [tl.end, DTOP + (tl.end - d0) * tl.S]];
+    return;
+  }
+  const S = tl.S = tl.ppm / 60, busy = [];
   for (const a of tl.agents) for (const s of a.segs || []) if (s[2] !== "idle") busy.push([s[0], s[1]]);
   for (const m of tl.msgs.values()) busy.push([m.t, m.t]);
   for (const s of Object.keys(tl.conv)) for (const it of tl.conv[s]) if (it.t) busy.push([it.t, it.t]);
@@ -129,19 +155,20 @@ function buildScale() {
 }
 function Y(t) {
   const bp = tl.bp; if (!bp.length) return tl.top;
-  if (t <= bp[0][0]) return bp[0][1] - (bp[0][0] - t) * tl.ppm / 60;
+  if (tl.day) t = Math.max(t, bp[0][0]);  // before the day: on its top edge
+  if (t <= bp[0][0]) return bp[0][1] - (bp[0][0] - t) * tl.S;
   let lo = 0, hi = bp.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bp[m][0] <= t) lo = m; else hi = m; }
   const [t0, y0] = bp[lo], [t1, y1] = bp[hi];
-  return t >= t1 ? y1 + (t - t1) * tl.ppm / 60 : y0 + (t - t0) / Math.max(1e-9, t1 - t0) * (y1 - y0);
+  return t >= t1 ? y1 + (t - t1) * tl.S : y0 + (t - t0) / Math.max(1e-9, t1 - t0) * (y1 - y0);
 }
 function tAt(y) {
   const bp = tl.bp; if (!bp.length) return 0;
-  if (y <= bp[0][1]) return bp[0][0] - (bp[0][1] - y) / (tl.ppm / 60);
+  if (y <= bp[0][1]) return bp[0][0] - (bp[0][1] - y) / (tl.S);
   let lo = 0, hi = bp.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bp[m][1] <= y) lo = m; else hi = m; }
   const [t0, y0] = bp[lo], [t1, y1] = bp[hi];
-  return y >= y1 ? t1 + (y - y1) / (tl.ppm / 60) : t0 + (y - y0) / Math.max(1e-9, y1 - y0) * (t1 - t0);
+  return y >= y1 ? t1 + (y - y1) / (tl.S) : t0 + (y - y0) / Math.max(1e-9, y1 - y0) * (t1 - t0);
 }
 
 // ---- Lanes: the lead first, then helpers in start order; a lane is reused once its helper has ended ----
@@ -150,7 +177,7 @@ function buildLanes() {
   lanes.lead = 0;
   // Only helpers alive somewhere in the loaded time get a lane, so lanes nobody used here take no room.
   for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null && endOf(a) >= tl.lo - 60).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) {
-    const y0 = Y(a.first) - HDR; let k = ends.findIndex((e, i) => i > 0 && e + 10 <= y0);
+    const y0 = Y(a.first) - (tl.day ? 3 : HDR); let k = ends.findIndex((e, i) => i > 0 && e + 10 <= y0);
     if (k < 0) { k = ends.length; ends.push(0); }
     lanes[a.id] = k; ends[k] = Y(endOf(a));
   }
@@ -234,14 +261,15 @@ function layout() {
   buildScale(); buildLanes();
   const H = Y(tl.end) + BOT, G = laneGeo();
   $("#tlcols").style.height = H + "px";
-  document.querySelectorAll("#tlzoom button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.zoom === tl.ppm)));
+  document.querySelectorAll("#tlzoom button").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.zoom === "day") === tl.day)));
+  document.body.classList.toggle("tlday", tl.day);
   const n = tl.agents.length, ms = tl.msgs.size;
   $("#tlkick").textContent = `${tl.live ? "live" : "ended " + clock(tl.end)} · ${n} agent${n === 1 ? "" : "s"} · ${ms} message${ms === 1 ? "" : "s"} loaded · from ${new Date(tl.lo * 1000).toLocaleString()}`;
-  edgeText();
+  edgeText(); if (tl.day) $("#tledge").textContent = "";
   // A header card at the top of each agent's stretch (one per agent, also when its start is not loaded).
   $("#tllabels").innerHTML = tl.agents.map(a => {
     const k = tl.lanes[a.id], ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    const top = a.first == null ? -1 : Y(a.first) - HDR + 3, hide = k == null || top < 0;
+    const top = a.first == null ? -1 : Y(a.first) - HDR + 3, hide = tl.day || k == null || top < 0;
     return `<div class="sh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" data-k="${k || 0}" style="${hide ? "display:none;" : ""}top:${top}px;height:${HDR - 7}px">
       ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}
       <span class="txt"><span class="nm">${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("");
@@ -261,6 +289,8 @@ function drawChat() {
     : src === "lead" ? "main conversation" : src === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "what was said aloud") : `${short(h?.type || "")} · ${h?.status || ""}`;
   const back = $("#tlback"); back.hidden = auto && !tl.msg; back.textContent = lastData?.call?.open ? "Back to the call" : "Back to the lead";
   if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; tl.cels = []; return; }
+  if (tl.day) return dayChat(box);
+  box.style.height = "";
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + items.map((it, i) => `<div class="ci" data-i="${i}">${itemHtml(it)}</div>`).join("");
@@ -274,6 +304,33 @@ function drawChat() {
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
 }
+// Overview: a small marker per thing the person said, at its moment; the text on hover.
+function dayChat(box) {
+  tl.cmap = []; tl.cels = []; box.style.paddingTop = "0";
+  const said = chatItems().filter(it => it.t && (it.kind === "user" || (it.kind === "voice" && /^user/i.test(it.who))));
+  box.innerHTML = said.length ? "" : `<p class="muted">Nothing said today.</p>`;
+  const dy = $("#tlcols").getBoundingClientRect().top - box.getBoundingClientRect().top;
+  box.style.height = ($("#tlcols").offsetHeight - dy) + "px"; $("#tlchat").scrollTop = 0;
+  tl.daySaid = said;
+  // Text beside a marker only where it has room (no label within 14 px above it); dots always.
+  let free = -Infinity;
+  box.insertAdjacentHTML("beforeend", said.map((it, i) => {
+    const y = Math.round(Y(it.t) + dy - 7), room = y >= free && (i + 1 >= said.length || Y(said[i + 1].t) + dy - 7 - y >= 13 || i + 1 === said.length); if (room) free = y + 14;
+    return `<div class="dm${it.kind === "voice" ? " voice" : ""}" data-d="${i}" style="top:${y}px"><i></i>${room ? `<span>${esc(String(it.text || "").replace(/\s+/g, " ").slice(0, 120))}</span>` : ""}</div>`; }).join(""));
+}
+$("#tlchat").addEventListener("mousemove", e => {
+  const el = tl.day && e.target.closest(".dm"), pop = $("#tlpop"); if (!tl.day) return;
+  if (!el) { pop.classList.remove("show"); return; }
+  const it = tl.daySaid[+el.dataset.d]; if (!it) return;
+  pop.classList.remove("seg", "pinned");
+  pop.innerHTML = `<div class="ph">${it.kind === "voice" ? "Said on the call" : "You"} <span class="t">· ${clock(it.t, true)}</span></div><div class="md">${md(it.text)}</div>`;
+  pop.classList.add("show");
+  const pw = pop.offsetWidth, ph = pop.offsetHeight; let x = e.clientX + 16, y = e.clientY + 14;
+  if (x + pw > innerWidth - 8) x = e.clientX - pw - 16; if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
+  pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
+});
+$("#tlchat").addEventListener("mouseleave", () => { if (tl.day) $("#tlpop").classList.remove("show"); });
+$("#tlchat").addEventListener("click", e => { const el = tl.day && e.target.closest(".dm"); if (el) setDay(false, tl.daySaid[+el.dataset.d].t); });
 // Bar position p (column coordinates of the bottom line) -> chat position C (content y at the chat's bottom).
 // Between two messages the chat stands still, and moves 1:1 with the bars only over the last stretch
 // that it needs to bring the next message in; where messages come faster than that, it moves faster.
@@ -340,9 +397,10 @@ function paint() {
   const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
   const tTop = tAt(off), tBot = tAt(off + Hv);
   // Clock in the gutter: about one label per 70 px.
-  const S = tl.ppm / 60, step = 60 * ([1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
+  const S = tl.S, step = 60 * (tl.day ? [5, 10, 15, 30, 60, 120, 180, 360].find(m => m * 60 * S >= 22) || 720 : [1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left"; g.textBaseline = "middle";
-  for (let t = Math.ceil(Math.max(tTop, tl.lo) / step) * step; t <= tBot; t += step) {
+  const tz = new Date().getTimezoneOffset() * 60;  // ticks on the local clock (whole hours)
+  for (let t = Math.ceil((Math.max(tTop, tl.day ? tl.d0 : tl.lo) - tz) / step) * step + tz; t <= tBot; t += step) {
     if (tl.folds.some(([a, b]) => t > a && t < b)) continue;
     const y = Math.round(Y(t)) + 0.5;
     g.fillStyle = muted; g.fillText(clock(t), G.lanesR + 6, y);
@@ -396,8 +454,8 @@ function paint() {
     const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
     tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
   }
-  const alpha = t => hm && t.m.id !== hm ? 0.15 : 1;
-  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -8 : 8), t.y); g.stroke(); }
+  const alpha = t => hm && t.m.id !== hm ? 0.15 : 1, AH = tl.day ? 4 : 8;
+  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? 1 : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -AH : AH), t.y); g.stroke(); }
   g.globalAlpha = 1;
   // The bars (what each stretch was shows on hover, in the bar below).
   for (const a of tl.agents) {
@@ -418,8 +476,8 @@ function paint() {
   // Arrow ends: a dot at the sender, a small arrowhead at the receiver.
   for (const t of tl.geo) {
     g.globalAlpha = alpha(t); g.fillStyle = t.color;
-    g.beginPath(); g.arc(t.x1, t.y, 4, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
-    const d = t.right ? 1 : -1; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * 10, t.y - 4.5); g.lineTo(t.x2 - d * 10, t.y + 4.5); g.closePath(); g.fill();
+    g.beginPath(); g.arc(t.x1, t.y, tl.day ? 2 : 4, 0, Math.PI * 2); g.lineWidth = tl.day ? 0.5 : 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
+    const d = t.right ? 1 : -1, w = AH * 0.45; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * (AH + 2), t.y - w); g.lineTo(t.x2 - d * (AH + 2), t.y + w); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
   chatLinks(g, G, off, bx(0));
@@ -504,7 +562,7 @@ function hitTest(ev) {
   if (st) return { type: "res", t: tAt(y), g: st.g };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
-  const t = tAt(y), slack = 2 / (tl.ppm / 60);
+  const t = tAt(y), slack = 2 / (tl.S);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
   const segs = a.segs || []; let lo = 0, hi = segs.length - 1, i = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m][0] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
@@ -609,6 +667,7 @@ cols.addEventListener("mousemove", ev => {
 });
 cols.addEventListener("mouseleave", () => { if (!$("#tlpop").classList.contains("pinned")) { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); } if (tl.hover) { tl.hover = null; paint(); } });
 cols.addEventListener("click", ev => {
+  if (tl.day && tl.lo !== null) { ev.stopPropagation(); setDay(false, tAt(ev.clientY - $("#tlcols").getBoundingClientRect().top)); return; }
   const h = hitTest(ev); if (!h) segUnpin();
   if (!h || h.type === "res" || (ev.target.closest(".sh") && h.type !== "msg")) return;
   ev.stopPropagation();
