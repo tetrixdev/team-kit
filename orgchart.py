@@ -1887,6 +1887,9 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send(tweaks_view(q.get("id") or DEFAULT))
+        elif re.fullmatch(r"/static/(orgchart\.css|js/[a-z]+\.js)", u.path) and (HERE / u.path[1:]).is_file():
+            # The page's own stylesheet and scripts: only these names, only from static/ (no other path gets here).
+            self.send((HERE / u.path[1:]).read_bytes(), "text/css" if u.path.endswith(".css") else "text/javascript")
         elif u.path.startswith("/vendor/fontawesome/") and u.path.rsplit("/", 1)[-1] in FA_FONTS.values():
             body = (FA_DIR / "webfonts" / u.path.rsplit("/", 1)[-1]).read_bytes()  # one of three fixed names
             self.send_response(200)

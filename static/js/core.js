@@ -1,0 +1,51 @@
+// Shared helpers: $, esc, time and number formats, the screenshot hand-off, agent logos.
+// Classic scripts that share one global scope, loaded in order by orgchart.html.
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const params = new URLSearchParams(location.search);
+let sid = params.get("id") || "";
+let openAgent = null, lastData = null, viewSeq = null, snapSeq = null;
+
+// Claude asked for a screenshot: the page draws itself (modern-screenshot) and sends the PNG back.
+function loadShotLib() {
+  if (window.modernScreenshot) return Promise.resolve(window.modernScreenshot);
+  return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = "/vendor/modern-screenshot.js";
+    s.onload = () => ok(window.modernScreenshot); s.onerror = fail; document.head.appendChild(s); });
+}
+async function takeShot(seq) {
+  try {
+    const ms = await loadShotLib();
+    const w = innerWidth, h = innerHeight;
+    // What is on screen, as the person sees it: the window's size, scrolled where it is.
+    const png = await ms.domToPng(document.documentElement, { width: w, height: h, scale: Math.min(devicePixelRatio || 1, 2),
+      backgroundColor: getComputedStyle(document.body).backgroundColor,
+      style: { transform: `translate(${-scrollX}px, ${-scrollY}px)` } });
+    await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seq, png, size: `${w}x${h}` }) });
+  } catch (e) { console.error("screenshot failed", e); }
+}
+
+const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now()/1000 - t);
+  return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : `${(s/3600).toFixed(1)}h ago`; };
+const k = n => n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? Math.round(n/1e3)+"k" : String(n||0);
+const short = t => t.includes(":") ? t.split(":").pop() : t;
+// Logos: the plugin's roles have their own, icons.json can assign one to any agent type (an emoji
+// or an image); the rest keep a letter. Drawn in the agent's colour on a tinted tile.
+let ICONS = {};
+// Font Awesome Free, from the plugin's own copy: a browser loads each font only when a logo of
+// that style is shown, and caches it for good (the URL carries the version).
+const FA_FACE = { s: ["tk-fa-s", "fa-solid-900", 900], r: ["tk-fa-r", "fa-regular-400", 400], b: ["tk-fa-b", "fa-brands-400", 400] };
+async function loadIcons() {
+  try {
+    const d = await (await fetch(`/api/icons?id=${encodeURIComponent(sid)}`)).json(); ICONS = d.icons || {};
+    if (!$("#fafaces") && d.fa) document.head.insertAdjacentHTML("beforeend", `<style id="fafaces">${Object.values(FA_FACE).map(([fam, file, w]) =>
+      `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};font-display:block;src:url(/vendor/fontawesome/${file}.woff2?v=${encodeURIComponent(d.fa)}) format("woff2")}`).join("")}</style>`);
+  } catch {}
+}
+function badge(type, letter, cls = "") {
+  const ink = inkOf(type), ic = ICONS[type] || ICONS[short(String(type))];
+  const one = t => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter().segment(t)].length === 1 : [...t].length <= 2;
+  const fa = ic?.fa && FA_FACE[ic.style] && /^[0-9a-f]{2,5}$/.test(ic.fa);
+  const inner = fa ? `<i class="fa" style="font-family:${FA_FACE[ic.style][0]};font-weight:${FA_FACE[ic.style][2]}">&#x${ic.fa};</i>` : (ic?.emoji && one(ic.emoji) ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));
+  return `<span class="tile ${cls}" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${inner}</span>`;
+}
+

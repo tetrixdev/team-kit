@@ -41,7 +41,13 @@ for i, m in enumerate(re.finditer(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>
     open(f"{sys.argv[2]}/s{i}{ext}", "w").write("\n" * html[:m.start(2)].count("\n") + m.group(2))
 PY
 n=0; for f in "$W"/s*.*js; do [ -e "$f" ] || continue; n=$((n+1)); if out=$(timeout 20 node --check "$f" 2>&1); then :; else bad "orgchart.html script (line numbers = html lines): $(echo "$out" | head -5)"; fi; done
-[ $n -gt 0 ] && [ $FAIL = 0 ] && ok "orgchart.html: $n script block(s) parse"
+# The page's scripts (static/js, classic scripts sharing one scope): each parses, and so do all of
+# them together in the order orgchart.html loads them (a name declared twice fails there).
+JS=$(grep -o '<script src="/static/js/[a-z]*\.js"' "$DIR/orgchart.html" | sed 's#.*"/##; s#"$##')
+for f in $JS; do n=$((n+1)); [ -f "$DIR/$f" ] || { bad "orgchart.html loads $f, which does not exist"; continue; }
+  if ! out=$(timeout 20 node --check "$DIR/$f" 2>&1); then bad "$f: $(echo "$out" | head -5)"; fi; done
+if [ -n "$JS" ]; then (cd "$DIR" && cat $JS) > "$W/all.js"; if ! out=$(timeout 20 node --check "$W/all.js" 2>&1); then bad "static/js together: $(echo "$out" | head -5)"; fi; fi
+[ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
 # 3
 if [ -n "${VAL:-}" ]; then
   wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")
