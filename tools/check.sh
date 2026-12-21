@@ -1,5 +1,6 @@
 #!/bin/bash
 # tools/check.sh [plugin-dir] [--page|--quick]   Fast checks of the plugin, in seconds. Exit 0 = all pass.
+#  TK_SKIP_VALIDATE=<reason> skips 3 (tools/wt.sh land sets it when no plugin file changed).
 #  --quick: only 1 and 2 (about 0.5 s), for after each save of the page; tools/wt.sh land runs the full one.
 #  1 orgchart.py compiles          2 every inline <script> in orgchart.html parses (node --check)
 #  3 claude plugin validate (manifests, agents, skills, hooks/register.ts types); fails on TS errors
@@ -25,7 +26,7 @@ trap cleanup EXIT
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
-if [ $QUICK = 0 ] && command -v claude >/dev/null; then
+if [ $QUICK = 0 ] && [ -z "${TK_SKIP_VALIDATE:-}" ] && command -v claude >/dev/null; then
   mkdir "$W/p" && tar -C "$DIR" --exclude=./.git --exclude=./.claude-plugin/types -cf - . | tar -C "$W/p" -xf -
   ( cd "$W" && timeout 120 claude plugin validate "$W/p" > "$W/validate.out" 2>&1; echo $? > "$W/validate.rc" ) & VAL=$!
 fi
@@ -41,13 +42,31 @@ for i, m in enumerate(re.finditer(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>
     # pad with newlines so node's line numbers match the html file
     open(f"{sys.argv[2]}/s{i}{ext}", "w").write("\n" * html[:m.start(2)].count("\n") + m.group(2))
 PY
-n=0; for f in "$W"/s*.*js; do [ -e "$f" ] || continue; n=$((n+1)); if out=$(timeout 20 node --check "$f" 2>&1); then :; else bad "orgchart.html script (line numbers = html lines): $(echo "$out" | head -5)"; fi; done
-# The page's scripts (static/js, classic scripts sharing one scope): each parses, and so do all of
-# them together in the order orgchart.html loads them (a name declared twice fails there).
+# One node for all of them (a node start per file cost 0.1-0.15 s each): classic scripts compile with
+# vm.Script, which fails on the same errors as node --check (a let/const declared twice included);
+# module blocks (.mjs) still go through node --check.
 JS=$(grep -o '<script src="/static/js/[a-z]*\.js"' "$DIR/orgchart.html" | sed 's#.*"/##; s#"$##')
-for f in $JS; do n=$((n+1)); [ -f "$DIR/$f" ] || { bad "orgchart.html loads $f, which does not exist"; continue; }
-  if ! out=$(timeout 20 node --check "$DIR/$f" 2>&1); then bad "$f: $(echo "$out" | head -5)"; fi; done
-if [ -n "$JS" ]; then (cd "$DIR" && cat $JS) > "$W/all.js"; if ! out=$(timeout 20 node --check "$W/all.js" 2>&1); then bad "static/js together: $(echo "$out" | head -5)"; fi; fi
+ARGS=(); n=0
+for f in "$W"/s*.*js; do [ -e "$f" ] || continue; n=$((n+1)); ARGS+=("orgchart.html script (line numbers = html lines)=$f"); done
+for f in $JS; do n=$((n+1)); [ -f "$DIR/$f" ] || { bad "orgchart.html loads $f, which does not exist"; continue; }; ARGS+=("$f=$DIR/$f"); done
+if [ -n "$JS" ]; then (cd "$DIR" && cat $JS) > "$W/all.js"; ARGS+=("static/js together=$W/all.js"); fi
+if [ ${#ARGS[@]} -gt 0 ]; then
+  out=$(timeout 20 node - "${ARGS[@]}" 2>&1 <<'JSEOF'
+const vm = require('node:vm'), fs = require('node:fs'), { execFileSync } = require('node:child_process')
+for (const a of process.argv.slice(2)) {
+  const i = a.lastIndexOf('='), label = a.slice(0, i), file = a.slice(i + 1)
+  try {
+    if (file.endsWith('.mjs')) execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' })
+    else new vm.Script(fs.readFileSync(file, 'utf8'), { filename: file })
+  } catch (e) {
+    const msg = e.stderr ? String(e.stderr) : `${file}:${(e.stack || '').match(/:(\d+)/)?.[1] ?? '?'}\n${e.name}: ${e.message}`
+    console.log(`FAIL\t${label}\t${msg.split('\n').slice(0, 5).join(' | ')}`)
+  }
+}
+JSEOF
+)
+  while IFS=$'\t' read -r tag label msg; do [ "$tag" = FAIL ] && bad "$label: $msg"; done <<<"$out"
+fi
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
 if [ $QUICK = 1 ]; then printf '%s in %.1fs (quick: no validate, no server)\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"; exit $FAIL; fi
 # 3
@@ -57,6 +76,7 @@ if [ -n "${VAL:-}" ]; then
     # name each agent/skill/command file that has warnings (validate passes with them)
     awk '/^Validating (agent|skill|command)/{f=$NF} /^⚠ Found/{if(f)print "  warn  " f ": " $0} /^Validating/{if($0!~/agent|skill|command/)f=""}' <<<"$out"
   else bad "claude plugin validate (rc $rc):"; grep -E '✘ Valid|error|TS[0-9]|not type-checked|❯' <<<"$out" | grep -v LICENSE | head -15 | sed 's/^/        /'; fi
+elif [ -n "${TK_SKIP_VALIDATE:-}" ]; then echo "  skip  claude plugin validate ($TK_SKIP_VALIDATE)"
 else echo "  skip  claude plugin validate (claude not on PATH)"; fi
 # 4
 FX=${TK_FIXTURE:-${TMPDIR:-/tmp}/team-kit-fixture}
@@ -94,11 +114,15 @@ t = get(f"/api/timeline?id={sid}&window=0")
 need(len(t.get("agents", [])) == len(metas) + 1, f"/api/timeline window=0: {len(t.get('agents', []))} rows, want {len(metas) + 1}")
 t = get(f"/api/timeline?id={sid}&window=3600")  # rows depend on the clock: only check it answers
 need(len(t.get("agents", [])) <= len(metas) + 1, "/api/timeline window=3600: more rows than agents")
-for a in ["lead"] + [h["id"] for h in s.get("helpers", [])]:
-    c = get(f"/api/conversation?id={sid}&agent={a}")
+from concurrent.futures import ThreadPoolExecutor  # the server is threaded: ask side by side
+agents = ["lead"] + [h["id"] for h in s.get("helpers", [])]
+roles = ["lead"] + [r["name"] for r in s.get("roles", [])]
+with ThreadPoolExecutor(8) as ex:
+    convs = list(ex.map(lambda a: get(f"/api/conversation?id={sid}&agent={a}"), agents))
+    prompts = list(ex.map(lambda r: get(f"/api/prompt?id={sid}&role={r}"), roles))
+for a, c in zip(agents, convs):
     need(isinstance(c, dict) and c.get("items"), f"/api/conversation agent={a}: no items")
-for r in ["lead"] + [r["name"] for r in s.get("roles", [])]:
-    p = get(f"/api/prompt?id={sid}&role={r}")
+for r, p in zip(roles, prompts):
     need(isinstance(p, dict) and p.get("text"), f"/api/prompt role={r}: no text")
 ev = urllib.request.urlopen(f"{base}/api/events?id={sid}", timeout=10)
 first = ev.read1(200).decode(); ev.close()

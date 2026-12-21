@@ -46,10 +46,23 @@ land)
   [ -z "$(git -C "$D" status --porcelain --untracked-files=no)" ] || die "commit first (uncommitted changes in $D)"
   exec 9> "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/team-kit-land.lock"
   flock -w 120 9 || die "another landing holds the lock for 2 min"
-  t0=$(date +%s%N)
-  git -C "$D" fetch -q origin || die "fetch failed"
-  git -C "$D" rebase -q origin/main || die "rebase on origin/main stopped: resolve in $D (git -C $D status), then land again"
-  out=$("$D/tools/check.sh" "$D" 2>&1) || { echo "$out" | grep -v '^ *❯' | tail -8; die "check.sh failed; nothing landed"; }
+  t0=$(date +%s%N); ck=$(mktemp)
+  # The full check runs while the fetch goes; it runs again only if the rebase changed the tree.
+  # Validate (2 s) only when a file it reads changed: hooks, agents, skills, commands, manifests, lead.md.
+  check() {
+    local skip="no plugin file changed since main"
+    git -C "$D" diff --name-only main HEAD | grep -qE '^(hooks/|agents/|skills/|commands/|\.claude-plugin/|lead\.md$)' && skip=
+    TK_SKIP_VALIDATE=$skip "$D/tools/check.sh" "$D" > "$ck" 2>&1
+  }
+  tree=$(git -C "$D" rev-parse 'HEAD^{tree}')
+  check & cpid=$!
+  git -C "$D" fetch -q origin || { wait $cpid; die "fetch failed"; }
+  git -C "$D" rebase -q origin/main || { wait $cpid; die "rebase on origin/main stopped: resolve in $D (git -C $D status), then land again"; }
+  wait $cpid; rc=$?
+  if [ "$(git -C "$D" rev-parse 'HEAD^{tree}')" != "$tree" ]; then check; rc=$?; fi
+  [ $rc = 0 ] || { grep -v '^ *❯' "$ck" | tail -8; rm -f "$ck"; die "check.sh failed; nothing landed"; }
+  grep -q '^  skip  claude plugin validate' "$ck" && echo "(validate skipped: no plugin file changed)"
+  rm -f "$ck"
   git -C "$ROOT" merge -q --ff-only "wt/$name" 2>&1 || die "main in $ROOT cannot fast-forward (local commits there or a file in the way); nothing pushed"
   git -C "$ROOT" push -q origin main || die "push failed (main in $ROOT is updated)"
   printf 'landed wt/%s as %s in %.1fs\n' "$name" "$(git -C "$ROOT" log --oneline -1 | cut -c1-80)" "$(echo "($(date +%s%N)-$t0)/1000000000" | bc -l)" ;;
