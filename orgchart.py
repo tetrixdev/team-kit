@@ -1733,10 +1733,10 @@ def res_every(s):
 
 
 def res_loop():
-    """Checks every source when it is due, while a page is open or /api/resources was asked
-    in the last 2 minutes; each check in its own thread, so a slow one holds up nothing else."""
+    """Checks every source when it is due, as long as the server runs (so the history has no holes
+    while no page is open); each check in its own thread, so a slow one holds up nothing else."""
     while True:
-        if TABS["open"] > 0 or time.time() - RES["wanted"] < 120:
+        if True:
             try:
                 srcs, errors = res_sources(res_cwd())
             except Exception as err:
@@ -1789,6 +1789,313 @@ def resources_view(hist=False, after=None, before=None):
                         "checked": st.get("checked"), "answered": st.get("answered"),
                         "error": s.get("blocked") or st.get("error"), "data": st.get("data")})
         return {"seq": RES["seq"], "sources": out, "errors": list(RES["errors"]), "now": time.time()}
+
+
+# ---- Usage per agent: Claude tokens (exact, from the logs) and this machine's processes (an estimate) ----
+# Tokens: every model reply in an agent's log carries message.usage; summed per agent, read by the
+# same incremental fold as the rest. Processes: /proc is sampled every PROC_EVERY seconds while the
+# server runs; each process goes to an agent (a) by its working folder, when that folder is one
+# only that agent works in (seen in its tool calls), (b) by its command line, when it carries the
+# text of one of the agent's Bash calls and started while that call ran (or its parent did),
+# (c) else to this session's Claude Code (the claude process and what it started that is no
+# agent's) or "other". (b) goes first: it is exact when it applies; (a) catches what was started
+# detached between two samples. Linux only (/proc); elsewhere only the tokens.
+
+PROC_EVERY = 10
+USE_HIST_MAX = 8640  # samples kept in memory: a day at every 10 s
+PATH_RX = re.compile(r"(?:(?<=[\s'\"=:(])|^)(~?/[A-Za-z0-9._@+%,-][A-Za-z0-9._@+%,/-]*)")
+NOTE_USE = re.compile(r"<tool-use-id>([^<\s]+)</tool-use-id>")
+SHELL_NORM = re.compile(r"""['"\\\s]+""")
+
+
+class Footprint:
+    """Per transcript: tokens per model reply, Bash calls with the time they ran, and the folders
+    its tool calls named (fed row by row, see fold)."""
+
+    def __init__(self):
+        self.usage = {}   # message id -> [t, input, cache write, cache read, output]
+        self.bash = {}    # tool_use id -> {"cmd", "t0", "t1", "bg"}; t1 None while it runs
+        self.dirs = {}    # folder -> how many tool calls named it or something inside it
+
+    def feed(self, e):
+        t = ts(e.get("timestamp") or "")
+        m = e.get("message") or {}
+        kind, c = e.get("type"), m.get("content")
+        if kind == "assistant":
+            u = m.get("usage")
+            if isinstance(u, dict) and m.get("id") and t:
+                g = lambda key: u.get(key) if isinstance(u.get(key), int) else 0
+                self.usage[m["id"]] = [t, g("input_tokens"), g("cache_creation_input_tokens"), g("cache_read_input_tokens"), g("output_tokens")]
+            for b in c if isinstance(c, list) else []:
+                if not isinstance(b, dict) or b.get("type") != "tool_use":
+                    continue
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                texts = [v for k, v in inp.items() if k in ("command", "file_path", "path", "notebook_path") and isinstance(v, str)]
+                if b.get("name") == "Bash" and isinstance(inp.get("command"), str) and b.get("id"):
+                    self.bash[b["id"]] = {"cmd": inp["command"][:4000], "t0": t, "t1": None, "bg": bool(inp.get("run_in_background"))}
+                for text in texts:
+                    for p in PATH_RX.findall(text[:4000]):
+                        self.add_dir(p)
+        elif kind == "user":
+            for b in c if isinstance(c, list) else []:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    call = self.bash.get(b.get("tool_use_id"))
+                    if call and call["t1"] is None and not call["bg"]:
+                        call["t1"] = t
+            text = c if isinstance(c, str) else text_of(c)
+            if "<task-notification>" in text:  # a background command ended
+                for tid in NOTE_USE.findall(text):
+                    call = self.bash.get(tid)
+                    if call and call["t1"] is None:
+                        call["t1"] = t
+
+    def add_dir(self, p):
+        p = str(HOME) + p[1:] if p.startswith("~") else p
+        p = p.rstrip("/.,")
+        parts = [x for x in p.split("/") if x]
+        if len(parts) < 2:
+            return
+        d = "/" + "/".join(parts if "." not in parts[-1] else parts[:-1])  # a file: its folder
+        self.dirs[d] = self.dirs.get(d, 0) + 1
+
+    def view(self):
+        return {"usage": [list(v) for v in self.usage.values()], "bash": [dict(v) for v in self.bash.values()], "dirs": dict(self.dirs)}
+
+
+def session_agents(sid):
+    """{agent id: its log path} for the lead and every helper of a session."""
+    s = find_session(sid)
+    if not s:
+        return {}
+    out = {"lead": s["path"]}
+    for meta in Path(s["path"]).with_suffix("").glob("subagents/agent-*.meta.json"):
+        out[meta.name[len("agent-"):-len(".meta.json")]] = str(meta.with_name(meta.name.replace(".meta.json", ".jsonl")))
+    return out
+
+
+def tokens_of(usage, since=None):
+    """Sums of [input, cache write, cache read, output] over replies at or after `since`."""
+    s = [0, 0, 0, 0]
+    for u in usage:
+        if since is None or u[0] >= since:
+            for i in range(4):
+                s[i] += u[i + 1]
+    return {"in": s[0], "cacheWrite": s[1], "cacheRead": s[2], "out": s[3], "total": sum(s)}
+
+
+# ---- process samples ----
+CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+USE = {"lock": threading.Lock(), "prev": {}, "owner": {}, "now": None, "hist": [], "thread": None, "boot": None, "seq": 0}
+
+
+def boot_time():
+    if USE["boot"] is None:
+        try:
+            USE["boot"] = float(next(l.split()[1] for l in open("/proc/stat") if l.startswith("btime ")))
+        except (OSError, StopIteration, ValueError):
+            USE["boot"] = 0.0
+    return USE["boot"]
+
+
+def read_procs():
+    """Every process now: {(pid, start time): {pid, ppid, start, ticks, rss, cwd, cmd, comm}}.
+    The key holds the start time, so a pid used again by a new process is a new key."""
+    out, boot = {}, boot_time()
+    try:
+        pids = [int(x) for x in os.listdir("/proc") if x.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                st = fh.read().decode("utf-8", "replace")
+            comm = st[st.index("(") + 1:st.rindex(")")]
+            f = st[st.rindex(")") + 2:].split()
+            ppid, ticks, start, rss = int(f[1]), int(f[11]) + int(f[12]), boot + int(f[19]) / CLK, int(f[21]) * PAGE_SIZE
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                cmd = fh.read(16384).replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except (OSError, ValueError, IndexError):
+            continue  # it ended while being read, or is not readable
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = None  # another user's process
+        out[(pid, round(start, 2))] = {"pid": pid, "ppid": ppid, "start": start, "ticks": ticks, "rss": rss, "cwd": cwd, "cmd": cmd, "comm": comm}
+    return out
+
+
+def gpu_procs():
+    """{pid: GPU memory in MiB or None} from nvidia-smi, or {} with no NVIDIA GPU."""
+    exe = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else None)
+    if not exe:
+        return {}
+    try:
+        rc, out, _ = run_cmd([exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], 8)
+    except RuntimeError:
+        return {}
+    got = {}
+    for line in out.splitlines() if rc == 0 else []:
+        p = [x.strip() for x in line.split(",")]
+        if len(p) == 2 and p[0].isdigit():
+            got[int(p[0])] = float(p[1]) if re.fullmatch(r"\d+(?:\.\d+)?", p[1]) else None
+    return got
+
+
+def own_dirs(prints):
+    """Folder -> agent, for folders one agent works in: the deepest folder its tool calls named,
+    where it made at least 2/3 of the calls naming that folder. Never the home folder or above it."""
+    home = str(HOME)
+    total, best = {}, {}
+    for aid, fp in prints.items():
+        for d, n in fp["dirs"].items():
+            if d == home or home.startswith(d + "/") or d in ("/tmp", "/usr", "/etc", "/proc", "/dev"):
+                continue
+            total[d] = total.get(d, 0) + n
+            if n > best.get(d, (None, 0))[1]:
+                best[d] = (aid, n)
+    return {d: a for d, (a, n) in best.items() if n >= 3 and n * 3 >= total[d] * 2}
+
+
+SHELL_CMD = re.compile(r"^(?:\S*/)?(?:bash|sh|zsh|dash)\s+(?:-\S+\s+)*-c\s")
+TRIED = set()  # (pid, start) of shells whose command line matched no Bash call: not tried again
+
+
+def owner_of(p, by_pid, prints, dirs, owner, mine_claude):
+    """The agent a process belongs to, or 'claude' (this session's Claude Code), or 'other'."""
+    key = (p["pid"], round(p["start"], 2))
+    if key in owner:  # once known it stays, also after its parent ended and it was reparented
+        return owner[key]
+    who = None
+    if who is None and p["cmd"] and key not in TRIED and SHELL_CMD.match(p["cmd"]):
+        TRIED.add(key)
+        flat = SHELL_NORM.sub(" ", p["cmd"])
+        for aid, fp in prints.items():
+            for c in fp["bash"]:
+                if c["t0"] is None or p["start"] < c["t0"] - 5 or (c["t1"] is not None and p["start"] > c["t1"] + 5):
+                    continue
+                cmd = SHELL_NORM.sub(" ", c["cmd"]).strip()
+                if len(cmd) >= 6 and cmd[:300] in flat:
+                    who = aid
+                    break
+            if who:
+                break
+    if who is None:  # what an agent's command started belongs to that agent
+        parent = by_pid.get(p["ppid"])
+        if parent is not None and parent is not p and parent["start"] <= p["start"] + 1:
+            up = owner.get((parent["pid"], round(parent["start"], 2)))
+            if up is None and parent["pid"] in mine_claude:
+                up = "claude"
+            if up is not None:
+                who = up
+    if who is None and p["cwd"]:  # a process no command explains (started detached, say): by its folder
+        d = p["cwd"]
+        while d and d != "/" and who is None:
+            who = dirs.get(d)
+            d = d.rsplit("/", 1)[0]
+    if who is None and p["pid"] in mine_claude:
+        who = "claude"
+    if who is not None:
+        owner[key] = who
+    return who or "other"
+
+
+def sample_use():
+    """One process sample: per owner its CPU % (100 = one core), memory, process count and GPU."""
+    sid = DEFAULT
+    paths = session_agents(sid)
+    prints = {aid: fold(p, Footprint) for aid, p in paths.items()}
+    dirs = own_dirs(prints)
+    procs = read_procs()
+    gpu = gpu_procs()
+    now = time.time()
+    with USE["lock"]:
+        prev, owner = USE["prev"], USE["owner"]
+        dt_ = now - prev.get("_t", now) if prev else 0
+        owner = {k: v for k, v in owner.items() if k in procs}  # ended processes are forgotten
+        TRIED.intersection_update(procs)
+        # This session's Claude Code: the parent of the shells its agents' commands run in.
+        by_pid = {p["pid"]: p for p in procs.values()}
+        mine_claude = set()
+        order = sorted(procs.values(), key=lambda p: p["start"])  # parents before children
+        for _ in range(2):  # a second pass: a shell found in pass one names its Claude Code
+            for p in order:
+                owner_of(p, by_pid, prints, dirs, owner, mine_claude)
+            for (pid, st), who in owner.items():
+                par = by_pid.get(by_pid[pid]["ppid"]) if pid in by_pid else None
+                if who not in ("claude", "other") and par and par["comm"] in ("claude", "node") and "claude" in par["cmd"]:
+                    mine_claude.add(par["pid"])
+        agg = {}
+        for key, p in procs.items():
+            who = owner_of(p, by_pid, prints, dirs, owner, mine_claude)
+            a = agg.setdefault(who, {"cpu": 0.0, "rss": 0, "n": 0, "gpuMem": 0.0, "gpuProcs": 0, "top": []})
+            old = prev.get(key)
+            cpu = 100 * (p["ticks"] - old["ticks"]) / CLK / dt_ if old and dt_ > 0 else 0.0
+            a["cpu"] += max(0.0, cpu)
+            a["rss"] += p["rss"]
+            a["n"] += 1
+            if p["pid"] in gpu:
+                a["gpuProcs"] += 1
+                a["gpuMem"] += gpu[p["pid"]] or 0
+            if cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu:
+                a["top"].append([round(cpu, 1), p["rss"], p["cmd"][:120] or p["comm"]])
+        for a in agg.values():
+            a["cpu"] = round(a["cpu"], 1)
+            a["top"] = sorted(a["top"], key=lambda x: (-x[0], -x[1]))[:5]
+        USE["prev"] = {**{k: {"ticks": p["ticks"]} for k, p in procs.items()}, "_t": now}
+        USE["owner"] = owner
+        if dt_ > 0:  # the first sample has no CPU figures yet
+            USE["now"] = {"t": now, "agents": agg, "gpuSeen": bool(gpu)}
+            USE["hist"].append([round(now, 1), {w: [a["cpu"], round(a["rss"] / 1e6), a["gpuProcs"]] for w, a in agg.items()}])
+            del USE["hist"][:-USE_HIST_MAX]
+            USE["seq"] += 1
+
+
+def use_loop():
+    while True:
+        t0 = time.time()
+        try:
+            if os.path.isdir("/proc") and DEFAULT:
+                sample_use()
+        except Exception as err:  # one bad sample must not end the sampling
+            USE["error"] = f"{type(err).__name__}: {err}"[:300]
+        time.sleep(max(1.0, PROC_EVERY - (time.time() - t0)))
+
+
+def use_start():
+    with USE["lock"]:
+        if USE["thread"] is None:
+            USE["thread"] = threading.Thread(target=use_loop, daemon=True)
+            USE["thread"].start()
+
+
+def usage_view(sid, hist=False, after=None, before=None):
+    """Per agent: Claude tokens (all, last hour, and 5-minute buckets when hist) and, while the
+    sampler runs, its processes now; plus 'claude' and 'other'."""
+    paths = session_agents(sid)
+    now = time.time()
+    agents = {}
+    for aid, p in paths.items():
+        fp = fold(p, Footprint)
+        a = {"tokens": tokens_of(fp["usage"]), "hour": tokens_of(fp["usage"], now - 3600)}
+        if hist:
+            lo, hi, b = after or 0, before or float("inf"), {}
+            for u in fp["usage"]:
+                if lo <= u[0] < hi:
+                    k5 = int(u[0] // 300 * 300)
+                    b.setdefault(k5, [k5, 0, 0])
+                    b[k5][1] += u[1] + u[2] + u[3] + u[4]
+                    b[k5][2] += u[4]
+            a["buckets"] = sorted(b.values())
+        agents[aid] = a
+    with USE["lock"]:
+        cur = USE["now"] if sid == DEFAULT else None
+        out = {"agents": agents, "now": now, "procs": cur, "procEvery": PROC_EVERY, "error": USE.get("error"),
+               "note": "Tokens are exact, from the logs. Processes are an estimate: matched to an agent by working folder or by the command it ran."}
+        if hist and cur is not None:
+            lo, hi = after or 0, before or float("inf")
+            out["procHist"] = [h for h in USE["hist"] if lo <= h[0] < hi]
+    return out
 
 
 # ---- Resources from the command line: the resources_scan and resources_edit tools run these ----
@@ -2135,6 +2442,9 @@ class H(BaseHTTPRequestHandler):
             RES["wanted"] = time.time(); res_start()
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
             self.send(resources_view(q.get("hist") == "1", num("after"), num("before")))
+        elif u.path == "/api/usage":
+            num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
+            self.send(usage_view(q.get("id") or DEFAULT, q.get("hist") == "1", num("after"), num("before")))
         elif u.path == "/api/icons":
             self.send(icons_view(q.get("id") or DEFAULT))
         elif u.path == "/api/icon":  # an image a person assigned in icons.json: looked up again here, never a path from the page
@@ -2202,7 +2512,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver, cssv, res_seq = None, 0.0, None, None, None
+        last, beat, ver, cssv, res_seq, use_seq = None, 0.0, None, None, None, None
         with TABS["lock"]:
             TABS["open"] += 1
         res_start()
@@ -2211,6 +2521,9 @@ class H(BaseHTTPRequestHandler):
                 if RES["seq"] != res_seq:  # machines and services: the data itself, no fetch needed
                     res_seq = RES["seq"]
                     self.wfile.write(b"event: resources\ndata: " + json.dumps(resources_view()).encode() + b"\n\n"); self.wfile.flush()
+                if USE["seq"] != use_seq and sid == DEFAULT:  # usage per agent: after each process sample
+                    use_seq = USE["seq"]
+                    self.wfile.write(b"event: usage\ndata: " + json.dumps(usage_view(sid)).encode() + b"\n\n"); self.wfile.flush()
                 if version() != ver:
                     ver = version()
                     self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
@@ -2380,6 +2693,8 @@ if __name__ == "__main__":
                 os._exit(0)
 
     threading.Thread(target=quit_when_still, daemon=True).start()
+    res_start()  # resources and usage per agent are measured while the server runs, page open or not
+    use_start()
 
     def restart_on_change():
         """Runs the new code when orgchart.py changes, on the same port, unless it does not compile."""

@@ -9,7 +9,8 @@ async function loadSessions() {
 
 function helperCard(h) {
   return fill("t-helper", { cls: `card ${h.status} ${openAgent === h.id ? "selected" : ""}`, id: h.id, badge: badge(h.type, short(h.type).slice(0, 1).toUpperCase(), "sm"),
-    name: h.description || short(h.type), step: h.lastStep || "", status: h.status, ago: ago(h.last), steps: `${h.steps} steps`, out: `${k(h.outTokens)} out` });
+    name: h.description || short(h.type), step: h.lastStep || "", status: h.status, ago: ago(h.last), steps: `${h.steps} steps`, out: `${k(h.outTokens)} out`,
+    use: useText(h.id, h.status !== "done"), usetip: useTip(h.id) });
 }
 
 function render(d) {
@@ -21,7 +22,7 @@ function render(d) {
   d.helpers.forEach(h => (byType[h.type] ||= []).push(h));
   const used = d.roles.filter(r => byType[r.type]?.length), bench = d.roles.filter(r => !byType[r.type]?.length);
   const lead = fill("t-lead", { cls: `card lead ${leadStatus} ${openAgent === "lead" ? "selected" : ""}`, badge: badge("lead", "L", "sm"), title: d.title || "", ask: L.ask,
-    step: L.lastStep || "", ago: ago(L.last), steps: `${L.steps} steps`, context: `${k(L.context)} context`, helpers: `${d.helpers.length} helpers` });
+    step: L.lastStep || "", ago: ago(L.last), steps: `${L.steps} steps`, context: `${k(L.context)} context`, helpers: `${d.helpers.length} helpers`, use: useText("lead"), usetip: useTip("lead") });
   $("#chart").innerHTML = `
     ${lead}
     <div class="vline"></div>
@@ -78,6 +79,7 @@ function connect() {
   if (live) live.close();
   live = new EventSource(`/api/events?id=${encodeURIComponent(sid)}`);
   live.addEventListener("update", refresh);
+  live.addEventListener("usage", e => { try { use = JSON.parse(e.data); useDrawn(); } catch {} });
   live.addEventListener("resources", e => { try { res = JSON.parse(e.data); drawResources(); } catch {} });
   // New server or page code: load the new page (the server restarts itself on a change).
   live.addEventListener("hello", e => { if (window.codeVersion && window.codeVersion !== e.data) location.reload(); window.codeVersion = e.data; });

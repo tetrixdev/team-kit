@@ -39,7 +39,8 @@ function resCard(s) {
     : err ? `<div class="rerr" title="${esc(err)}">${esc(err)}</div><div class="rf">${s.answered ? `last answered ${ago(s.answered)}` : "never answered"}</div>`
     : d ? `${d.estimate && d.note ? `<div class="rerr" style="color:var(--idle)" title="${esc(d.note)}">${esc(d.note)}</div>` : ""}<div class="rf">${d.estimate ? "estimate · " : ""}${s.kind === "machine" && d.load ? `load ${d.load[0]} · ${d.cpus || "?"} cores · ` : ""}checked ${ago(s.answered)}</div>`
     : `<div class="rf">${s.running ? "checking…" : "waiting for the first check"}</div>`;
-  return fill("t-res", { cls: `res ${s.kind === "machine" ? "" : "svc"} ${stale ? "stale" : ""}`, style: s.unapproved ? "opacity:.6;border-style:dashed" : null, tip,
+  return fill("t-res", { cls: `res ${s.kind === "machine" ? "" : "svc"} ${stale ? "stale" : ""}`, style: s.unapproved ? "opacity:.6;border-style:dashed" : null,
+    tip: tip + (s.name === "local" && !s.ssh ? byAgentTip() : ""),
     dot: `dot ${state}`, label: s.label, host, body, foot });
 }
 function drawResources() {

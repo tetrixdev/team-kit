@@ -258,3 +258,6 @@
   body.tlday #tlcols { cursor: zoom-in; }
   .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
   .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }
+
+/* Usage per agent on the chart cards: tokens (exact) and CPU / memory now (an estimate) */
+.card .use { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; cursor: help; }

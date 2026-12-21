@@ -578,7 +578,7 @@ function laneHeads(G, off, Hv) {
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (useOf(a.id) ? "\n" + useTip(a.id) : ""))}" style="left:${x}px;width:${G.lw}px${clip}">
       ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
@@ -672,7 +672,7 @@ function segPopDraw() {
   const out = !segKey(a, s) ? "" : r === undefined || r === null ? "loading…" : r.error ? r.error : r.pending ? "(still running: no output yet)" : (r.text || (think ? "(no text written here: the stretch ended in a tool call)" : "(no output)"));
   pop.innerHTML = fill("t-segpop", { badge: badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), "sm"), name: esc(nameOf(a)), what: `· ${KLABEL[s[2]] || s[2]}`,
     when: `${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}${r?.secs != null && !think ? ` · the call took ${dur(r.secs)}` : ""}`,
-    cmd: s[3] || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""), outhead: segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
+    use: useText(a.id, a.status !== "done"), cmd: s[3] || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""), outhead: segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
     out, outcls: `out${r?.isError ? " err" : ""}`, hint: pop.classList.contains("pinned") ? "Pinned: select or scroll the text; Esc or a click elsewhere closes it." : "Click the bar to pin this." });
   pop.classList.add("show", "seg");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;

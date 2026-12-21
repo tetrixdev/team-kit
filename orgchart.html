@@ -72,6 +72,7 @@
       <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px" data-text="title"></span></div>
       <div class="desc" data-text="ask"></div>
       <div class="step" data-text="step"></div>
+      <div class="use" data-if="use" data-attr="title:usetip" data-text="use"></div>
       <div class="meta"><span data-text="ago"></span><span data-text="steps"></span><span data-text="context"></span><span data-text="helpers"></span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
     </div></template>
 <template id="t-role"><div data-attr="class:cls">
@@ -85,6 +86,7 @@
 <template id="t-helper"><div data-attr="class:cls data-agent:id">
     <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name" data-text="name"></span></div>
     <div class="step" data-text="step"></div>
+    <div class="use" data-if="use" data-attr="title:usetip" data-text="use"></div>
     <div class="meta"><span data-text="status"></span><span data-text="ago"></span><span data-text="steps"></span><span data-text="out"></span></div>
   </div></template>
 <template id="t-legend"><div class="tl-legend"><i data-swap="kinds"></i>
@@ -97,13 +99,14 @@
 <template id="t-msgpop"><div class="ph"><i data-swap="fromBadge"></i><i data-swap="from"></i> → <i data-swap="toBadge"></i><i data-swap="to"></i> <span class="t" data-text="when"></span> <i data-swap="kind"></i></div>
     <div class="sm" data-if="summary" data-text="summary"></div><div class="md" data-html="body"></div><div class="hint">Click to read all of it</div></template>
 <template id="t-segpop"><div class="ph"><i data-swap="badge"></i><i data-swap="name"></i> <span class="t" data-text="what"></span></div>
-    <div class="sm" data-text="when"></div><div class="cmd" data-if="cmd" data-text="cmd"></div>
+    <div class="sm" data-text="when"></div><div class="sm" data-if="use" data-text="use"></div><div class="cmd" data-if="cmd" data-text="cmd"></div>
     <div class="outhead" data-if="outhead" data-text="outhead"></div><pre data-attr="class:outcls" data-if="out" data-text="out"></pre>
     <div class="hint" data-text="hint"></div></template>
 <template id="t-respop-row"><div style="display:flex;align-items:center;gap:7px;font-size:12.5px"><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" data-attr="stroke:ink" stroke-width="2"/></svg><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-text="name"></span><b style="font-variant-numeric:tabular-nums" data-text="value"></b></div></template>
 <script src="/static/js/core.js"></script>
 <script src="/static/js/chart.js"></script>
 <script src="/static/js/resources.js"></script>
+<script src="/static/js/usage.js"></script>
 <script src="/static/js/markdown.js"></script>
 <script src="/static/js/drawer.js"></script>
 <script src="/static/js/setup.js"></script>
