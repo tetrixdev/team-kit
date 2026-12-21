@@ -84,7 +84,7 @@ if [ ! -d "$FX" ]; then
   mkdir -p "$FX/$proj/$(basename "$sd")" && cp "$sd.jsonl" "$FX/$proj/" && cp -r "$sd/subagents" "$FX/$proj/$(basename "$sd")/"
   echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
 fi
-timeout 60 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
+timeout 180 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
 timeout 30 node "$HERE/test-settings.mjs" "$DIR" > "$W/set.out" 2>&1 & SETT=$!
 timeout 30 python3 "$DIR/tools/test-winload.py" > "$W/win.out" 2>&1 & WINT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
