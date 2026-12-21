@@ -95,6 +95,27 @@ def listening():
     need(until(lambda: events), "no pane event on connect")
 
 
+PAGE_JS = r"""
+// The page's own scripts against the real server, with a stand-in for the document: node - <root> <origin> <old token> <sid>
+const vm = require('node:vm'), fs = require('node:fs'), [root, origin, token, sid] = process.argv.slice(2)
+const any = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? [][Symbol.iterator] : k === 'then' ? undefined : any, set: () => true, apply: () => any, construct: () => any })
+const el = {}, one = q => el[q] ??= q.startsWith('meta') ? { content: token } : new Proxy({}, { get: (t, k) => k in t ? t[k] : any })
+const g = { document: new Proxy({}, { get: (t, k) => k === 'querySelector' ? one : any }), location: new URL(origin + '/?id=' + sid), fetch: (p, o) => fetch(new URL(p, origin), o),
+  localStorage: any, matchMedia: any, ResizeObserver: any, addEventListener: any, dispatchEvent: any, setInterval() {}, setTimeout, clearTimeout, console, URL, URLSearchParams, TextEncoder, AbortSignal, Event, innerWidth: 1600 }
+g.window = g.self = g.globalThis = g; vm.createContext(g)
+vm.runInContext(['core', 'pane', 'setup'].map(f => fs.readFileSync(`${root}/static/js/${f}.js`, 'utf8')).join('\n'), g)
+vm.runInContext(`(async () => { sid = ${JSON.stringify(sid)}
+  await paneTell('close')
+  const s = await saveTweak({ scope: 'personal', name: 'lead', action: 'write', text: 'after a restart', base: '' }).catch(e => ({ thrown: String(e) }))
+  return JSON.stringify({ save: s, says: $('#panefail').hidden === false ? $('#panefail').textContent : '' }) })()`, g).then(x => { console.log(x); process.exit(0) })
+"""
+
+
+def page(token):
+    r = subprocess.run(["node", "-", str(root), f"http://127.0.0.1:{port}", token, sid], input=PAGE_JS, capture_output=True, text=True, timeout=10)
+    return json.loads(r.stdout) if r.stdout.startswith("{") else {"crash": r.stderr[-600:]}
+
+
 class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its path asks for
     seen = []
 
@@ -105,9 +126,11 @@ class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its pa
         App.seen.append((self.command, self.path, self.headers.get("Cookie")))
         if self.path == "/slow":
             time.sleep(4)
+        if self.path == "/late":
+            time.sleep(.3)
         if self.path == "/nohead" and self.command == "HEAD":
             return self.send_error(405)
-        self.send_response(302 if self.path in ("/file", "/tologin") else 200)
+        self.send_response(302 if self.path in ("/file", "/tologin", "/away", "/otherport") else 200)
         me = f"http://127.0.0.1:{port}"
         for k, v in {"/deny": [("X-Frame-Options", "deny")], "/same": [("X-Frame-Options", "SAMEORIGIN")], "/nohead": [("X-Frame-Options", "DENY")],
                      "/self": [("Content-Security-Policy", "default-src *; frame-ancestors 'self'")],
@@ -116,7 +139,8 @@ class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its pa
                      "/anyport": [("Content-Security-Policy", "frame-ancestors http://127.0.0.1:*")],
                      "/https": [("Content-Security-Policy", "frame-ancestors https:")],
                      "/two": [("Content-Security-Policy", "frame-ancestors *"), ("Content-Security-Policy", "frame-ancestors 'none'")],
-                     "/file": [("Location", "file:///etc/passwd")], "/tologin": [("Location", "/deny")]}.get(self.path, []):
+                     "/file": [("Location", "file:///etc/passwd")], "/tologin": [("Location", "/deny")], "/away": [("Location", f"http://localhost:{self.server.server_port}/inside")],
+                     "/otherport": [("Location", me + "/inside")]}.get(self.path, []):
             self.send_header(k, v)
         self.end_headers()
 
@@ -156,13 +180,20 @@ try:
     for what, src in {"comments": "<!--a-->" * (big // 8) + "<p>x", "few comments": "<!--a-->" * 22 + "<p>x", "open comments": "<!--" * (big // 4), "blanks": " " * big, "comment ends": "<!--" + "-->" * (big // 3),
                       "titles": "<title>" * (big // 7), "open titles": "<title " * (big // 7), "title ends": "<title>" + "</titl" * (big // 6), "digits": "<title>&#" + "9" * big + "</title>",
                       "a title of blanks": "<title>" + " " * big + "</title>"}.items():
-        t = time.time()
-        try:
-            a = tool(html=src); t1 = time.time(); st, _, b = req("GET", a["pane"]["url"]); t2 = time.time()
-        except OSError:
-            need(False, f"1 MB of {what}: no answer in 8 s")
+        best = 9
+        for _ in range(3):  # the best of three: other work on this machine is not the server's
+            t = time.time()
+            try:
+                a = tool(html=src); t1 = time.time(); st, _, b = req("GET", a["pane"]["url"]); t2 = time.time()
+            except OSError:  # no answer in 8 s
+                break
+            need(st == 200 and len(b) > len(src), f"1 MB of {what}: {st}")
+            best = min(best, max(t1 - t, t2 - t1))
+            if best < .05 or t2 - t > 1:
+                break
+        need(best < .05, f"1 MB of {what} took the server {best:.3f} s")
+        if best >= 8:
             break
-        need(st == 200 and len(b) > len(src) and max(t1 - t, t2 - t1) < .05, f"1 MB of {what}: shown in {t1 - t:.3f} s, served in {t2 - t1:.3f} s")
     for src, whole in {"<!doctype html>x": 1, " \n<!-- a > b --><!--> <HTML lang=en>x": 1, "<!-- c --><p>x": 0, "<!-- <html> x": 0, "<htmlx>": 0, "": 0}.items():
         if src:
             tool(html=src); need((req("GET", pane()["url"])[2] == src.encode()) == bool(whole), f"whole document or fragment: {src!r}")
@@ -209,6 +240,30 @@ try:
         os.replace(S / (name + ".new"), S / name)
         need(until(lambda: events[-1]["v"] == v + 1), f"saving {name}: no event with a new v")
 
+    # folders swapped for links to another place, at rest and during requests
+    O = T / "outside"
+    for name in ("index.html", "a b.css", "app.js"):
+        (O / name).write_text("secret")
+    (S / "sub").rename(T / "sub1"); (S / "sub").symlink_to(O)
+    need(req("GET", p["url"] + "sub/a%20b.css")[0] == 404, "a subfolder swapped for a link is served")
+    (S / "sub").unlink(); (T / "sub1").rename(S / "sub")
+    S.rename(T / "site1"); S.symlink_to(O)
+    for path in ("", "index.html", "app.js"):
+        st, _, b = req("GET", p["url"] + path)
+        need(st == 404 and b"secret" not in b, f"the folder swapped for a link: {path!r} is served")
+    S.unlink(); (T / "site1").rename(S)
+    need(req("GET", p["url"])[0] == 200, "the folder is back but not served")
+    (T / "linkA").symlink_to(O); stop = []
+
+    def flip(at, real):
+        while not stop:
+            os.rename(at, real); os.rename(T / "linkA", at); os.rename(at, T / "linkA"); os.rename(real, at)
+    for at, path in ((S / "sub", "sub/a%20b.css"), (S, ""), (S, "app.js")):
+        stop.clear(); th = threading.Thread(target=flip, args=(at, T / "realA")); th.start()
+        got = [req("GET", p["url"] + path) for _ in range(150)]
+        stop.append(1); th.join()
+        need(not any(b"secret" in b for _, _, b in got), f"{path!r} while its folder is swapped: {sum(b'secret' in b for _, _, b in got)} of 150 leak")
+
     # what a shown page could try against the API
     for path in ("/", f"/api/pane?id={sid}", f"/api/session?id={sid}", "/api/whoami"):
         for hd in ({"Origin": "null"}, {"Origin": "http://127.0.0.1:1"}, {"Origin": "https://evil.example"}):
@@ -238,25 +293,59 @@ try:
     app = http.server.ThreadingHTTPServer(("127.0.0.1", 0), App)
     threading.Thread(target=app.serve_forever, daemon=True).start()
     U = f"http://127.0.0.1:{app.server_port}"
+    slow = subprocess.Popen([sys.executable, "-I", "-c", "import runpy, sys, time; f = runpy.run_path(sys.argv[1])['frame_check']; t = time.time(); print(f(sys.argv[2], 'http://127.0.0.1:1')[0], time.time() - t < 3)",
+                             str(root / "orgchart.py"), U + "/slow"], stdout=subprocess.PIPE, text=True)  # takes its whole 2 s: beside the rest
     for path, want in {"/ok": False, "/deny": True, "/same": True, "/nohead": True, "/self": True, "/none": True, "/us": False, "/anyport": False,
-                       "/https": True, "/two": True, "/tologin": True, "/file": None, "/slow": None}.items():
+                       "/https": True, "/two": True, "/tologin": True, "/file": None, "/away": None, "/otherport": None}.items():
         t = time.time()
         q = tool(url=U + path)["pane"]
         need(q["blocked"] is want and (want is False or q["why"]) and time.time() - t < 3, f"{path}: blocked {q['blocked']} ({q['why']}), {time.time() - t:.1f} s")
         need(q["kind"] == "url" and q["url"] == U + path, f"{path}: {q}")
     need(all(c is None for _, _, c in App.seen), "cookies sent")
+    need(not any(p == "/inside" for _, p, _ in App.seen), "followed a redirect to another host")
+
+    # a slow url, then something else: the last call wins
+    for later in (dict(html="LATER"), dict(url=U + "/ok"), dict(action="close")):
+        tool(html="before"); App.seen.clear(); got = []
+        th = threading.Thread(target=lambda: got.append(tool(url=U + "/late"))); th.start()
+        until(lambda: App.seen)
+        b = tool(**later); th.join()
+        need(b["ok"] and pane() == b["pane"] and got[0]["pane"] == b["pane"] and got[0].get("overtaken"), f"a slow url overtook {later}: {pane()}")
+
+    need((out := slow.communicate(timeout=8)[0].split()) == ["None", "True"], f"a site that does not answer: {out}")
+
+    # half an emoji
+    for bad in (dict(html="x\ud83dy"), dict(html="x", title="t\ud83d")):
+        try:
+            q = tool(**bad)
+            need(q["ok"] and q["pane"]["title"] in ("Page", "t\ufffd"), f"half an emoji: {q}")
+        except (OSError, http.client.HTTPException) as err:
+            need(False, f"half an emoji dropped the connection: {err!r}")
+    need(tool(html="\U0001f600")["ok"] and "\U0001f600".encode() in req("GET", pane()["url"])[2], "a whole emoji")
+    need(not list((T / "home/.cache/team-kit/panes").glob(".*")), "a .tmp file stays behind")
     a = tool(url=U.replace("127.0.0.1", "localhost") + "/ok")
     need(a["link"].startswith("http://localhost:") and a["pane"]["blocked"] is False, f"link for a localhost app: {a['link']}")
 
     # a restart keeps it, also when killed
-    before = tool(file=str(S / "index.html"), width=60)["pane"]
+    tool(file=str(S / "index.html"), width=60)
+    req("GET", pane()["url"] + "app.js"); before = pane()
     need((T / "home/.cache/team-kit/panes" / f"{sid}.json").stat().st_mode & 0o077 == 0, "others can read the state file")
     srv.send_signal(signal.SIGKILL); srv.wait()
     srv, port = start(port)
     need(req("GET", before["url"])[0] == 200, "the frame's address does not answer after a restart")
     need(pane() == before, f"after a restart: {pane()} was {before}")
+    (S / "app.js").write_text("// saved after the restart")
+    need(pane()["v"] == before["v"] + 1, "after a restart, saving a file next to the page does not reload it")
+    # the open page still has the old token: closing by hand and saving a setting go through all the same
+    got = page(tok)
+    need(pane() is None and got.get("says") == "", f"closed by hand after a restart: {got}, still shown: {pane() is not None}")
+    need(got.get("save", {}).get("ok") and (T / "home/.claude/team-kit/lead.md").read_text() == "after a restart", f"a setting saved after a restart: {got}")
+    port, real_port = 1, port  # nothing answers there
+    got = page(tok); port = real_port
+    need(got.get("says", "").startswith("Not closed: ") and got["save"].get("error"), f"no server: the page must say so: {got}")
     tok = json.loads(req("GET", "/api/whoami", X_Team_Kit_Plugin="1")[2])["token"]
     listening()
+    before = tool(file=str(S / "index.html"))["pane"]
     hand(action="close")
     need(pane() is None and req("GET", before["url"])[0] == 404 and until(lambda: events[-1] is None), "close")
     a = tool()

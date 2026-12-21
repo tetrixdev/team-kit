@@ -11,8 +11,19 @@ const paneOwn = {
   get() { try { const w = +localStorage.getItem("teamKitPane:" + sid); return w >= 20 && w <= 100 ? w : null; } catch { return null; } },
   set(w) { try { localStorage.setItem("teamKitPane:" + sid, w); } catch {} },
 };
-function paneTell(action, width) {
-  return fetch("/api/pane", { method: "POST", headers: { "Content-Type": "application/json", "X-Team-Kit-Token": TOKEN }, body: JSON.stringify({ id: sid, action, width }) }).catch(() => {});
+// Tells the server what was done by hand. The page has done it already; when the server did not take it,
+// the window comes back (it would anyway, in the next tab) and says why.
+async function paneTell(action, width) {
+  const id = sid, was = pane.cur; let why = "";
+  try {
+    const r = await askOwn("/api/pane", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action, width }) });
+    if (!r.ok) why = r.status === 403 ? "the org chart server refused it. Reload this page and try again." : `the org chart server answered ${r.status}.`;
+  } catch { why = "the org chart server does not answer. Run /team-chart in Claude Code to start it again."; }
+  if (id !== sid) return;
+  if (why && action === "close" && !pane.cur) paneTake(was);
+  if (why && action === "minimise" && pane.cur) { pane.min = false; paneLayout(); }
+  $("#panefail").hidden = !why;
+  $("#panefail").textContent = why && `${{ close: "Not closed", minimise: "Not minimised" }[action] || "Not saved for the next time"}: ${why}`;
 }
 
 // ---- What the server says ----
@@ -23,7 +34,7 @@ function paneLive(es) {  // called with every new live connection; the server se
 }
 function paneTake(p) {
   if (!p || !p.key) { if (pane.cur) { pane.cur = null; pane.rev = null; paneFrame(null); paneLayout(); } return; }
-  if (pane.rev !== p.rev) { pane.rev = p.rev; pane.min = p.state === "minimised"; pane.width = p.width ?? paneOwn.get() ?? p.personWidth ?? PANE_DEF; }
+  if (pane.rev !== p.rev) { $("#panefail").hidden = true; pane.rev = p.rev; pane.min = p.state === "minimised"; pane.width = p.width ?? paneOwn.get() ?? p.personWidth ?? PANE_DEF; }
   pane.cur = p;
   paneHead(p); paneFrame(p); paneLayout();
 }

@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, time, re, glob, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
+import json, sys, os, stat, time, re, glob, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode, unquote
@@ -3152,7 +3152,7 @@ PANE_DIR = HOME / ".cache" / "team-kit" / "panes"
 PANE_HTML_MAX = 8 * 1024 * 1024
 PANE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 PANES = {}  # session id -> {"stamp": the state file's mtime, "rev", "pane", "closed"}; see pane_load
-PANE_WATCH = {}  # pane key -> {path: mtime_ns} of its html file and of the assets the page asked for
+PANE_CALLS = {}  # session id -> [calls that came in, the number of the last one that changed what is shown]
 PANE_LOCK = threading.RLock()
 PANE_TYPES = {  # what a web page is made of; any other file next to it is not served
     ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -3202,7 +3202,7 @@ def pane_save(sid, st):
                 old.unlink()
         fd, tmp = tempfile.mkstemp(prefix=".pane.", suffix=".tmp", dir=PANE_DIR)  # mkstemp: readable by its owner only
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({k: st[k] for k in ("rev", "pane", "closed")}, fh, ensure_ascii=False)
+            json.dump({k: st[k] for k in ("rev", "pane", "closed")}, fh)  # plain ASCII: any text can be written
         os.replace(tmp, f)
         st["stamp"] = f.stat().st_mtime_ns
     except OSError as err:  # it still works until a restart
@@ -3217,7 +3217,7 @@ def pane_view(sid):
         if not p:
             return {"pane": None}
         if p.get("file"):
-            seen = PANE_WATCH.setdefault(p["key"], {p["file"]: p["mtime"]})
+            seen = p.setdefault("watch", {p["file"]: p["mtime"]})  # path: mtime_ns, of the html and of the assets it asked for
             changed = False
             for path, was in list(seen.items()):
                 try:
@@ -3263,7 +3263,7 @@ def frame_refusal(headers, url, page):
 
 def frame_check(url, page):
     """(blocked, why) from the headers of `url`: True/False, or None when it can't be told within
-    2 seconds. No cookies, http and https only (also after a redirect), the body is never read."""
+    2 seconds. No cookies, http and https only, redirects only within the same site, the body is never read."""
     from urllib.request import (OpenerDirector, Request, ProxyHandler, HTTPHandler, HTTPSHandler,
                                 HTTPRedirectHandler, HTTPDefaultErrorHandler, HTTPErrorProcessor)
     from urllib.error import HTTPError
@@ -3273,7 +3273,14 @@ def frame_check(url, page):
         max_redirections = 5
 
         def redirect_request(self, req, fp, code, msg, headers, newurl):
-            if urlparse(newurl).scheme not in ("http", "https") or time.time() > end:
+            # Only on the same site: a site on the web must not make this server ask an address inside the person's network.
+            old, new = urlparse(req.full_url), urlparse(newurl)
+            try:
+                ports = [u.port or (443 if u.scheme == "https" else 80) for u in (old, new)]
+            except ValueError:
+                return None
+            if new.scheme not in ("http", "https") or new.hostname != old.hostname or time.time() > end \
+                    or (ports[0] != ports[1] and ports != [80, 443]):
                 return None
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -3296,7 +3303,7 @@ def frame_check(url, page):
                 if r.status >= 400 and method == "HEAD":
                     continue
                 if 300 <= r.status < 400:  # a redirect it may not follow
-                    box[:] = [(None, "it redirects somewhere this check does not follow")]
+                    box[:] = [(None, "it redirects to another address, which this check does not follow")]
                     return
                 why = frame_refusal(r.headers, r.url or url, page)
                 box[:] = [(bool(why), why)]
@@ -3385,9 +3392,11 @@ def pane_source(body):
             raise PaneError(f"not a file: {val}")
         if pane_asset(root, f.name) != real:
             raise PaneError("that file is hidden or a link to another folder; give its real path")
-        mtime = real.stat().st_mtime_ns
-        with real.open("rb") as fh:
-            text = fh.read(65536).decode("utf-8", "replace")
+        try:
+            with open_real(real) as fh:
+                mtime, text = os.fstat(fh.fileno()).st_mtime_ns, fh.read(HTML_HEAD).decode("utf-8", "replace")
+        except OSError:
+            raise PaneError(f"can't read {val}")
         out = {"kind": "html", "file": str(real), "root": str(root), "mtime": mtime, "title": f.name}
     out["title"] = html_title(text) or out["title"]
     return {**out, "blocked": False, "why": None}
@@ -3408,8 +3417,34 @@ def pane_asset(root, rel):
     return real
 
 
-def pane_act(sid, body, tool):
-    """POST /api/pane. tool: the show_page call (may set content and reload, raises rev); else the person's hand."""
+def open_real(path):
+    """Opens the regular file at `path`, a path without links, for reading. Walks down from / one folder
+    at a time and refuses a link at every step: a check first and an open after would let a folder on
+    the way be swapped for a link in between, and another place's file go out."""
+    if os.open not in os.supports_dir_fd:  # not Linux or macOS
+        fd = os.open(path, os.O_RDONLY)
+    else:
+        parts = Path(path).parts
+        at = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for name in parts[1:-1]:  # O_PATH (Linux): passing through a folder needs no right to list it
+                sub = os.open(name, getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+                os.close(at)
+                at = sub
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at)  # a pipe must not hang it
+        finally:
+            os.close(at)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("not a regular file")
+    return os.fdopen(fd, "rb")
+
+
+def pane_act(sid, body, tool, call):
+    """POST /api/pane. tool: the show_page call (may set content and reload, raises rev); else the person's hand.
+    call: its number in order of arrival. Returns True when a later call already changed what is shown, so this one's content is dropped."""
+    # Half an emoji (a lone surrogate, which JSON allows) is no text: shown as the replacement mark.
+    body = {k: re.sub("[\ud800-\udfff]", "\ufffd", v) if isinstance(v, str) else v for k, v in body.items()}
     action, width = body.get("action"), body.get("width")
     if action not in (None, "", "show", "minimise", "restore", "reload", "close"):
         raise PaneError(f"unknown action '{action}': show, minimise, restore, reload or close")
@@ -3427,17 +3462,18 @@ def pane_act(sid, body, tool):
     with PANE_LOCK:
         st = pane_load(sid)
         p = st["pane"]
+        if new or action == "close":
+            if new and call < PANE_CALLS[sid][1]:  # it took longer (looking at a url) than a call after it
+                return True
+            PANE_CALLS[sid][1] = max(call, PANE_CALLS[sid][1])
         if new:
             same = p and new["kind"] == p["kind"] and all(new.get(k) == p.get(k) for k in (("url",) if new["kind"] == "url" else ("file",)))
-            if not same:  # another page: a new address, and the old one stops answering
-                PANE_WATCH.pop((p or {}).get("key"), None)
-            key = p["key"] if same else secrets.token_urlsafe(24)
+            key = p["key"] if same else secrets.token_urlsafe(24)  # another page: a new address, and the old one stops answering
+            watch = {**(p.get("watch") or {} if same else {}), new["file"]: new["mtime"]} if new.get("file") else None
             p = st["pane"] = {**new, "title": title or new["title"][:200], "key": key, "v": p["v"] + 1 if same else 1, "at": time.time(),
-                              "state": "open", "width": p["width"] if p else None, "personWidth": p.get("personWidth") if p else None, "by": "tool"}
+                              "state": "open", "width": p["width"] if p else None, "personWidth": p.get("personWidth") if p else None, "by": "tool", "watch": watch}
             if new["kind"] == "html":
                 p["url"] = f"/pane/{key}/"
-                if p.get("file"):
-                    PANE_WATCH.setdefault(key, {})[p["file"]] = p["mtime"]
         elif not p:
             if action == "close":
                 return
@@ -3445,7 +3481,6 @@ def pane_act(sid, body, tool):
         elif title:
             p["title"] = title
         if action == "close":
-            PANE_WATCH.pop(p["key"], None)
             st["pane"], st["closed"] = None, {"title": p["title"], "at": time.time(), "by": "tool" if tool else "person"}
         elif action in ("minimise", "restore", "show"):
             p["state"], p["by"] = "minimised" if action == "minimise" else "open", "tool" if tool else "person"
@@ -3513,9 +3548,8 @@ class H(BaseHTTPRequestHandler):
         """/pane/<key>/...: the shown HTML, or a file from its own folder, sandboxed into an origin of its own."""
         m = re.fullmatch(r"/pane/([A-Za-z0-9_-]{20,})/(.*)", path, re.S)
         with PANE_LOCK:
-            p = next((st["pane"] for st in PANES.values() if m and st["pane"] and st["pane"]["kind"] == "html"
-                      and secrets.compare_digest(st["pane"]["key"], m[1])), None)
-            p = dict(p) if p else None
+            sid, p = next(((i, dict(st["pane"])) for i, st in PANES.items() if m and st["pane"] and st["pane"]["kind"] == "html"
+                           and secrets.compare_digest(st["pane"]["key"], m[1])), (None, None))
         if not p:
             return self.send_error(404)
         rel, ext, file = unquote(m[2]), ".html", None
@@ -3529,19 +3563,21 @@ class H(BaseHTTPRequestHandler):
             body = body.encode("utf-8", "replace")
             size = len(body)
         else:
-            real = pane_asset(Path(p["root"]), rel) if rel else Path(p["file"])
+            real = pane_asset(Path(p["root"]), rel or os.path.relpath(p["file"], p["root"]))
             try:
                 if not real:
                     raise OSError
-                ext, file = real.suffix.lower(), os.fdopen(os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+                ext, file = real.suffix.lower(), open_real(real)
             except OSError:
                 return self.send_error(404)
             st = os.fstat(file.fileno())
             size = st.st_size
-            with PANE_LOCK:  # saving this file from now on reloads the frame
-                seen = PANE_WATCH.get(p["key"])
-                if seen is not None and len(seen) < 200:
-                    seen.setdefault(str(real), st.st_mtime_ns)
+            with PANE_LOCK:  # saving this file from now on reloads the frame, also after a restart: kept in the state file
+                now = pane_load(sid)
+                seen = now["pane"].get("watch") if now["pane"] and now["pane"]["key"] == p["key"] else None
+                if seen is not None and str(real) not in seen and len(seen) < 200:
+                    seen[str(real)] = st.st_mtime_ns
+                    pane_save(sid, now)
         ctype = PANE_TYPES[ext]
         self.framed_by = pane_framers()
         try:
@@ -3586,8 +3622,11 @@ class H(BaseHTTPRequestHandler):
         if not s:
             return self.send({"ok": False, "error": "unknown session"})
         sid = s["id"]
+        with PANE_LOCK:
+            calls = PANE_CALLS.setdefault(sid, [0, 0])
+            call = calls[0] = calls[0] + 1
         try:
-            pane_act(sid, body, tool)
+            overtaken = pane_act(sid, body, tool, call)
         except PaneError as err:
             return self.send({"ok": False, "error": str(err)})
         out = {"ok": True, **pane_view(sid)}
@@ -3596,7 +3635,7 @@ class H(BaseHTTPRequestHandler):
         with PANE_LOCK:
             st = pane_load(sid)
             p = st["pane"] or {}
-            out.update(file=p.get("file"), by=p.get("by"), closed=st["closed"])
+            out.update(file=p.get("file"), by=p.get("by"), closed=st["closed"], overtaken=bool(overtaken))
         # The browser keeps an app's login in the frame only when the page's host name is the app's.
         host = "localhost" if p.get("kind") == "url" and urlparse(p["url"]).hostname == "localhost" else "127.0.0.1"
         shows = any(body.get(k) for k in ("url", "file", "html")) or body.get("action") in ("show", "restore")

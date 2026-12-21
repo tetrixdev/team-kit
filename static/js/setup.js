@@ -1,17 +1,18 @@
 // The Settings panel and the person's additions (tweak files).
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 // ---- Settings panel and the person's additions (tweak files; README "Tweaking the prompts") ----
-const TOKEN = document.querySelector('meta[name="team-kit-token"]')?.content || "";
 const KB = n => (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
 const bytes = t => new TextEncoder().encode(t).length;
 let tweaks = null;  // what /api/tweaks said last
 async function loadTweaks() {
-  const r = await fetch(`/api/tweaks?id=${encodeURIComponent(sid)}`, { headers: { "X-Team-Kit-Token": TOKEN } });
+  const r = await askOwn(`/api/tweaks?id=${encodeURIComponent(sid)}`);
   if (!r.ok) throw new Error(r.status === 403 ? "The page is older than the server: reload it." : `server answered ${r.status}`);
   return tweaks = await r.json();
 }
 async function saveTweak(body) {
-  const r = await fetch("/api/tweaks", { method: "POST", headers: { "Content-Type": "application/json", "X-Team-Kit-Token": TOKEN }, body: JSON.stringify({ session: sid, ...body }) });
+  let r;
+  try { r = await askOwn("/api/tweaks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: sid, ...body }) }); }
+  catch { return { ok: false, error: "the org chart server does not answer. Run /team-chart in Claude Code to start it again, then save once more." }; }
   if (r.status === 409) return r.json(); // changed since the page read it: the answer says so
   if (!r.ok) return { ok: false, error: r.status === 403 ? "refused: reload the page" : `server answered ${r.status}` };
   return r.json();

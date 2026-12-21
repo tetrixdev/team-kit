@@ -79,6 +79,20 @@ async function takeShot(seq, session) {
   finally { for (const e of document.querySelectorAll("[data-shot-pin]")) e.removeAttribute("data-shot-pin"); }
 }
 
+// A request that needs the write token. The server makes a new token at every start and the page may
+// stay open across one: a 403 fetches the token the server gives out now (in the page itself, which only
+// this origin can read) and asks once more.
+let TOKEN = document.querySelector('meta[name="team-kit-token"]')?.content || "";
+async function askOwn(path, opts = {}) {
+  const ask = () => fetch(path, { signal: AbortSignal.timeout(10000), ...opts, headers: { ...opts.headers, "X-Team-Kit-Token": TOKEN } });
+  const r = await ask();
+  if (r.status !== 403) return r;
+  const now = (await (await fetch("/", { cache: "no-store", signal: AbortSignal.timeout(5000) })).text()).match(/<meta name="team-kit-token" content="([\w-]+)">/)?.[1];
+  if (!now || now === TOKEN) return r;
+  TOKEN = now;
+  return ask();
+}
+
 const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now()/1000 - t);
   return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : `${(s/3600).toFixed(1)}h ago`; };
 const k = n => n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? Math.round(n/1e3)+"k" : String(n||0);

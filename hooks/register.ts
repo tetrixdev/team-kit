@@ -337,7 +337,7 @@ async function resourcesCli($: Engine, mode: string, input?: unknown, timeoutMs 
 
 type PageCall = { url?: string; file?: string; html?: string; title?: string; action?: string; width?: number }
 type PageAnswer = {
-  ok?: boolean; error?: string; link?: string; file?: string | null; by?: string; tabs?: string[]; openedTab?: boolean
+  ok?: boolean; error?: string; link?: string; file?: string | null; by?: string; tabs?: string[]; openedTab?: boolean; overtaken?: boolean
   closed?: { title: string; by: string } | null
   pane?: {
     kind: 'url' | 'html'; url: string; title: string; blocked: boolean | null; why: string | null
@@ -348,8 +348,10 @@ type PageAnswer = {
 // What show_page answers: what is shown, how, and what stands in the way.
 function pageText(a: PageAnswer): string {
   const p = a.pane
+  // A slow url check can end after a later call, or after the person closed the window: the later one stays.
+  const late = a.overtaken ? 'This page was not shown: a later show_page call, or closing the window, came before it was ready.\n' : ''
   if (!p) {
-    return `The side window shows nothing${a.closed ? ` ("${a.closed.title}" was closed by ${a.closed.by === 'person' ? 'the person' : 'you'})` : ''}. Page: ${a.link}`
+    return late + `The side window shows nothing${a.closed ? ` ("${a.closed.title}" was closed by ${a.closed.by === 'person' ? 'the person' : 'you'})` : ''}. Page: ${a.link}`
   }
   const what = p.kind === 'url' ? p.url : a.file ?? 'your HTML'
   const width = p.personWidth !== null ? `${p.personWidth}% wide (set by the person)` : p.width !== null ? `${p.width}% wide` : "width as the person's browser has it"
@@ -362,7 +364,7 @@ function pageText(a: PageAnswer): string {
   else if (p.kind === 'url' && ['localhost', '127.0.0.1'].includes(new URL(p.url).hostname) && !tabs.includes(host)) {
     out.push(`The person's tab is open under ${tabs.join(', ')}, the app under ${host}: for the app's login to work in the window, they open the link above instead.`)
   }
-  return out.join('\n')
+  return late + out.join('\n')
 }
 
 type Candidate = {

@@ -71,6 +71,16 @@ fi
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
 out=$(timeout 20 node "$HERE/test-sleep.mjs" 2>&1) && ok "sleep hook: $out" || bad "sleep hook: $(tr '\n' ' ' <<<"$out")"
 if [ $QUICK = 1 ]; then printf '%s in %.1fs (quick: no validate, no server)\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"; exit $FAIL; fi
+# the fixture, and the side window's test on it: it runs beside 3 and 4 and is read at the end
+FX=${TK_FIXTURE:-${TMPDIR:-/tmp}/team-kit-fixture}
+if [ ! -d "$FX" ]; then
+  src=$(ls ~/.claude/projects/*/*/subagents/agent-*.meta.json 2>/dev/null | xargs -r -n1 dirname | uniq -c | sort -rn | awk 'NR==1{print $2"/x"}')
+  [ -n "$src" ] || { bad "no fixture: set TK_FIXTURE or run a session with helpers first"; exit 1; }
+  sd=$(dirname "$(dirname "$src")"); proj=$(basename "$(dirname "$sd")")
+  mkdir -p "$FX/$proj/$(basename "$sd")" && cp "$sd.jsonl" "$FX/$proj/" && cp -r "$sd/subagents" "$FX/$proj/$(basename "$sd")/"
+  echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
+fi
+timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
 # 3
 if [ -n "${VAL:-}" ]; then
   wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")
@@ -81,15 +91,6 @@ if [ -n "${VAL:-}" ]; then
 elif [ -n "${TK_SKIP_VALIDATE:-}" ]; then echo "  skip  claude plugin validate ($TK_SKIP_VALIDATE)"
 else echo "  skip  claude plugin validate (claude not on PATH)"; fi
 # 4
-FX=${TK_FIXTURE:-${TMPDIR:-/tmp}/team-kit-fixture}
-if [ ! -d "$FX" ]; then
-  src=$(ls ~/.claude/projects/*/*/subagents/agent-*.meta.json 2>/dev/null | xargs -r -n1 dirname | uniq -c | sort -rn | awk 'NR==1{print $2"/x"}')
-  [ -n "$src" ] || { bad "no fixture: set TK_FIXTURE or run a session with helpers first"; exit 1; }
-  sd=$(dirname "$(dirname "$src")"); proj=$(basename "$(dirname "$sd")")
-  mkdir -p "$FX/$proj/$(basename "$sd")" && cp "$sd.jsonl" "$FX/$proj/" && cp -r "$sd/subagents" "$FX/$proj/$(basename "$sd")/"
-  echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
-fi
-timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!   # read at the end
 SJ=$(ls -t "$FX"/*/*.jsonl | head -1); SID=$(basename "$SJ" .jsonl)
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 TEAM_CHART_PROJECTS="$FX" python3 -I "$DIR/orgchart.py" "$SID" --port "$PORT" > "$W/srv.log" 2>&1 & SRV=$!
