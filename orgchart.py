@@ -950,17 +950,12 @@ def tweaks_view(sid):
 
 
 def tweak_write(sid, body):
-    """One change: write or delete <name>.md in one scope's folder, or create the personal folder."""
+    """One change: write or delete <name>.md in one scope's folder."""
     scope, name, action = body.get("scope"), body.get("name"), body.get("action")
     dirs = tweak_dirs(sid)
     if scope not in dirs:
         return {"ok": False, "error": "unknown scope" if scope != "project" else "this session has no project folder (it runs in the home folder)"}
     d = dirs[scope]
-    if action == "init":  # only the empty personal folder: it stops the first-run hint
-        if scope != "personal":
-            return {"ok": False, "error": "init is for the personal folder only"}
-        d.mkdir(parents=True, exist_ok=True)
-        return {"ok": True, "dir": str(d)}
     if name not in tweak_names():
         return {"ok": False, "error": "unknown name: use lead or a team-kit role"}
     f = d / f"{name}.md"
@@ -2841,7 +2836,7 @@ def open_page(sid, panel=None, view=None, host="127.0.0.1"):
         if SEEN.get(sid, 0) > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
         TABS["opened_at"] = time.time()
-    url = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=setup" if panel == "setup" else "") \
+    url = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=settings" if panel == "settings" else "") \
         + (f"&view={view}" if view in ("normal", "overview") else "")
     try:
         wsl = "microsoft" in Path("/proc/version").read_text().lower()
@@ -2876,8 +2871,8 @@ def resolve_view(sid, want):
         return "call", "Voice call"
     if w in ("lead", "main", "me"):
         return "lead", "Lead"
-    if w in ("setup", "set up", "wizard"):
-        return "setup", "the Setup panel"
+    if w in ("settings", "setup"):  # setup: the older name
+        return "settings", "the Settings panel"
     v = session_view(sid)
     hs = sorted(v.get("helpers", []), key=lambda h: h.get("last") or 0, reverse=True)
     for h in hs:

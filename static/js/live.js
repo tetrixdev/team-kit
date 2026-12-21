@@ -21,7 +21,7 @@ async function refresh() {
     // Until someone picks a view, the side shows the voice call while one is open, else the lead's chat.
     const want = call.open ? "call" : "lead", asked = v && viewSeq !== null && v.seq !== viewSeq;
     // show_in_chart: an agent's conversation in the drawer beside the timeline; 'close' closes it.
-    if (asked && v.agent === "setup") openSetup();
+    if (asked && v.agent === "settings") openSetup();
     else if (asked && v.agent !== undefined) { openAgent = v.agent; $("#drawer").classList.toggle("open", !!openAgent); closeLabel(); if (openAgent) await loadConversation(openAgent, true); }
     else if (openAgent && $("#drawer").classList.contains("open")) loadConversation(openAgent, false);
     if (auto && !tl.msg && tl.src !== want) tlShow(want);  // the chat column follows the call, else the lead

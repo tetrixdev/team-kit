@@ -1,7 +1,7 @@
 #!/bin/bash
 # tools/tui.sh: drive an interactive `claude` in tmux without fixed sleeps.
 #   tools/tui.sh start <name> <dir> [claude args...]   start claude in <dir> (e.g. --plugin-dir <plugin>)
-#   tools/tui.sh send  <name> <tmux keys...>           e.g. send t "/team-kit:setup" Enter   or   send t 2
+#   tools/tui.sh send  <name> <tmux keys...>           e.g. send t "/team-chart" Enter   or   send t 2
 #   tools/tui.sh wait  <name> [regex] [max-seconds]    return as soon as claude is idle (no "esc to
 #                                                      interrupt", screen unchanged 1.5 s) and regex, if
 #                                                      given, is on screen; prints the screen. Exit 1 on timeout.

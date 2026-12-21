@@ -1,6 +1,6 @@
-// The Setup panel and the person's additions (tweak files).
+// The Settings panel and the person's additions (tweak files).
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
-// ---- Setup panel and the person's additions (tweak files; README "Tweaking the prompts") ----
+// ---- Settings panel and the person's additions (tweak files; README "Tweaking the prompts") ----
 const TOKEN = document.querySelector('meta[name="team-kit-token"]')?.content || "";
 const KB = n => (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
 const bytes = t => new TextEncoder().encode(t).length;
@@ -22,124 +22,143 @@ const isReplace = t => { const fm = String(t || "").replace(/^[\s\uFEFF]+/, "").
   const m = fm && fm[1].match(/^\s*mode\s*:\s*(.*?)\s*$/im); return !!m && m[1].replace(/^["']|["']$/g, "").trim().toLowerCase() === "replace"; };
 const REPLACE_HEAD = "---\nmode: replace\n---\n";
 
-// The questions of skills/setup, and the line each answer turns into ("" = the plugin's default: no line).
+// The questions, and the line each answer turns into in lead.md ("" = the plugin's default: no line).
+// An answer in the person's own words is written as "- <own>: words", so that it is found again.
 const QUESTIONS = [
-  { key: "ask", q: "How much should the lead ask before acting?", opts: [
+  { key: "ask", own: "How much to ask me", q: "How much should the lead ask before acting?", opts: [
     ["Ask only what's mine to decide", "", "the plugin's default: it keeps the rest moving"],
     ["Check with me before big steps", "- Check with me before big steps: say what you plan and wait for my yes."],
     ["Ask before anything that changes files", "- Ask me before anything that changes files: say what you will change and wait for my yes."]] },
-  { key: "updates", q: "How long should updates be?", opts: [
+  { key: "updates", own: "Length of updates", q: "How long should updates be?", opts: [
     ["Very short: a line or two", "- Keep updates to a line or two."],
     ["Short: a few lines, conclusion first", "", "the plugin's default"],
     ["Detailed: with reasons", "- Give detailed updates: the conclusion first, then the reasons."]] },
-  { key: "git", q: "May helpers commit and push on their own?", opts: [
+  { key: "git", own: "Commits and pushes by helpers", q: "May helpers commit and push on their own?", opts: [
     ["No preference", "", "no line: the lead decides per brief"],
     ["Commit yes, push only when I say", "- Helpers may commit; push only when I say so."],
     ["Commit and push on their own", "- Helpers may commit and push on their own."],
     ["Neither without asking me", "- Helpers do not commit or push without asking me first."]] },
   { key: "lang", q: "Which language should the lead and helpers use with you?", opts: [
     ["Same as I write in", "", "the usual behaviour"],
-    ["English", "- Talk to me in English."]], other: x => `- Talk to me in ${x}.`, otherLabel: "Another language:" },
-  { key: "chart", q: "Open the org chart when a chat starts?", opts: [
+    ["English", "- Talk to me in English."]], otherLabel: "Another language:" },
+  { key: "chart", own: "Opening the org chart at the start of a chat", q: "Open the org chart when a chat starts?", opts: [
     ["Ask each time", "", "the plugin's default: the lead asks once at the start of a chat"],
     ["Always", "- At the start of a chat, open the org chart with the show_in_chart tool ('close') without asking."],
     ["Never", "- Do not offer to open the org chart at the start of a chat; I will run /team-chart myself."]] },
 ];
-const setupState = { scope: "personal", existing: "add", status: "" };
-
-function setupLines() {
-  const f = $("#setupform"), out = [];
-  for (const Q of QUESTIONS) {
-    const v = f.querySelector(`input[name="${Q.key}"]:checked`)?.value;
-    if (v === "other") {
-      const t = f.querySelector(`input[name="${Q.key}-other"]`).value.trim();
-      if (t) out.push(Q.other ? Q.other(t) : "- " + t.replace(/^-\s*/, ""));
-    } else if (v != null && Q.opts[+v][1]) out.push(Q.opts[+v][1]);
-  }
-  return out;
+// A language gets a capital, so a hand-written "- Talk to me in short sentences." is not taken for one.
+const ownLine = (Q, t) => Q.own ? `- ${Q.own}: ${t}` : `- Talk to me in ${t[0].toUpperCase() + t.slice(1)}.`;
+function ownText(Q, line) {
+  if (Q.own) return line.startsWith(`- ${Q.own}: `) ? line.slice(Q.own.length + 4).trim() : "";
+  const t = line.match(/^- Talk to me in (.+)\.$/)?.[1] || "";
+  return t && t[0] === t[0].toUpperCase() ? t : "";
 }
+const isAnswer = (Q, line) => { const l = line.trimEnd(); return !!l && (Q.opts.some(o => o[1] === l) || !!ownText(Q, l)); };
+// The answer a file holds: its line, "" for none. More than one (added by hand or by an older version): the last.
+const savedLine = (Q, text) => (text || "").split(/\r?\n/).filter(l => isAnswer(Q, l)).pop()?.trimEnd() || "";
+const answerLabel = (Q, line) => Q.opts.find(o => o[1] === line)?.[0] || ownText(Q, line);
+
+// One answer changed in the file's text: its line is replaced where it stands (or taken out, or added at
+// the end); every other line stays exactly as it is.
+function setAnswer(text, Q, line) {
+  const eol = /\r\n/.test(text) ? "\r\n" : "\n", rows = text.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const at = rows.flatMap((r, i) => isAnswer(Q, r) ? [i] : []), last = at.pop();
+  if (last === undefined) return line ? text + (text && !text.endsWith("\n") ? eol : "") + line + eol : text;
+  return rows.map((r, i) => at.includes(i) ? "" : i !== last ? r : line ? line + r.match(/\r?\n?$/)[0] : "").join("");
+}
+
+// picks: per scope, only the answers changed since the panel opened (key -> line, "" = the default).
+const setupState = { scope: "personal", picks: {}, status: "" };
+const setupFile = (scope = setupState.scope) => tweaks?.scopes?.[scope]?.files?.lead || null;
 
 function drawSetupForm() {
-  $("#setupform").innerHTML = QUESTIONS.map(Q => `<fieldset><legend>${esc(Q.q)}</legend>
-    ${Q.opts.map(([label, , def], i) => `<label class="opt"><input type="radio" name="${Q.key}" value="${i}" ${def ? "checked" : ""}> <span>${esc(label)}${def ? ` <span class="def">(${esc(def)})</span>` : ""}</span></label>`).join("")}
-    <label class="opt"><input type="radio" name="${Q.key}" value="other"> <span>${esc(Q.otherLabel || "Other:")}</span> <input type="text" name="${Q.key}-other" aria-label="${esc(Q.q)}: your own answer"></label>
-  </fieldset>`).join("");
+  if (!tweaks) { $("#setupwhere").innerHTML = ""; $("#setupform").innerHTML = ""; return; }
+  $("#setupwhere").innerHTML = `<fieldset><legend>Where do these choices apply?</legend>
+    ${["personal", "project"].map(s => `<label class="opt"><input type="radio" name="scope" value="${s}" ${setupState.scope === s ? "checked" : ""} ${tweaks.scopes[s] ? "" : "disabled"}> <span>${SCOPE_NAME[s]}${
+      s === "personal" ? ` <span class="def">(${esc(tweaks.scopes.personal.dir)})</span>` : tweaks.scopes.project ? ` <span class="def">(${esc(tweaks.scopes.project.dir)}; it applies after the one for all projects)</span>` : ` <span class="def">(this session runs in your home folder: no project folder)</span>`}</span></label>`).join("")}</fieldset>`;
+  const text = setupFile()?.text, picks = setupState.picks[setupState.scope] || {}, elsewhere = setupState.scope === "personal" ? "project" : "personal";
+  $("#setupform").innerHTML = QUESTIONS.map(Q => {
+    const line = picks[Q.key] ?? savedLine(Q, text), own = Q.opts.some(o => o[1] === line) ? "" : ownText(Q, line);
+    const there = savedLine(Q, setupFile(elsewhere)?.text);
+    return `<fieldset><legend>${esc(Q.q)}</legend>
+    ${there ? `<div class="def">${elsewhere === "project" ? "This project has its own answer" : "Your answer for all projects, used here unless you choose another"}: ${esc(answerLabel(Q, there))}</div>` : ""}
+    ${Q.opts.map(([label, l, def], i) => `<label class="opt"><input type="radio" name="${Q.key}" value="${i}" ${l === line ? "checked" : ""}> <span>${esc(label)}${def ? ` <span class="def">(${esc(def)})</span>` : ""}</span></label>`).join("")}
+    <label class="opt"><input type="radio" name="${Q.key}" value="other" ${own ? "checked" : ""}> <span>${esc(Q.otherLabel || "Other:")}</span> <input type="text" name="${Q.key}-other" value="${esc(own)}" aria-label="${esc(Q.q)}: your own answer"></label>
+  </fieldset>`; }).join("");
 }
 
-function setupTarget() {
-  const sc = tweaks?.scopes?.[setupState.scope];
-  return { sc, path: sc ? sc.dir + "/lead.md" : "", old: sc?.files?.lead || null };
-}
-
+// The file's text with the changed answers in it, and which lines go and come.
 function setupText() {
-  const lines = setupLines(), { old } = setupTarget();
-  if (!lines.length) return { lines, text: null };
-  const add = lines.join("\n") + "\n";
-  if (!old || setupState.existing === "replace") return { lines, text: add };
-  if (setupState.existing === "leave") return { lines, text: null };
-  return { lines, text: old.text.replace(/\s+$/, "") + "\n" + add };
+  const old = setupFile()?.text || "", picks = setupState.picks[setupState.scope] || {}, gone = [], come = [];
+  let text = old;
+  for (const Q of QUESTIONS) {
+    const was = savedLine(Q, old), now = picks[Q.key];
+    if (now === undefined || now === was) continue;
+    text = setAnswer(text, Q, now);
+    if (was) gone.push(was);
+    if (now) come.push(now);
+  }
+  return { text, gone, come, changed: text !== old };
 }
 
 function drawSetupPreview() {
-  if (!tweaks) { $("#setupwhere").innerHTML = `<div class="errbox">${esc(setupState.loadError || "loading…")}</div>`; $("#setuppreview").innerHTML = ""; $("#setupsave").disabled = true; return; }
-  const scopes = Object.keys(tweaks.scopes);
-  if (!scopes.includes(setupState.scope)) setupState.scope = "personal";
-  const { path, old } = setupTarget();
-  $("#setupwhere").innerHTML = `<fieldset style="border:0;padding:0;margin:0 0 8px"><legend style="font-weight:600;font-size:13.5px">Where should these preferences apply?</legend>
-    ${["personal", "project"].map(s => `<label class="opt"><input type="radio" name="scope" value="${s}" ${setupState.scope === s ? "checked" : ""} ${tweaks.scopes[s] ? "" : "disabled"}> <span>${SCOPE_NAME[s]}${
-      s === "personal" ? ` <span class="def">(${esc(tweaks.scopes.personal.dir)})</span>` : tweaks.scopes.project ? ` <span class="def">(${esc(tweaks.scopes.project.dir)}; it applies after the personal one)</span>` : ` <span class="def">(this session runs in your home folder: no project folder)</span>`}</span></label>`).join("")}</fieldset>` +
-    (old ? `<div class="warnbox">This file exists already. Its text now:</div><div class="preview">${esc(old.text)}</div>
-      ${isReplace(old.text) ? `<div class="warnbox">It starts with <code>mode: replace</code>: lines added to it become part of that replacement.</div>` : ""}
-      <fieldset style="border:0;padding:0;margin:6px 0"><legend style="font-weight:600;font-size:13.5px">What should happen to it?</legend>
-      ${[["add", "Add the new lines to the end (the usual choice)"], ["replace", "Replace the file with the new lines"], ["leave", "Leave it as it is (cancel)"]].map(([v, l]) =>
-        `<label class="opt"><input type="radio" name="existing" value="${v}" ${setupState.existing === v ? "checked" : ""}> <span>${l}</span></label>`).join("")}</fieldset>` : "");
-  const { lines, text } = setupText();
-  const size = text ? bytes(text) : 0, over = size > tweaks.max;
-  $("#setuppreview").innerHTML = !lines.length
-    ? `<div class="okbox">Every answer is the plugin's default: there is nothing to write.${tweaks.scopes.personal.exists ? "" : ` <button class="link" type="button" id="setupinit">Create the empty folder ${esc(tweaks.scopes.personal.dir)}</button> to stop the "New to team-kit?" hint.`}</div>`
-    : text === null ? `<div class="muted" style="font-size:12.5px">The file stays as it is.</div>`
-    : `<div style="font-size:13px;margin-top:6px">This exact text will be written to <span class="path">${esc(path)}</span> (${KB(size)} of ${KB(tweaks.max)}):</div>
-       <div class="preview">${esc(text)}</div>${over ? `<div class="errbox">Too big: the most is ${KB(tweaks.max)}.</div>` : ""}
-       <div class="muted" style="font-size:12px">Its lines are added after the plugin's own lead instructions (no <code>mode: replace</code>), so plugin updates keep coming. Applies to new sessions; you can change or delete it any time under "Lead instructions".</div>`;
-  $("#setupsave").disabled = !text || over;
   $("#setupstatus").innerHTML = setupState.status;
+  if (!tweaks) { $("#setuppreview").innerHTML = `<div class="errbox">${esc(setupState.loadError || "loading…")}</div>`; $("#setupsave").disabled = true; return; }
+  const path = tweaks.scopes[setupState.scope].dir + "/lead.md", file = setupFile(), { text, gone, come, changed } = setupText();
+  const size = bytes(text), over = size > tweaks.max, empty = !text.trim();
+  $("#setuppreview").innerHTML = (file && isReplace(file.text) ? `<div class="warnbox">This file starts with <code>mode: replace</code>: its lines are used instead of the plugin's own lead instructions.</div>` : "") + (!changed
+    ? `<div class="muted" style="font-size:12.5px">${file ? `Saved in <span class="path">${esc(path)}</span>. Nothing changed.` : "Every answer is the plugin's default: nothing is saved here yet."}</div>`
+    : `<div style="font-size:13px">Save changes only this in <span class="path">${esc(path)}</span>${file ? "; the rest of the file stays as it is" : ""}:</div>
+       <div class="preview">${esc([...gone.map(l => "Removed: " + l), ...come.map(l => "Added:   " + l)].join("\n"))}</div>
+       ${over ? `<div class="errbox">Too big: the file would be ${KB(size)}, the most is ${KB(tweaks.max)}.</div>` : ""}
+       <details style="font-size:12.5px"><summary>The whole file after saving</summary>${empty ? `<div class="muted">Nothing is left in it, so the file is removed.</div>` : `<div class="preview">${esc(text)}</div>`}</details>`);
+  $("#setupsave").disabled = !changed || over;
 }
 
 async function openSetup() {
+  if ($("#setup").classList.contains("open")) return;  // asked for again: keep what is being changed
   document.body.classList.add("setup-open"); $("#setup").classList.add("open");
-  if (!$("#setupform").children.length) drawSetupForm();
-  setupState.status = "";
-  try { await loadTweaks(); setupState.loadError = ""; } catch (e) { tweaks = null; setupState.loadError = String(e.message || e); }
-  drawSetupPreview();
+  Object.assign(setupState, { picks: {}, status: "", loadError: "" }); tweaks = null;
+  drawSetupForm(); drawSetupPreview();
+  try { await loadTweaks(); } catch (e) { tweaks = null; setupState.loadError = String(e.message || e); }
+  // The project's own answers win in this session, so they are the current ones when there are any.
+  setupState.scope = QUESTIONS.some(Q => savedLine(Q, setupFile("project")?.text)) ? "project" : "personal";
+  drawSetupForm(); drawSetupPreview();
 }
 function closeSetup() {
   document.body.classList.remove("setup-open"); $("#setup").classList.remove("open"); $("#drawer").classList.remove("over");
-  try { localStorage.setItem("teamKitSetupSeen", "1"); } catch {}
 }
 $("#setupbtn").onclick = openSetup;
 $("#setupclose").onclick = closeSetup;
-$("#setupnotnow").onclick = closeSetup;
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#setup").classList.contains("open") && !$("#drawer").classList.contains("open")) closeSetup(); });
 $("#setup").addEventListener("input", e => {
-  if (e.target.name === "scope") { setupState.scope = e.target.value; setupState.existing = "add"; }
-  if (e.target.name === "existing") setupState.existing = e.target.value;
-  if (/-other$/.test(e.target.name || "")) { const r = $("#setupform").querySelector(`input[name="${e.target.name.slice(0, -6)}"][value="other"]`); if (r) r.checked = true; }
-  setupState.status = ""; drawSetupPreview();
-});
-$("#setup").addEventListener("click", async e => {
-  if (e.target.id !== "setupinit") return;
-  const a = await saveTweak({ scope: "personal", action: "init" });
-  setupState.status = a.ok ? `<span class="muted">Created ${esc(a.dir)}.</span>` : `<span class="bad">${esc(a.error)}</span>`;
-  await loadTweaks().catch(() => {}); drawSetupPreview();
+  if (!tweaks) return;
+  const name = e.target.name || "", f = $("#setupform");
+  setupState.status = "";
+  if (name === "scope") {
+    setupState.scope = e.target.value; drawSetupForm(); $("#setupwhere input:checked")?.focus();
+    return drawSetupPreview();
+  }
+  const Q = QUESTIONS.find(q => q.key === name.replace(/-other$/, "")); if (!Q) return;
+  if (name !== Q.key) f.querySelector(`input[name="${Q.key}"][value="other"]`).checked = true;
+  const v = f.querySelector(`input[name="${Q.key}"]:checked`).value, own = f.querySelector(`input[name="${Q.key}-other"]`).value.trim();
+  const picks = setupState.picks[setupState.scope] ||= {};
+  if (v !== "other") picks[Q.key] = Q.opts[+v][1];
+  else if (own) picks[Q.key] = ownLine(Q, own);
+  else delete picks[Q.key];  // "Other" without words: no answer yet, the saved one stays
+  drawSetupPreview();
 });
 $("#setupsave").onclick = async () => {
-  const { text } = setupText(), { old } = setupTarget();
-  if (!text) return;
+  const { text, changed } = setupText(), scope = setupState.scope, base = setupFile(scope)?.hash || "";
+  if (!changed) return;
   $("#setupsave").disabled = true;
-  const a = await saveTweak({ scope: setupState.scope, name: "lead", action: "write", text, base: old ? old.hash : "" });
-  setupState.status = a.ok ? `<span style="color:var(--work)">Saved ${esc(a.path)}. It applies to new sessions.</span>` : `<span class="bad">Not saved: ${esc(a.error)}</span>`;
-  if (a.ok) setupState.existing = "add";
-  await loadTweaks().catch(() => {}); drawSetupPreview();
+  let a;
+  try { a = await saveTweak({ scope, name: "lead", base, ...(text.trim() ? { action: "write", text } : { action: "delete" }) }); } catch { a = { ok: false, error: "can't reach the server" }; }
+  setupState.status = a.ok ? `<span style="color:var(--work)">Saved. It applies to new sessions.</span>`
+    : `<span class="bad">Not saved: ${a.conflict ? "the file was changed elsewhere meanwhile. Your change is now shown against its new text: look, and save again." : esc(a.error)}</span>`;
+  if (a.ok) delete setupState.picks[scope];
+  await loadTweaks().catch(() => {});
+  drawSetupForm(); drawSetupPreview();
 };
 
 // "Your additions" in the instructions drawer: one editor per scope for lead.md or <role>.md.

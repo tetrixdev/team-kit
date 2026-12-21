@@ -30,4 +30,4 @@ Fixture for check.sh: `$TK_FIXTURE`, or made once at `${TMPDIR:-/tmp}/team-kit-f
 | check.sh vs known-good and 6 broken copies | good passes; python syntax, JS syntax, TS type, endpoint crash, page render crash all fail; agent frontmatter removed passes (validate itself only warns) and is listed as `warn` | yes |
 | check.sh validate slow (8 s) after resources_edit | cause: gitignored `.claude-plugin/types/claude-code-mcp` (78 MCP tool types) made the type check run out of memory and be skipped; check.sh now validates a copy without `.claude-plugin/types`, fails on TS errors and on `not type-checked`, and runs validate alongside the other steps | yes |
 | test-pane.py (side window) vs broken copies: no origin check, allow-same-origin, no file watching, links to hidden files | each fails | yes |
-| tui.sh wait-until-idle instead of fixed sleeps | prompt answered in 2 s, /team-kit:setup first step in 28 s, vs 25-60 s fixed sleeps per step | yes |
+| tui.sh wait-until-idle instead of fixed sleeps | prompt answered in 2 s, the first step of a skill in 28 s, vs 25-60 s fixed sleeps per step | yes |

@@ -14,11 +14,8 @@ if (missing.length) {
   if (Date.now() - last > 10000) setTimeout(() => { try { sessionStorage.setItem("teamKitReloadAt", Date.now()); } catch {} location.reload(); }, 1000);
 } else startUp().then(async () => {
   startTimeline(); refresh(); connect(); loadResources(); loadUsage();
-  // The setup panel opens by itself when asked for (/team-kit:setup), or on a first visit while
-  // there is no personal tweak folder yet.
-  if (params.get("panel") === "setup") { const p = new URLSearchParams(location.search); p.delete("panel"); history.replaceState(null, "", "?" + p); return openSetup(); }
-  let seen = false; try { seen = !!localStorage.getItem("teamKitSetupSeen"); } catch {}
-  if (!seen) { try { if (!(await loadTweaks()).scopes.personal.exists) openSetup(); } catch {} }
+  // A link with panel=settings opens the Settings panel (panel=setup: the older name).
+  if (["settings", "setup"].includes(params.get("panel"))) { const p = new URLSearchParams(location.search); p.delete("panel"); history.replaceState(null, "", "?" + p); openSetup(); }
 });
 setInterval(refresh, 30000);  // safety net only
 setInterval(loadSessions, 30000);

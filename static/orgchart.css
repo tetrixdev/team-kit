@@ -247,7 +247,7 @@
   #tlpop pre.out { font: 11.5px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; margin: 3px 0 0; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--line) 35%, transparent); }
   #tlpop pre.out.err { background: color-mix(in srgb, var(--bad) 16%, transparent); }
   .pill { font-size: 10.5px; font-weight: 600; border-radius: 999px; padding: 1px 7px; border: 1px solid var(--line); color: var(--muted); }
-  /* Setup panel and the additions editor */
+  /* Settings panel and the additions editor */
   .hbtn { font: inherit; font-size: var(--fs-s); height: 30px; display: inline-flex; align-items: center; gap: 6px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; cursor: pointer; white-space: nowrap; }
   .hbtn[hidden] { display: none; }  /* display above would win over the hidden attribute */
   .hbtn:hover { border-color: var(--line-2); background: var(--sunk); }
@@ -267,7 +267,7 @@
   .btn.danger { color: var(--bad); }
   #setup { position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 40%, rgba(0,0,0,.45)); backdrop-filter: blur(3px); display: none; overflow-y: auto; padding: 28px 16px; }
   #setup.open { display: block; }
-  aside#drawer.over { z-index: 40; }  /* instructions opened from the setup panel go over it */
+  aside#drawer.over { z-index: 40; }  /* instructions opened from the Settings panel go over it */
   .sheet { max-width: 780px; margin: 0 auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; box-shadow: var(--shadow-2); }
   .sheet > .head { display: flex; align-items: center; gap: 10px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
   .sheet > .head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 650; letter-spacing: -.01em; }

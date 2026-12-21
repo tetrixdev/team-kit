@@ -8,9 +8,7 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 //    <project>/.claude/team-kit/ (project) are added to the lead's system prompt and
 //    to each team-kit helper's task (lead: at a session's start; role: at each helper's start).
 //    See README "Tweaking the prompts".
-// 5. First-run hint: in an interactive main session, while ~/.claude/team-kit/ does not exist,
-//    a toast "New to team-kit? Run /team-kit:setup", once per session and in at most a few sessions.
-// 6. Resources: the resources_scan tool proposes machines (Tailscale, ~/.ssh/config, shell history,
+// 5. Resources: the resources_scan tool proposes machines (Tailscale, ~/.ssh/config, shell history,
 //    local network, each with a BatchMode ssh test) and resources_edit adds or removes a machine
 //    or service in <start folder>/.claude/team-kit/resources.json. Both run orgchart.py, which
 //    also checks the sources and shows them in the page. See README "Resources".
@@ -326,23 +324,6 @@ function helperLine(h: Helper, self?: string): string {
   return `- ${parts.join(' | ')}`
 }
 
-// The first-run hint: shown in at most this many sessions in all (kept in $.store).
-const HINT_SESSIONS = 3
-let interactive = false
-let hintDone = false
-
-// Shows the setup hint once in this session, if no personal tweak folder exists yet.
-async function maybeHint($: Engine): Promise<void> {
-  if (hintDone || !interactive) return
-  hintDone = true
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
-  if (!home || (await $.fs.exists(`${home}/.claude/team-kit`))) return
-  const shown = Number((await $.store.get('setupHintShown')) ?? 0)
-  if (shown >= HINT_SESSIONS) return
-  await $.store.set('setupHintShown', shown + 1)
-  $.ui.toast('New to team-kit? Run /team-kit:setup: it opens the Setup panel of the org chart page', { timeoutMs: 15000 })
-}
-
 // Runs orgchart.py in one of its command-line modes for the resources tools; its JSON answer.
 async function resourcesCli($: Engine, mode: string, input?: unknown, timeoutMs = 30000): Promise<Record<string, unknown>> {
   let cwd = ''
@@ -431,8 +412,6 @@ export const register: Register = (on) => {
     const result = await next(e)
     // Not for teammates or --bare sessions: they have their own prompt.
     if (e.traits.includes('teammate') || e.traits.includes('bare')) return result
-    // The main session's first request: the setup hint, if it applies (never for teammates or -p).
-    if (!e.traits.includes('print')) await maybeHint($).catch(() => undefined)
     if (lead === undefined) {
       const raw = await $.fs.read(`${$.plugin.root}/lead.md`)
       lead = (typeof raw === 'string' ? raw : '').split('{{root}}').join($.plugin.root)
@@ -475,7 +454,6 @@ export const register: Register = (on) => {
   })
 
   on('session.start', async ($, e, next) => {
-    interactive = e.isInteractive
     await $.command.register({
       name: 'team-chart',
       description: 'Open the team org chart for this session in your browser (stop ends it; remote shows it on your own Tailscale devices)',
@@ -488,14 +466,14 @@ export const register: Register = (on) => {
       description:
         "Choose which conversation the team org chart page (a timeline of the team) shows in its drawer, next to " +
         "the timeline: 'lead' for the main conversation, 'call' for the voice call, a role ('builder', 'breaker', ...: " +
-        "its most recent helper), a helper's id or words from its task, or 'close' to close the drawer. Starts the page " +
+        "its most recent helper), a helper's id or words from its task, 'settings' for the Settings panel (the person's choices for the lead), or 'close' to close the drawer. Starts the page " +
         'if it is not running and returns its link. Use when the person asks to see or look at an agent, a chat or the chart. ' +
         "view switches the page between the 'normal' timeline and the 'overview' of the whole day; given alone, the open " +
         'conversation stays as it is. Give agent, view or both.',
       inputSchema: {
         type: 'object',
         properties: {
-          agent: { type: 'string', description: "'lead', 'close', a role, a helper id, or words from its task" },
+          agent: { type: 'string', description: "'lead', 'settings', 'close', a role, a helper id, or words from its task" },
           view: { type: 'string', enum: ['normal', 'overview'], description: 'Which view of the timeline to show' },
         },
       },

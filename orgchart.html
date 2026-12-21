@@ -14,9 +14,9 @@
   <span class="muted" id="sub"></span>
   <div class="spacer"></div>
   <button id="call" type="button" title="A voice call is open: show it"><i class="dot"></i> <span id="calltext">On a call</span></button>
-  <button id="setupbtn" class="hbtn" type="button" title="Set up team-kit: your preferences for the lead">Setup</button>
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <button id="themebtn" class="hbtn icon" type="button" title="Theme"><i class="fi t-system">&#xf042;</i><i class="fi t-light">&#xf185;</i><i class="fi t-dark">&#xf186;</i></button>
+  <button id="setupbtn" class="hbtn icon" type="button" title="Settings" aria-label="Settings"><i class="fi" aria-hidden="true">&#xf013;</i></button>
   <select id="sessions" title="Session"></select>
   <div id="hres" aria-label="Resources"></div>
 </header>
@@ -44,10 +44,18 @@
 <div id="panediv" role="separator" aria-orientation="vertical" aria-label="Width of the window" aria-valuemin="20" aria-valuemax="100" tabindex="0" title="Drag to resize (or the arrow keys)" hidden></div>
 <div id="tlpop" role="tooltip"></div>
 <div id="setup" role="dialog" aria-modal="true" aria-labelledby="setuptitle"><div class="sheet">
-  <div class="head"><h2 id="setuptitle">Set up team-kit</h2><button class="btn" type="button" id="setupclose">Close</button></div>
+  <div class="head"><h2 id="setuptitle">Settings</h2><button class="btn" type="button" id="setupclose">Close</button></div>
   <section>
-    <h3>1. What team-kit is</h3>
-    <div style="font-size:13px">You talk to the lead; it starts helpers when a job needs them. Each helper has one role and runs beside it, and no one judges their own work. Click a name to read its full instructions.</div>
+    <h3>How you like to work</h3>
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">Each choice that differs from the plugin's default is one line for the lead, in its additions file. Changing a choice changes only that line; nothing is written until you press Save.</div>
+    <div id="setupwhere"></div>
+    <form id="setupform" onsubmit="return false"></form>
+    <div id="setuppreview"></div>
+    <div class="row"><button class="btn primary" type="button" id="setupsave">Save</button><span id="setupstatus" role="status" style="font-size:12.5px"></span></div>
+  </section>
+  <section>
+    <h3>The lead and its helpers</h3>
+    <div style="font-size:13px">You talk to the lead; it starts helpers when a job needs them. Each helper has one role and runs beside it, and no one judges their own work. Click a name to read its full instructions and add your own.</div>
     <ul class="roles-list" id="setuproles">
       <li><button class="link" type="button" data-prompt="lead" title="Read the full instructions">The lead</button>: this main conversation: it agrees the goal with you, briefs helpers, checks their claims and reports back. It does not do the long work itself.</li>
       <li><button class="link" type="button" data-prompt="team-kit:builder" title="Read the full instructions">builder</button>: makes the thing better, measured by the tests.</li>
@@ -59,17 +67,6 @@
       <li><button class="link" type="button" data-prompt="team-kit:speed" title="Read the full instructions">speed</button>: makes checks and programs faster.</li>
       <li><button class="link" type="button" data-prompt="team-kit:flow-watcher" title="Read the full instructions">flow-watcher</button>: finds what holds the team up.</li>
     </ul>
-  </section>
-  <section>
-    <h3>2. How you like to work</h3>
-    <div class="muted" style="font-size:12.5px;margin-bottom:10px">Each answer that differs from the plugin's default becomes one line for the lead. Nothing is written until you press Save.</div>
-    <form id="setupform" onsubmit="return false"></form>
-  </section>
-  <section>
-    <h3>3. Where it goes, and what is written</h3>
-    <div id="setupwhere"></div>
-    <div id="setuppreview"></div>
-    <div class="row"><button class="btn primary" type="button" id="setupsave">Save</button><button class="btn" type="button" id="setupnotnow">Not now</button><span id="setupstatus" style="font-size:12.5px"></span></div>
   </section>
 </div></div>
 <aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close" type="button">Close</button></div><div class="body" id="dbody"></div></aside>

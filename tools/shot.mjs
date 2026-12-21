@@ -117,8 +117,6 @@ async function openTab(b, W, H) {
     if (d.method === 'Runtime.exceptionThrown') tab.errors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text)
   })
   await Promise.all([b.send('Page.enable', {}, s), b.send('Network.enable', {}, s), b.send('Runtime.enable', {}, s)])
-  // A context starts without the browser's memory: the org chart's Setup panel would open as on a first visit.
-  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { localStorage.setItem('teamKitSetupSeen', '1') } catch {}" }, s)
   await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, s)
   return tab
 }

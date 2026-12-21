@@ -68,9 +68,9 @@ Assigning one is optional: an agent without one keeps its first letter. An unkno
 
 `/team-chart remote off` takes it off again; it also goes off when the org chart stops (`/team-chart stop`, or the session ends). Tailscale must allow your user to change serve settings; if it says "Access denied", run once `sudo tailscale set --operator=$USER`.
 
-## First time
+## Settings
 
-Run `/team-kit:setup`, or press **Setup** in the org chart page (`/team-chart`). The page's Setup panel explains the lead and the eight roles (each links to its full instructions), asks a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart), and shows the exact `lead.md` text and path it would write, for all your projects or only this project. It writes nothing until you press Save; an existing file is shown first, with the choice to add to its end, replace it, or leave it. The panel opens by itself on your first visit while `~/.claude/team-kit/` does not exist; until that folder exists, a new interactive session also shows a short "New to team-kit?" hint (in at most three sessions).
+Press the gear (**Settings**) at the top right of the org chart page (`/team-chart`), or ask Claude to open the settings. The panel shows your current choices, for all your projects or only this project: how much the lead asks, how long updates are, whether helpers commit and push, language, and opening the org chart. Each choice that differs from the default is one line in that folder's `lead.md` (see "Tweaking the prompts"); changing a choice changes only its own line and leaves everything else in the file as it is. It shows what changes and writes nothing until you press Save. Below the choices it explains the lead and the eight roles, each with a link to its full instructions.
 
 In the page, each role's instructions (click a role, or "Lead instructions") also have a **Your additions** editor: the personal and the project file for that role, with Save, Delete and an optional `mode: replace`.
 
