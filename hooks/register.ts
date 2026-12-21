@@ -163,6 +163,68 @@ function toastNotes($: Engine, notes: string[]): void {
   }
 }
 
+// A helper of this session as team_list and the ListAgents hook show it.
+type Helper = {
+  id: string; role: string; task: string; status: string
+  parent?: string; name?: string; now?: string; started?: number
+  fromLog?: boolean // known only from its meta file: who started it is unknown
+}
+
+// The session's `subagents` folder (<config>/projects/<project>/<session>/subagents), or undefined.
+async function subagentsDir($: Engine): Promise<string | undefined> {
+  const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ??
+    `${(await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''}/.claude`
+  if (!sid) return undefined
+  const projects = await $.fs.list(`${config}/projects`).catch(() => [])
+  for (const p of projects) {
+    if (p.kind !== 'dir') continue
+    const dir = `${config}/projects/${p.name}/${sid}/subagents`
+    if (await $.fs.exists(dir).catch(() => false)) return dir
+  }
+  return undefined
+}
+
+// Every helper of this session: the live ones from $.agent.list(), plus finished ones
+// the engine no longer lists, from their `agent-<id>.meta.json` beside the session log.
+async function listHelpers($: Engine): Promise<Helper[]> {
+  const helpers = new Map<string, Helper>()
+  for (const a of await $.agent.list().catch(() => [])) {
+    const done = ['completed', 'failed', 'killed'].includes(a.status)
+    const now = a.label && a.label !== a.description ? a.label.replace(/\s+/g, ' ').slice(0, 160) : undefined
+    helpers.set(a.id, {
+      id: a.id, role: a.type.replace(/^team-kit:/, ''), task: a.description,
+      status: a.status === 'completed' ? 'finished' : done ? `finished (${a.status})` : a.status,
+      parent: a.parentId, name: a.name, now, started: a.startTime,
+    })
+  }
+  const dir = await subagentsDir($).catch(() => undefined)
+  if (dir) {
+    for (const f of await $.fs.list(dir).catch(() => [])) {
+      const m = f.name.match(/^agent-(.+)\.meta\.json$/)
+      if (!m || helpers.has(m[1]!)) continue
+      let meta: { agentType?: string; description?: string; finished?: boolean } = {}
+      try { meta = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) } catch { continue }
+      const st = await $.fs.stat(`${dir}/agent-${m[1]}.jsonl`).catch(() => undefined)
+      helpers.set(m[1]!, {
+        id: m[1]!, role: (meta.agentType ?? '?').replace(/^team-kit:/, ''), task: meta.description ?? '',
+        status: meta.finished ? 'finished' : 'not running here (stopped or in another process)',
+        started: st ? Number((st as { mtimeMs?: number }).mtimeMs ?? 0) || undefined : undefined,
+        fromLog: true,
+      })
+    }
+  }
+  return [...helpers.values()].sort((a, b) => (a.started ?? 0) - (b.started ?? 0))
+}
+
+function helperLine(h: Helper, self?: string): string {
+  const parts = [`${h.id}${h.id === self ? ' (you)' : ''}`, h.role, h.status, `task: "${h.task}"`,
+    `started by: ${h.parent ?? (h.fromLog ? 'unknown' : 'the lead')}`]
+  if (h.name) parts.push(`name: ${h.name}`)
+  if (h.now) parts.push(`now: ${h.now}`)
+  return `- ${parts.join(' | ')}`
+}
+
 export const register: Register = (on) => {
   let lead: string | undefined
 
@@ -245,7 +307,60 @@ export const register: Register = (on) => {
       isDeferred: false,
       isReadOnly: true,
     })
+    await $.tool.register({
+      name: 'team_list',
+      title: 'List the team',
+      description:
+        "Lists the helpers of this session (running and finished): each one's id, role, status, task, who " +
+        'started it and what it is doing now, and how to reach the lead. Message a helper with SendMessage ' +
+        "to its id; the lead is `main`. Give a role ('builder', 'breaker', ...) to list only that role.",
+      inputSchema: {
+        type: 'object',
+        properties: { role: { type: 'string', description: "Only this role, e.g. 'builder' (optional)" } },
+      },
+      isDeferred: false,
+      isReadOnly: true,
+      isConcurrencySafe: true,
+    })
     return next(e)
+  })
+
+  on('tool.run', { tool: 'mcp__team-kit__team_list' }, async ($, e) => {
+    const role = String((e as unknown as { role?: unknown }).role ?? '').trim().replace(/^team-kit:/, '').toLowerCase()
+    const self = (e as unknown as { agentId?: string }).agentId
+    const all = await listHelpers($)
+    const shown = role ? all.filter((h) => h.role.toLowerCase() === role) : all
+    const lines = ['Lead: address `main` (SendMessage to "main").']
+    lines.push(shown.length
+      ? `Helpers of this session${role ? ` with role ${role}` : ''} (${shown.length}), oldest first; message one by its id:`
+      : `No helpers${role ? ` with role ${role}` : ''} in this session yet.`)
+    for (const h of shown) lines.push(helperLine(h, self))
+    return { result: lines.join('\n') }
+  })
+
+  // team_list only reads this session's own helper list: no permission prompt for it
+  // (helpers in -p or background runs cannot answer one, and the role rules depend on it).
+  on('tool.check', { tool: 'mcp__team-kit__team_list' }, () => ({ decision: 'allow' as const }))
+
+  // ListAgents (the lead's) shows ids and types but not each helper's task: add it to its line.
+  on('tool.call', { tool: 'ListAgents' }, async ($, e, next) => {
+    const out = await next(e)
+    try {
+      const r = out.result as { listing?: unknown } | undefined
+      if (out.deny !== undefined || !r || typeof r.listing !== 'string') return out
+      const tasks = new Map((await listHelpers($)).filter((h) => h.task).map((h) => [h.id, h.task]))
+      if (!tasks.size) return out
+      const listing = r.listing.split('\n').map((line) => {
+        for (const [id, task] of tasks) {
+          if (line.includes(id) && !line.includes(task)) return `${line} | task: "${task}"`
+        }
+        return line
+      }).join('\n')
+      if (listing === r.listing) return out
+      return { ...out, result: { ...r, listing } as typeof out.result, text: undefined }
+    } catch {
+      return out
+    }
   })
 
   on('tool.run', { tool: 'mcp__team-kit__chart_screenshot' }, async ($) => {
