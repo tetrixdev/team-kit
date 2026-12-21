@@ -11,7 +11,7 @@ const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", 
 const ROLE_INK = { lead: "#d97757" };  // as --lead
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The whole day on one screen"]];
-const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 62, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 62, MAXLW = 110, MAXLW2 = 180, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, vk: 1, vkNow: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
@@ -242,10 +242,13 @@ function resGap(grp) {
   const every = res?.sources?.find(s => s.name === grp.n)?.every || { machine: 30, claude: 300 }[tl.res?.[grp.n]?.kind] || 60;
   return Math.max(180, 2.5 * every);
 }
-const RES_SW = 64, RES_MIN = 22, RES_GAP = 6;
+// Windows wider than 1270 px: strips and lanes grow with the window, up to full size at 2560 px
+// (the chat column does the same in orgchart.css, --chatw).
+const wideTo = (a, b) => Math.round(a + (b - a) * Math.max(0, Math.min(1, (innerWidth - 1270) / 1290)));
+const RES_SW = 64, RES_SW2 = 100, RES_MIN = 22, RES_GAP = 6;
 function resGeo(W) {  // strips' x (from the resources column's left) and widths; narrower when the columns are
   const gs = tl.resg || []; if (!gs.length) return { RW: 0, strips: [] };
-  const want = W < 520 ? 26 : RES_SW, cap = Math.max(RES_MIN, (W * 0.3 - RES_GAP * gs.length) / gs.length), w = Math.max(RES_MIN, Math.min(want, cap));
+  const want = W < 520 ? 26 : wideTo(RES_SW, RES_SW2), cap = Math.max(RES_MIN, (W * 0.3 - RES_GAP * gs.length) / gs.length), w = Math.max(RES_MIN, Math.min(want, cap));
   return { RW: gs.length * (w + RES_GAP), strips: gs.map((g, i) => ({ g, x: i * (w + RES_GAP), w })) };
 }
 // Lanes keep a readable width, the same all session (from the most helpers that ever ran at once).
@@ -256,8 +259,8 @@ function resGeo(W) {  // strips' x (from the resources column's left) and widths
 // column; Overview shows all lanes at once and has its arrows at the sides (lo..hi between them).
 const ARW = 20;
 function laneGeo() {
-  const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0;
-  let lw = tl.day ? Math.max(DMINLW, Math.min(MAXLW, avail / tl.nl)) : Math.min(MAXLW, avail / Math.min(tl.nl, Math.max(2, Math.floor(avail / MINLW))));  // Normal: whole lanes fill the width
+  const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0, maxLw = wideTo(MAXLW, MAXLW2);
+  let lw = tl.day ? Math.max(DMINLW, Math.min(maxLw, avail / tl.nl)) : Math.min(maxLw, avail / Math.min(tl.nl, Math.max(2, Math.floor(avail / MINLW))));  // Normal: whole lanes fill the width
   const pad = tl.day && tl.nl * lw - avail > 0.5 ? ARW : 0;
   if (pad) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
   const split = x0 + lw, lo = split + pad, hi = lanesR - pad;

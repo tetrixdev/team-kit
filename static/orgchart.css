@@ -120,14 +120,14 @@
   .wins button[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-1), 0 0 0 1px var(--line); }
   /* Timeline: kinds of work, one row per agent, messages as threads behind the bars */
   :root { --k-thinking: #3fb37f; --k-read: #4c8dff; --k-edit: #9a7bff; --k-run: #2bb3c0; --k-talk: #e06fa8; --k-ask: #f08c3c; --k-idle: light-dark(#e1ded6, #34322d); }
-  #timeline { max-width: 1400px; margin: 0 auto; }
   /* Timeline (vertical): agents are columns, time runs down, newest at the bottom. One page scroll;
      the chat on the right has its own natural layout and is coupled to the bars at the bottom line. */
-  :root { --chatw: clamp(240px, 30vw, 360px); --tld: 50px; }
+  :root { --chatw: calc(clamp(240px, 30vw, 360px) + clamp(0px, (100vw - 1270px) * .14, 190px)); --tld: 50px; }  /* past 1270 px it grows with the window: 540 px at 2560 */
   @media (max-width: 600px) { :root { --chatw: 40vw; } }  /* narrow windows: room for the lanes */
   html.tlv { overflow-anchor: none; }
   body.timeline aside { z-index: 20; }  /* role instructions open over the sticky rows */
   body.timeline main { padding-top: 0; padding-bottom: 0; }
+  @media (min-width: 1271px) { body.timeline main { padding-left: 24px; padding-right: 24px; } }  /* as the header's */
   body.timeline header { position: sticky; top: 0; z-index: 14; background: var(--bg); }
   .wins { display: inline-flex; gap: 2px; background: var(--sunk); border: 1px solid var(--line); border-radius: 9px; padding: 2px; margin-left: auto; }
   .wins button { padding: 3px 10px; }
