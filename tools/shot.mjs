@@ -97,27 +97,35 @@ async function browser() {
   return { ws, send, listeners, started }
 }
 
-// A tab with its own network and error bookkeeping.
+// A tab with its own network and error bookkeeping, in a browser context of its own: a browser
+// opens at most 6 connections to one server per context, and every org chart page holds one for
+// its live updates, so in a shared context the sixth tab on a server hung all of them for good.
+// A context goes away with the connection that made it: a daemon that dies leaves no tabs behind.
 async function openTab(b, W, H) {
-  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' })
+  const { browserContextId } = await b.send('Target.createBrowserContext', { disposeOnDetach: true })
+  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true })
-  const tab = { targetId, s, inflight: new Set(), lastNet: Date.now(), loaded: false, errors: [], dirty: false }
+  const tab = { targetId, browserContextId, s, inflight: new Map(), lastNet: Date.now(), loaded: false, errors: [], dirty: false, done: new Set(), lastNew: Date.now() }
   b.listeners.push((d) => {
     if (d.sessionId !== s) return
     const p = d.params || {}
-    if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource') { tab.inflight.add(p.requestId); tab.lastNet = Date.now() }
-    if (d.method === 'Network.loadingFinished' || d.method === 'Network.loadingFailed') { tab.inflight.delete(p.requestId); tab.lastNet = Date.now() }
-    if (d.method === 'Page.frameNavigated' && !p.frame?.parentId) { tab.loaded = false; tab.errors = []; tab.inflight.clear(); tab.lastNet = Date.now() }
-    if (d.method === 'Page.loadEventFired') tab.loaded = true
+    if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource') { const path = p.request.url.split('?')[0], first = !tab.done.has(path); tab.inflight.set(p.requestId, { url: p.request.url, path, first, at: Date.now() }); tab.lastNet = Date.now(); if (first) tab.lastNew = Date.now() }
+    if (d.method === 'Network.loadingFinished' || d.method === 'Network.loadingFailed') { const q = tab.inflight.get(p.requestId); if (q) { tab.done.add(q.path); if (q.first) tab.lastNew = Date.now() } tab.inflight.delete(p.requestId); tab.lastNet = Date.now() }
+    if (d.method === 'Page.frameNavigated' && !p.frame?.parentId) { tab.loaded = false; tab.errors = []; tab.done.clear(); tab.lastNew = Date.now(); tab.inflight.clear(); tab.lastNet = Date.now() }
+    if (d.method === 'Page.loadEventFired') { tab.loaded = true; tab.loadedAt = Date.now() }
     if (d.method === 'Runtime.exceptionThrown') tab.errors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text)
   })
   await Promise.all([b.send('Page.enable', {}, s), b.send('Network.enable', {}, s), b.send('Runtime.enable', {}, s)])
+  // A context starts without the browser's memory: the org chart's Setup panel would open as on a first visit.
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: "try { localStorage.setItem('teamKitSetupSeen', '1') } catch {}" }, s)
   await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, s)
   return tab
 }
 
+const closeTab = (b, tab) => b.send('Target.disposeBrowserContext', { browserContextId: tab.browserContextId }).catch(() => {})
+
 async function navigate(b, tab, url) {
-  tab.loaded = false; tab.errors = []; tab.inflight.clear(); tab.lastNet = Date.now()
+  tab.loaded = false; tab.errors = []; tab.done.clear(); tab.lastNew = Date.now(); tab.inflight.clear(); tab.lastNet = Date.now()
   await b.send('Page.navigate', { url }, tab.s)
 }
 
@@ -149,8 +157,21 @@ async function take(b, tab, o) {
   const { s } = tab, quiet = Number(o.quiet)
   const scheme = o.scheme === 'dark' ? 'dark' : 'light'  // prefers-color-scheme for this shot (the page repaints on the change)
   if (tab.scheme !== scheme) { await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, s); tab.scheme = scheme }
+  // Settled: loaded and no request for `quiet` ms. A page of a busy live session asks for something
+  // all the time: 4 s after its load (or this wait's start) only addresses it had not fetched before count.
   const settle = async () => {
-    while (!tab.loaded || tab.inflight.size || Date.now() - tab.lastNet < quiet) await sleep(50)
+    const from = Date.now()
+    for (;;) {
+      const now = Date.now()
+      if (tab.loaded && !tab.inflight.size && now - tab.lastNet >= quiet) break
+      if (tab.loaded && now - Math.max(from, tab.loadedAt) > 4000 && now - tab.lastNew >= quiet && ![...tab.inflight.values()].some(q => q.first)) break
+      await sleep(50)
+    }
+    // The org chart with its timeline still empty (many tabs loading at once): wait for it, at most 10 s.
+    for (const until = Date.now() + 10000; Date.now() < until; await sleep(50)) {
+      const r = await b.send('Runtime.evaluate', { expression: 'typeof tl === "undefined" || !tl.agents || tl.agents.length > 0', returnByValue: true }, s)
+      if (r.result.value !== false) break
+    }
     await b.send('Runtime.evaluate', { expression: 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, s)
   }
   await settle()
@@ -199,7 +220,7 @@ async function daemon() {
     try { unlinkSync(SOCK) } catch {}  // first: a request from now on starts a new daemon
     setTimeout(() => process.exit(0), 3000)
     try {
-      for (const t of tabs.values()) await b.send('Target.closeTarget', { targetId: t.targetId }).catch(() => {})
+      for (const t of tabs.values()) await closeTab(b, t)
       const { targetInfos } = await b.send('Target.getTargets')
       if (!targetInfos.some(t => t.type === 'page' && t.url !== 'about:blank')) await b.send('Browser.close')
     } catch {}
@@ -207,13 +228,29 @@ async function daemon() {
   }
   setInterval(() => { if (!active && (Date.now() - last > idleMs || hashOf(ME) !== HASH)) quit() }, Math.min(15000, idleMs))
   b.ws.onclose = quit
-  const run = async (o) => {
-    const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`
+  const drop = (tab) => { for (const [k, t] of tabs) if (t === tab) tabs.delete(k); return closeTab(b, tab) }
+  // A kept page goes on following the live session, which costs its server work: at most 6 stay
+  // open, each for 2 minutes after its last use.
+  const tidy = () => {
+    const free = [...tabs.values()].filter(t => !t.busy).sort((x, y) => y.used - x.used)
+    free.forEach((t, k) => { if (k >= 6 || Date.now() - t.used > 120000) drop(t) })
+  }
+  setInterval(tidy, 15000)
+  // One try at a shot. `at` is the try: when it ran out of time (at.dead) its tab is closed, and
+  // it must not touch the tabs of the next try any more.
+  const run = async (o, at) => {
+    const [W, H] = o.size.split('x').map(Number), key = `${o.size} ${o.url}`
+    const open = async () => {
+      const tab = await openTab(b, W, H)
+      if (at.dead) { closeTab(b, tab); throw new Error('given up') }
+      at.tab = tab; tab.busy = true; tabs.set(key, tab); await navigate(b, tab, o.url)
+      return tab
+    }
     let tab = tabs.get(key)
-    if (tab && (tab.dirty || o.eval)) { tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}); tab = null }
-    if (!tab) {
-      tab = await openTab(b, W, H); tabs.set(key, tab); await navigate(b, tab, o.url)
-    } else {
+    if (tab && o.eval) { drop(tab); tab = null }
+    if (!tab) tab = await open()
+    else {
+      at.tab = tab; tab.busy = true
       const [sv, pv] = await Promise.all([serverVersion(o.url),
         b.send('Runtime.evaluate', { expression: 'String(window.codeVersion || "")', returnByValue: true }, tab.s).then(r => r.result.value).catch(() => '')])
       let fresh = !sv || sv.hello !== pv
@@ -227,24 +264,39 @@ async function daemon() {
           await sleep(30)
         }
       }
-      if (fresh) {  // new code, or no way to tell: a fresh tab, as a first shot (navigating a page that is reloading itself can hang)
-        tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {})
-        tab = await openTab(b, W, H); tabs.set(key, tab); await navigate(b, tab, o.url)
-      }
+      if (at.dead) throw new Error('given up')
+      if (fresh) { drop(tab); tab = await open() }  // new code, or no way to tell: a fresh tab, as a first shot (navigating a page that is reloading itself can hang)
     }
-    return await take(b, tab, o)
+    const res = await take(b, tab, o)
+    tab.busy = false; tab.used = Date.now()
+    if (tab.dirty) drop(tab)  // an --eval or a probe may have changed the page: never reused
+    return res
   }
-  // A tab whose DevTools session went away (the page swapped its renderer on a reload, say)
-  // is dropped and the shot is taken once more in a fresh tab.
-  const runOnce = run
-  const runRetry = async (o) => {
-    const each = o.js ? (Number(o.timeout || 30) - 1) * 1000 : Math.min(10000, Math.max(3000, (Number(o.timeout || 30) - 1) * 500))  // a probe may run long
-    const attempt = () => Promise.race([runOnce(o), sleep(each).then(() => { throw new Error('attempt timed out') })])
-    try { return await attempt() } catch (e) {
-      const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`, tab = tabs.get(key)
-      if (tab) { tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}) }
-      return await attempt()
-    }
+  const pending = (tab) => !tab ? ' (no tab yet)'  // what a stuck tab was waiting for
+    : ` (loaded=${tab.loaded}, waiting for: ${[...tab.inflight.values()].map(q => `${q.url.replace(/^\w+:\/\/[^/]*/, '').slice(0, 60)} since ${((Date.now() - q.at) / 1000).toFixed(1)}s`).join(', ') || 'no request'})`
+  const attempt = async (o, ms) => {
+    const at = {}
+    let timer
+    const late = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`attempt timed out after ${ms / 1000}s${pending(at.tab)}`)), ms) })
+    try { return await Promise.race([run(o, at), late]) } catch (e) { at.dead = true; if (at.tab) drop(at.tab); throw e } finally { clearTimeout(timer) }
+  }
+  // At most 4 shots at once: more only slow each other and the page server down.
+  let free = 4
+  const turn = []
+  const enter = () => free > 0 ? (free--, Promise.resolve()) : new Promise(r => turn.push(r))
+  const leave = () => { const next = turn.shift(); if (next) next(); else free++ }
+  // A tab whose DevTools session went away (the page swapped its renderer on a reload, say) or
+  // that got stuck is dropped, and the shot is taken once more in a fresh tab in the time left.
+  const shoot = async (o, until) => {
+    await enter()
+    try {
+      const left = until - Date.now()
+      if (left < 500) throw new Error('no turn in time: too many shots at once')
+      try { return await attempt(o, o.js ? left : Math.min(10000, Math.max(3000, left / 2))) } catch (e) {
+        if (until - Date.now() < 1000) throw e
+        return await attempt(o, until - Date.now())
+      }
+    } finally { leave() }
   }
   try { unlinkSync(SOCK) } catch {}
   createServer((c) => {
@@ -254,13 +306,8 @@ async function daemon() {
       last = Date.now(); active++
       const o = JSON.parse(buf), t = Date.now(), key = `${o.size} ${o.url}`
       const prev = queues.get(key) || Promise.resolve()
-      const limit = Math.max(1, Number(o.timeout || 30) - 1) * 1000
-      const timed = () => Promise.race([runRetry(o), sleep(limit).then(() => {
-        const tab = tabs.get(`${o.size} ${o.url}`)  // a stuck tab is dropped, so the next request starts clean
-        if (tab) { tabs.delete(`${o.size} ${o.url}`); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}) }
-        throw new Error(`no answer in ${limit / 1000}s (${tab ? `loaded=${tab.loaded} inflight=${tab.inflight.size} quietFor=${Date.now() - tab.lastNet}ms` : 'no tab'})`)
-      })])
-      const p = prev.then(timed).then(r => ({ ok: true, ...r, line: line(o, r, Date.now() - t) }), e => ({ ok: false, error: String(e.message || e) }))
+      const until = t + Math.max(1, Number(o.timeout || 30) - 1) * 1000
+      const p = prev.then(() => shoot(o, until)).then(r => ({ ok: true, ...r, line: line(o, r, Date.now() - t) }), e => ({ ok: false, error: String(e.message || e) }))
       queues.set(key, p.catch(() => {}))
       const answer = await p
       last = Date.now(); active--
@@ -305,7 +352,7 @@ if (opt.daemon) { await daemon() } else {
     const tab = await openTab(b, W, H)
     await navigate(b, tab, url)
     r = await take(b, tab, o)
-    await b.send('Target.closeTarget', { targetId: tab.targetId })
+    await closeTab(b, tab)
     if (b.started) { try { await b.send('Browser.close') } catch {} }
     b.ws.close()
     for (const e of r.errors) console.error('page error: ' + e)
