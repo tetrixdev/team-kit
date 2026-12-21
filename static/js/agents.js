@@ -60,6 +60,12 @@ const agOwn = T => T?.body ? T : null;  // body: the text the hook takes from it
 const agKind = T => agOwn(T) ? T.mode : null;
 const agText = T => T.text.slice(agHead(T.text).length).replace(/\r\n/g, "\n").trim();  // all of it, also what is over the limit
 const agChanges = a => ["personal", "project"].filter(s => agOwn(a.tweaks?.[s]));
+// The lead's file also holds the answers given in Settings, one line each (isAnswer in setup.js): those are not the
+// person's instructions, and going back to the original keeps them. keep: those lines; mine: whether there is more.
+const agParts = (a, T) => { const rows = T.text.slice(agHead(T.text).length).match(/[^\n]*\n|[^\n]+$/g) || [], set = l => a.source === "lead" && QUESTIONS.some(Q => isAnswer(Q, l));
+  return { keep: rows.filter(set).join(""), mine: rows.filter(l => !set(l)).join("").trim() }; };
+const agMine = a => agChanges(a).filter(s => agParts(a, a.tweaks[s]).mine);
+const agCap = t => t[0].toUpperCase() + t.slice(1);
 const agDrafts = id => Object.values(ag.drafts).filter(d => d.id === id && agDirty(d));
 
 // ---- Open and close ----
@@ -99,7 +105,7 @@ document.addEventListener("keydown", e => {
 // ---- The overview ----
 function agCard(a) {
   const id = agId(a), n = agChanges(a), un = agDrafts(id).length, full = agTeam(a) && n.some(s => agKind(a.tweaks[s]) === "replace");
-  const mark = n.length ? `<span class="agmark">${full ? "Your version" : "With your additions"}</span>` : "";
+  const mark = n.length ? `<span class="agmark">${full ? a.source === "lead" ? "Your version" : "Your version goes first" : agMine(a).length ? "With your additions" : "With your Settings"}</span>` : "";
   return `<button type="button" class="agcard" data-ag="${esc(id)}" ${ag.sel === id ? 'aria-current="true"' : ""} title="${esc(agName(a))}">
     ${agBadge(a)}<span class="agtx"><b>${esc(agName(a))}</b><span class="agds">${esc(a.source === "lead" ? agWhat(a) : agFirst(a.description))}</span>${mark}${un ? `<span class="agmark un">Not saved yet</span>` : ""}</span></button>`;
 }
@@ -141,8 +147,8 @@ function agRead(a) {
         ${dead ? `<div class="warnbox">Not used in this project: the project has its own version.</div>` : ""}<div class="md">${md(agText(a.tweaks[s]))}</div></section>`; }).join("");
   } else body = `<div class="md">${md(text || "") || '<span class="muted">It has no instructions yet.</span>'}</div>`;
   const about = !team || ag.tab !== "now" ? "" : !n.length ? "This is the original; you have not changed it."
-    : n.some(rep) ? a.source === "lead" ? "Your own version, used instead of the original." : "Your own version. A helper also sees the original, with the word that yours goes first where they differ."
-    : "The original, with your own instructions after it.";
+    : n.some(rep) ? a.source === "lead" ? "Your own version, used instead of the original." : "This is what the helper gets: the original, and after it your own version, with the word that yours counts where they differ."
+    : agMine(a).length ? "The original, with your own instructions after it." : "The original, with your choices from Settings after it.";
   return `${team ? `<div class="wins" role="group" aria-label="Which text">${Object.entries(AG_TABS).map(([k, t]) => `<button type="button" data-tab="${k}" aria-pressed="${ag.tab === k}">${t}${k === "mine" && n.length ? ` (${n.length})` : ""}</button>`).join("")}</div>` : ""}
     ${about ? `<div class="muted agabout">${about}</div>` : ""}<div class="agtext">${body}</div>`;
 }
@@ -159,7 +165,7 @@ function agActs(a) {
   const btn = (act, t, cls = "") => `<button class="btn ${cls}" type="button" data-do="${act}">${t}</button>`, un = agDrafts(agId(a));
   const has = k => agScopes().some(s => agKind(a.tweaks?.[s]) === k), room = agScopes().some(s => agKind(a.tweaks?.[s]) !== "replace");
   return `${un.map(d => `<div class="warnbox">You have text here that is not saved yet${d.own ? "" : ` (${AG_WHERE[d.scope].toLowerCase()})`}. <button class="link" type="button" data-edit="${esc(d.key)}">Continue writing</button></div>`).join("")}
-    <div class="row agacts">${agTeam(a) ? (room ? btn("add", has("add") ? "Change my own instructions" : "Add my own instructions") : "") + btn("replace", has("replace") ? "Change my own version" : "Replace with my own version") + (agChanges(a).length ? btn("ask", "Back to the original") : "")
+    <div class="row agacts">${agTeam(a) ? (room ? btn("add", has("add") ? "Change my own instructions" : "Add my own instructions") : "") + btn("replace", has("replace") ? "Change my own version" : a.source === "lead" ? "Replace with my own version" : "Add my own version that goes first") + (agMine(a).length ? btn("ask", "Back to the original") : "")
       : a.editable ? btn("own", "Change") + btn("ask", "Delete", "danger") : `<span class="muted">Can't be changed here: ${esc(a.why || "the file can't be written")}.</span>`}</div>${ag.bad ? `<div class="errbox" role="alert">${esc(ag.bad)}</div>` : ""}`;
 }
 
@@ -192,7 +198,7 @@ function agForm(a, d) {
   const lead = a.source === "lead", other = d.scope === "personal" ? "project" : "personal", o = agKind(a.tweaks[other]), rep = d.kind === "replace", why = a.tweaks[d.scope]?.why;
   const about = !rep ? `Your text comes after the original, which stays as it is: you keep getting its updates.`
     : lead ? "Your text is used instead of the original. You then no longer get the original's updates, so compare the two now and then."
-    : `Your text goes first: the ${esc(agName(a))} also sees the original, with the word that yours counts where they differ.`;
+    : `The original can't be taken away: the ${esc(agName(a))} gets it, and after it your version, with the word that yours counts where they differ.`;
   const notes = [d.turn && "The instructions you had added are at the end of this text: saving makes it one version of your own.",
     rep && d.scope === "project" && o && "What you wrote for all your projects is then not used in this project.", d.scope === "personal" && o === "replace" && "This project has its own version, so this text is not used here, only in your other projects.",
     d.scope === "project" && "The file is kept in the project's folder: others who work on the project can get it too.", d.text.includes("{{root}}") && "{{root}} stands for team-kit's own folder: leave it as it is."].filter(Boolean);
@@ -244,8 +250,10 @@ agDet.addEventListener("input", e => {
 });
 // The other scope: a text typed for a file that isn't there yet goes along; where that file has its own text, that one is shown and this one waits.
 function agMove(d, scope) {
-  const a = agBy(d.id), to = agTweakDraft(a, d.kind, scope);
-  if (agDirty(d) && !agDirty(to) && !agOwn(a.tweaks[scope])) { to.text = d.text; delete ag.drafts[d.key]; }
+  const a = agBy(d.id);
+  if (d.was?.scope === scope && !ag.drafts[d.was.key]) { ag.drafts[d.was.key] = { ...d.was, text: d.text }; delete ag.drafts[d.key]; return agEdit(d.was.key); }  // back where it came from
+  const to = agTweakDraft(a, d.kind, scope);
+  if (agDirty(d) && !agDirty(to) && !agOwn(a.tweaks[scope])) { to.text = d.text; to.was = { ...d, was: null }; delete ag.drafts[d.key]; }
   const kept = ag.drafts[d.key] && agDirty(d);
   agEdit(to.key); if (kept) $("#agbad").innerHTML = `<div class="okbox">Your unsaved text for ${AG_WHERE[d.scope].toLowerCase()} is kept: choose it above to go on with it.</div>`;
   agFocus(`[data-f="scope"][value="${scope}"]`);
@@ -270,16 +278,16 @@ async function agSave() {
 
 // ---- Back to the original, and deleting: first what goes, then an undo ----
 function agAsk(a) {
-  const n = agChanges(a);
+  const n = agMine(a);
   if (!agTeam(a)) return `<div class="agask"><h3 class="agh">Delete ${esc(agName(a))}?</h3><p>The lead can then no longer start it${a.source === "project" ? ", and neither can others who work on this project" : " in any of your projects"}. You can undo this.</p><div class="path">${esc(a.path)}</div>
     <div class="row"><button class="btn danger" type="button" data-do="remove" data-hash="${esc(a.hash)}">Delete it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
-  return `<div class="agask"><h3 class="agh">Back to the original</h3><p>This is removed; the original itself never changed. You can undo it.</p>
-    ${n.map(s => { const T = a.tweaks[s], set = a.source === "lead" && QUESTIONS.some(Q => savedLine(Q, T.text));
-      return `<label class="agpick"><input type="checkbox" data-gone="${s}" data-hash="${esc(T.hash)}" ${T.why ? "disabled" : "checked"}> <b>${AG_WHERE[s]}: ${T.mode === "replace" ? "your own version" : "your added instructions"}</b></label>${T.why ? `<div class="errbox">Can't be removed here: ${esc(T.why)}.</div>` : ""}${set ? `<div class="warnbox">Your choices from Settings are in this text too: they go back to the defaults.</div>` : ""}<div class="preview">${esc(agText(T))}</div>`; }).join("")}
+  return `<div class="agask"><h3 class="agh">Back to the original</h3><p>This text of yours is removed; the original itself never changed. You can undo it.</p>
+    ${n.map(s => { const T = a.tweaks[s], { keep, mine } = agParts(a, T);
+      return `<label class="agpick"><input type="checkbox" data-gone="${s}" data-hash="${esc(T.hash)}" ${T.why ? "disabled" : "checked"}> <b>${AG_WHERE[s]}: ${T.mode === "replace" ? "your own version" : "your added instructions"}</b></label>${T.why ? `<div class="errbox">Can't be removed here: ${esc(T.why)}.</div>` : ""}<div class="preview">${esc(mine)}</div>${keep ? `<div class="okbox">Your choices from Settings stay:<div class="preview">${esc(keep.trim())}</div></div>` : ""}`; }).join("")}
     <div class="row"><button class="btn danger" type="button" data-do="remove">Remove it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
 }
 async function agRemove(b) {
-  const a = agBy(ag.sel), id = sid, items = [], name = agName(a); let bad = ""; if (ag.busy) return;
+  const a = agBy(ag.sel), id = sid, items = [], name = agCap(agName(a)); let bad = ""; if (ag.busy) return;
   const picks = agTeam(a) ? [...agDet.querySelectorAll("[data-gone]:checked")].map(x => ({ s: x.dataset.gone, hash: x.dataset.hash })) : [];
   if (agTeam(a) && !picks.length) { $("#agbad").innerHTML = `<div class="errbox">Tick what should go.</div>`; return; }
   ag.busy = true;
@@ -287,7 +295,7 @@ async function agRemove(b) {
     const r = await saveTweak({ action: "delete", scope: a.source, name: a.name, hash: b.dataset.hash }, "/api/agents");
     if (r.ok) items.push({ own: true, scope: a.source, name: a.name, backup: r.backup }); else bad = r.error;
   } else for (const { s, hash } of picks) {
-    const T = a.tweaks[s], r = await saveTweak({ scope: s, name: agFile(a), base: hash, ...(T.link ? { action: "write", text: "" } : { action: "delete" }) });  // a link stays: the file it stands for is emptied
+    const T = a.tweaks[s], { keep } = agParts(a, T), r = await saveTweak({ scope: s, name: agFile(a), base: hash, ...(T.link || keep ? { action: "write", text: keep } : { action: "delete" }) });  // a link stays: the file it stands for is emptied
     if (r.ok) items.push({ scope: s, name: agFile(a), text: T.text, base: r.deleted ? "" : r.hash }); else bad = r.error;
   }
   ag.busy = false; if (id !== sid) return;
