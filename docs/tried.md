@@ -171,3 +171,9 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - A click on the columns or on a dot opens Normal with that moment at the bottom line. Checked: a
   click at 09:54 opens Normal at 09:54.
 - Loading back to the day's start shares `fetchBefore()` with the scroll-up loading.
+- In Overview, the person's lines from the voice call made a solid orange block over the lanes
+  between 00:00 and 02:00. Now each is a tick in the gap left of the lead plus a faint 1 px line;
+  hovering its chat dot draws that line full. Bars stay readable. Kept.
+- The summary rows Claude Code writes after a compaction (the notice about others' content, "This
+  session is being continued…") are no longer counted as the person's words, for the dots or the
+  lines. Kept.

@@ -304,10 +304,14 @@ function drawChat() {
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
 }
+// What the person said: typed, or aloud on a call. Rows Claude Code writes in the person's place
+// after a compaction (the summary, its notice about others' content) are not the person's words.
+const NOT_SAID = /^\s*(<artifact-content-authored-by-others|<system-reminder|This session is being continued from a previous conversation)/;
+const personSaid = it => (it.kind === "user" && !NOT_SAID.test(it.text || "")) || (it.kind === "voice" && /^user/i.test(it.who));
 // Overview: a small marker per thing the person said, at its moment; the text on hover.
 function dayChat(box) {
   tl.cmap = []; tl.cels = []; box.style.paddingTop = "0";
-  const said = chatItems().filter(it => it.t && (it.kind === "user" || (it.kind === "voice" && /^user/i.test(it.who))));
+  const said = (tl.conv[tl.src === "call" ? "call" : "lead"] || []).filter(it => it.t && personSaid(it));  // the person talks to the lead or on the call
   box.innerHTML = said.length ? "" : `<p class="muted">Nothing said today.</p>`;
   const dy = $("#tlcols").getBoundingClientRect().top - box.getBoundingClientRect().top;
   box.style.height = ($("#tlcols").offsetHeight - dy) + "px"; $("#tlchat").scrollTop = 0;
@@ -320,6 +324,7 @@ function dayChat(box) {
 }
 $("#tlchat").addEventListener("mousemove", e => {
   const el = tl.day && e.target.closest(".dm"), pop = $("#tlpop"); if (!tl.day) return;
+  const di = el ? +el.dataset.d : null; if (di !== tl.dayHover) { tl.dayHover = di; paint(); }
   if (!el) { pop.classList.remove("show"); return; }
   const it = tl.daySaid[+el.dataset.d]; if (!it) return;
   pop.classList.remove("seg", "pinned");
@@ -329,7 +334,7 @@ $("#tlchat").addEventListener("mousemove", e => {
   if (x + pw > innerWidth - 8) x = e.clientX - pw - 16; if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
   pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
 });
-$("#tlchat").addEventListener("mouseleave", () => { if (tl.day) $("#tlpop").classList.remove("show"); });
+$("#tlchat").addEventListener("mouseleave", () => { if (tl.day) { $("#tlpop").classList.remove("show"); tl.dayHover = null; paint(); } });
 $("#tlchat").addEventListener("click", e => { const el = tl.day && e.target.closest(".dm"); if (el) setDay(false, tl.daySaid[+el.dataset.d].t); });
 // Bar position p (column coordinates of the bottom line) -> chat position C (content y at the chat's bottom).
 // Between two messages the chat stands still, and moves 1:1 with the bars only over the last stretch
@@ -438,10 +443,17 @@ function paint() {
   // What the person said: a line across all columns at that moment.
   // Typed: solid. Said aloud on a call: fainter and dotted, since a call has many short lines.
   g.strokeStyle = accent; g.lineWidth = 1;
-  for (const it of tl.conv.lead || []) {
-    const typed = it.kind === "user"; if (!typed && !(it.kind === "voice" && /^user/i.test(it.who))) continue;
+  // Overview: a tick in the gap left of the lead and a faint line, so dense hours do not hide the
+  // bars; the line of the marker under the mouse is drawn full.
+  const dh = tl.day ? tl.daySaid?.[tl.dayHover] : null;
+  for (const it of (tl.day && tl.daySaid) || tl.conv.lead || []) {
+    if (!personSaid(it)) continue; const typed = it.kind === "user";
     const y = Math.round(Y(it.t)) + 0.5; if (!vis(y, y)) continue;
-    g.globalAlpha = typed ? 0.75 : 0.35; g.setLineDash(typed ? [] : [2, 3]); g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR, y); g.stroke();
+    if (tl.day) {
+      g.globalAlpha = typed ? 0.9 : 0.5; g.setLineDash([]); g.beginPath(); g.moveTo(-GAP + 2, y); g.lineTo(G.x0 - 1, y); g.stroke();
+      g.globalAlpha = it === dh ? 0.9 : typed ? 0.14 : 0.07; g.lineWidth = it === dh ? 1.5 : 1;
+    } else { g.globalAlpha = typed ? 0.75 : 0.35; g.setLineDash(typed ? [] : [2, 3]); }
+    g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR, y); g.stroke(); g.lineWidth = 1;
   }
   g.globalAlpha = 1; g.setLineDash([]);
   // Messages between agents: arrows from the sender's bar to the receiver's, behind the bars.
