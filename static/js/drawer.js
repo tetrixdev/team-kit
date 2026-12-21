@@ -1,6 +1,9 @@
 // The side drawer: an agent's conversation, the role instructions.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 const opened = new Set();  // runs and calls the person opened; kept across live updates
+// A note's <details> the person opened, by the row's time and text, so a live redraw keeps it open.
+const detKey = m => "d:" + (m.t ?? m.time ?? "") + ":" + (m.text || "").slice(0, 60);
+const detAttr = m => { const k = detKey(m); return ` data-open="${esc(k)}"${opened.has(k) ? " open" : ""}`; };
 const chev = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3l5 5-5 5"/></svg>';
 
 function runLabel(r) {
@@ -47,9 +50,9 @@ function itemHtml(m, prev = null, S = sides()) {
     return `<div class="run ${open ? "open" : ""}"><button data-toggle="${esc(key)}">${chev}<span class="label">${runLabel(m)}</span></button>
       ${open ? `<div class="calls">${m.calls.map(callRow).join("")}</div>` : ""}</div>`;
   }
-  if (m.kind === "note") return `<div class="note">${m.detail ? `<details><summary>${esc(m.text)}</summary><pre>${esc(m.detail)}</pre></details>` : esc(m.text)}</div>`;
+  if (m.kind === "note") return `<div class="note">${m.detail ? `<details${detAttr(m)}><summary>${esc(m.text)}</summary><pre>${esc(m.detail)}</pre></details>` : esc(m.text)}</div>`;
   const who = speaker(m), voice = m.kind === "voice", t = m.t ? clock(+m.t) : "";
-  if (who === "sys") return `<div class="note sys"><details><summary>${esc((m.text || "").replace(/<[^>]*>/g, " ").trim().slice(0, 80))}</summary><div class="md">${md(m.text)}</div></details></div>`;
+  if (who === "sys") return `<div class="note sys"><details${detAttr(m)}><summary>${esc((m.text || "").replace(/<[^>]*>/g, " ").trim().slice(0, 80))}</summary><div class="md">${md(m.text)}</div></details></div>`;
   const s = S[who], cont = prev === who + (voice ? "v" : "");
   const hd = `<div class="hd">${s.av}<b>${esc(s.name)}</b>${voice ? `<span class="mic" title="said aloud on the call">${fi("f130")}</span>` : ""}<time>${t}</time></div>`;
   return `<div class="msg ${who} ${voice ? "voice" : ""} ${cont ? "cont" : ""}" title="${esc(t)}">${cont ? "" : hd}<div class="md">${voice ? esc(m.text) : md(m.text)}</div></div>`;
@@ -90,6 +93,14 @@ document.addEventListener("click", e => {
   e.stopPropagation();
   if (e.target.closest("#drawer")) return drawConversation(false);
   const t = tAt(refY()), pin = tl.pinned; layout(); if (!pin) scrollToY(Y(t));
+}, true);
+
+// A <details> opened or closed (toggle does not bubble, so caught on the way down): remembered for
+// redraws; in the timeline's chat the rows moved, so they are measured again and the bars recoupled.
+document.addEventListener("toggle", e => {
+  const d = e.target; if (!(d instanceof HTMLDetailsElement) || !d.dataset.open) return;
+  d.open ? opened.add(d.dataset.open) : opened.delete(d.dataset.open);
+  if (d.closest("#tlchat")) chatReflowed();
 }, true);
 
 document.addEventListener("click", e => {

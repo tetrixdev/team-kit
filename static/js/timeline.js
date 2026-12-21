@@ -318,11 +318,18 @@ function drawChat() {
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + chatHtml(items, src, (h, i) => `<div class="ci" data-i="${i}">${h}</div>`);
+  tl.cur = -1; tl.chatHover = null; measureChat(items);
+}
+// Where each chat row stands, and the map from bar positions to chat positions. Again after any
+// change of the rows' heights (a <details> opened, an image or font loaded): see chatReflowed().
+function measureChat(items = chatItems()) {
+  const box = $("#tlchatin");
   // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
   // shows them together instead of jumping a whole message for a pixel of bar movement.
-  let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = []; tl.cur = -1; tl.chatHover = null;
+  let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = [];
   for (const el of box.querySelectorAll(".ci")) {
-    const it = items[+el.dataset.i], B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
+    const it = items[+el.dataset.i]; if (!it) continue;
+    const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
     tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note" });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
@@ -355,6 +362,16 @@ function pAt(C) {
   }
   return null;  // past the last message: the bars are free
 }
+// The chat's rows changed height without a redraw: measure them again, recouple (a pinned page stays
+// pinned, otherwise the bars keep their moment and the chat follows) and repaint the links.
+// Called from the ResizeObserver (after layout, before the frame is drawn) and from a details toggle.
+function chatReflowed() {
+  if (tl.lo === null || tl.msg || tl.day) return;
+  measureChat();
+  if (tl.pinned) scrollTo(0, document.documentElement.scrollHeight);
+  sync(); paint();
+}
+new ResizeObserver(chatReflowed).observe($("#tlchatin"));
 function sync() {
   if (tl.msg || !tl.cmap.length) return;
   const chat = $("#tlchat"), want = Math.max(0, cAt(refY()) - chat.clientHeight);
