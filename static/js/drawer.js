@@ -107,7 +107,9 @@ document.addEventListener("click", e => {
   const c = e.target.closest("[data-agent]");
   if (!c) return;
   if (c.closest("#drawer")) { openAgent = c.dataset.agent; closeLabel(); loadConversation(openAgent); return; }  // a helper's link in the drawer: its conversation there
-  auto = false; tlShow(c.dataset.agent);
+  auto = false;
+  if (tl.day && tl.lo !== null) { const a = tl.by[c.dataset.agent]; setDay(false, a?.done ? endOf(a) : null); }  // the Overview's chat column holds the day's story: to the timeline first, at its last work
+  tlShow(c.dataset.agent);
 });
 $("#call").onclick = () => { auto = false; tlShow("call"); };
 // The header's height, so the timeline's sticky rows start under it.
@@ -136,4 +138,6 @@ document.addEventListener("click", e => {
   e.stopPropagation(); openPrompt(p.dataset.prompt);
 }, true);
 document.addEventListener("keydown", e => { const p = e.target.closest?.("[data-prompt]"); if (p && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openPrompt(p.dataset.prompt); } });
+// A focused column header: Enter or Space shows its agent's chat, as a click does.
+document.addEventListener("keydown", e => { const l = e.target.closest?.(".lh[data-agent]"); if (l && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); l.click(); } });
 

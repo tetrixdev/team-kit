@@ -317,6 +317,9 @@ function drawChat() {
   $("#tlctitle").textContent = tl.msg ? `${nameOf(tl.by[tl.msg.from] || { id: tl.msg.from, type: "?" })} → ${nameOf(tl.by[tl.msg.to] || { id: tl.msg.to, type: "?" })}` : src === "lead" ? "Lead" : src === "call" ? "Voice call" : (h?.description || src);
   $("#tlcsub").textContent = tl.msg ? `${tl.msg.kind === "start" ? "started the helper" : tl.msg.kind === "report" ? "final report" : "message"} · ${new Date(tl.msg.t * 1000).toLocaleString()}`
     : src === "lead" ? "main conversation" : src === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "what was said aloud") : `${short(h?.type || "")} · ${h?.status || ""}`;
+  const ins = $("#tlprompt"), role = tl.msg || src === "call" ? "" : src === "lead" ? "lead" : h?.type || "";
+  ins.hidden = !role; ins.dataset.prompt = role; ins.title = role ? `Instructions: what the ${short(role)} role is told` : "";
+  if (!tl.msg && src === (lastData?.call?.open ? "call" : "lead")) auto = true;  // already where Back leads: follow again, no button
   const back = $("#tlback"); back.hidden = auto && !tl.msg; back.textContent = lastData?.call?.open ? "Back to the call" : "Back to the lead";
   if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; tl.cels = []; return; }
   if (tl.day) return dayStory(box);
@@ -534,6 +537,7 @@ function paint() {
   chatLinks(g, G, off, bx(0));
   laneHeads(G, off, Hv);
   for (const el of document.querySelectorAll("#tllabels .sh, #tllanes .lh")) el.classList.toggle("dim", !!hb && el.dataset.agent !== hb.id);
+  for (const el of document.querySelectorAll("#tllanes .lh")) { const on = !tl.msg && !tl.day && el.dataset.agent === tl.src; el.classList.toggle("sel", on); el.setAttribute("aria-pressed", on); }  // whose chat is shown
   if (tl.ih === innerHeight && tl.iw === innerWidth) tl.tRef = tAt(refY()); else if (tl.ih === undefined) { tl.ih = innerHeight; tl.iw = innerWidth; tl.tRef = tAt(refY()); }
   detail();
 }
@@ -599,7 +603,7 @@ function laneHeads(G, off, Hv) {
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
-    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" data-prompt="${esc(a.id === "lead" ? "lead" : a.type)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick for its role instructions.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick to read its conversation.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
       ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);

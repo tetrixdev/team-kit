@@ -60,7 +60,7 @@ const EV_WORD = { you: "You", call: "Said on the call", start: "Started", report
 // The left column: one row per event where there is room; the rest join the nearest row as "+N".
 function dayStory(box) {
   tl.cmap = []; tl.cels = []; box.style.paddingTop = "0";
-  $("#tlctitle").textContent = "Today"; $("#tlcsub").textContent = `what happened since ${clock(tl.d0)}: what you said, helpers, failures, long waits`; $("#tlback").hidden = true;
+  $("#tlctitle").textContent = "Today"; $("#tlcsub").textContent = `what happened since ${clock(tl.d0)}: what you said, helpers, failures, long waits`; $("#tlback").hidden = $("#tlprompt").hidden = true;
   const dy = $("#tlcols").getBoundingClientRect().top - box.getBoundingClientRect().top;
   box.style.height = ($("#tlcols").offsetHeight - dy) + "px"; $("#tlchat").scrollTop = 0;
   const ev = tl.dayEvents || [], rows = [];
