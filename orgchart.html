@@ -118,7 +118,11 @@
   .tl-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
   .tl-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .tl-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-  .tl-grid { display: grid; grid-template-columns: 210px minmax(0, 1fr) 128px; column-gap: 14px; }
+  .tl-grid { display: grid; grid-template-columns: 180px minmax(0, 1fr) 112px; column-gap: 14px; }
+  /* Timeline view: the chat is a fixed column on the right, always open (the voice call while one is open, else the lead) */
+  body.timeline main { margin-right: var(--chatw); }
+  body.timeline aside { display: flex; top: var(--hh, 57px); width: var(--chatw); box-shadow: none; z-index: 10; }
+  :root { --chatw: 360px; }
   .tl-axis { position: relative; height: 18px; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
   .tl-axis span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
   .tl-axis span.first { transform: none; } .tl-axis span.last { transform: translateX(-100%); }
@@ -177,7 +181,7 @@
   <div class="tl-detail" id="tldetail" aria-live="polite"></div>
 </section></main>
 <div id="tlpop" role="tooltip"></div>
-<aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close">Close</button></div><div class="body" id="dbody"></div></aside>
+<aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close" type="button">Close</button></div><div class="body" id="dbody"></div></aside>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -267,9 +271,7 @@ async function refresh() {
     if (call.open && call.since) $("#calltext").textContent = `On a call · ${Math.max(1, Math.round((Date.now() - Date.parse(call.since)) / 60000))} min`;
     // Until someone picks a view, the side shows the voice call while one is open, else the lead's chat.
     const want = call.open ? "call" : "lead";
-    if (auto && mode === "timeline" && !(v && viewSeq !== null && v.seq !== viewSeq)) {
-      // On the timeline the drawer stays shut until someone opens it: it would cover half the rows.
-    } else if (auto && !(v && viewSeq !== null && v.seq !== viewSeq) && openAgent !== want) {
+    if (auto && !(v && viewSeq !== null && v.seq !== viewSeq) && openAgent !== want) {
       openAgent = want; $("#drawer").classList.add("open"); await loadConversation(openAgent, true);
     } else if (v && viewSeq !== null && v.seq !== viewSeq) {
       auto = false;
@@ -278,6 +280,7 @@ async function refresh() {
       if (openAgent) await loadConversation(openAgent, true);
     } else if (openAgent) loadConversation(openAgent, false);
     if (v) viewSeq = v.seq;
+    closeLabel();
     if (snapSeq !== null && d.snap !== snapSeq && document.visibilityState === "visible") takeShot(d.snap);
     snapSeq = d.snap;
     render(d);
@@ -386,16 +389,28 @@ document.addEventListener("click", e => {
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-agent]");
   if (!c) return;
-  auto = false; openAgent = c.dataset.agent; $("#drawer").classList.add("open");
+  auto = false; openAgent = c.dataset.agent; $("#drawer").classList.add("open"); closeLabel();
   loadConversation(openAgent); if (lastData) render(lastData);
 });
-$("#call").onclick = () => { auto = false; openAgent = "call"; $("#drawer").classList.add("open"); loadConversation("call", true); };
-$("#close").onclick = () => { auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData); };
+$("#call").onclick = () => { auto = false; openAgent = "call"; $("#drawer").classList.add("open"); closeLabel(); loadConversation("call", true); };
+// The header's height, so the timeline's chat column starts under it.
+const headH = () => document.documentElement.style.setProperty("--hh", $("header").offsetHeight + "px");
+new ResizeObserver(headH).observe($("header"));
+// In the timeline the column stays: its button goes back to following the lead or the call.
+function closeLabel() {
+  const b = $("#close");
+  if (mode !== "timeline") { b.textContent = "Close"; b.hidden = false; return; }
+  b.textContent = lastData?.call?.open ? "Back to the call" : "Back to the lead"; b.hidden = auto;
+}
+$("#close").onclick = () => {
+  if (mode === "timeline") { auto = true; openAgent = null; closeLabel(); refresh(); return; }
+  auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData);
+};
 $("#sessions").onchange = e => { sid = e.target.value; const p = new URLSearchParams(location.search); p.set("id", sid); history.replaceState(null, "", "?" + p); tl.data = null; tl.hover = null; openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
 
 // ---- Role instructions in the drawer ----
 async function openPrompt(role) {
-  auto = false; openAgent = null; $("#drawer").classList.add("open");
+  auto = false; openAgent = null; $("#drawer").classList.add("open"); closeLabel();
   $("#dtitle").textContent = role === "lead" ? "Lead instructions" : `${short(role)} instructions`; $("#dsub").textContent = "loading…"; $("#dbody").innerHTML = "";
   const d = await (await fetch(`/api/prompt?id=${encodeURIComponent(sid)}&role=${encodeURIComponent(role)}`)).json();
   $("#dsub").textContent = d.error || d.source || "";
@@ -430,7 +445,8 @@ function setMode(m) {
   document.body.classList.toggle("timeline", m === "timeline");
   document.querySelectorAll(".modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
   const p = new URLSearchParams(location.search); m === "timeline" ? p.set("view", "timeline") : p.delete("view"); history.replaceState(null, "", "?" + p);
-  if (m === "timeline") { if (auto) { openAgent = null; $("#drawer").classList.remove("open"); } loadTimeline(true); }
+  if (m === "timeline") { auto = true; loadTimeline(true); if (lastData) refresh(); }
+  closeLabel();
 }
 document.querySelectorAll(".modes button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.querySelectorAll(".wins button").forEach(b => b.onclick = () => {
@@ -591,9 +607,9 @@ cvs.addEventListener("mousemove", ev => {
 cvs.addEventListener("mouseleave", () => { $("#tlpop").classList.remove("show"); if (tl.hover?.type === "msg") { tl.hover = null; paintTimeline(); } });
 cvs.addEventListener("click", ev => {
   const h = hitTest(ev); if (!h) return;
-  if (h.type === "seg") { auto = false; openAgent = h.agent; $("#drawer").classList.add("open"); loadConversation(openAgent); return; }
+  if (h.type === "seg") { auto = false; openAgent = h.agent; $("#drawer").classList.add("open"); closeLabel(); loadConversation(openAgent); return; }
   const by = Object.fromEntries(tl.data.agents.map(a => [a.id, a])), m = h.m;
-  auto = false; openAgent = null; $("#drawer").classList.add("open"); $("#tlpop").classList.remove("show");
+  auto = false; openAgent = null; $("#drawer").classList.add("open"); $("#tlpop").classList.remove("show"); closeLabel();
   $("#dtitle").textContent = `${nameOf(by[m.from])} → ${nameOf(by[m.to])}`;
   $("#dsub").textContent = `${m.kind === "start" ? "started the helper" : m.kind === "report" ? "final report" : "message"} · ${new Date(m.t * 1000).toLocaleString()}${m.summary && m.kind !== "report" ? " · " + m.summary : ""}`;
   $("#dbody").innerHTML = `<div class="msg md">${md(m.text)}</div>`; $("#dbody").scrollTop = 0;
