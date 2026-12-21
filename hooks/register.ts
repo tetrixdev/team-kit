@@ -471,7 +471,7 @@ export const register: Register = (on) => {
       name: 'chart_screenshot',
       title: 'Screenshot the org chart',
       description:
-        "Takes a screenshot of the team org chart page (the team's timeline) as it is in the person's browser right now (the page draws " +
+        "Takes a screenshot of the org chart tab showing this session (the team's timeline) as it is in the person's browser right now (the page draws " +
         'itself and sends the picture back) and returns the PNG file path; read that file to see it. For checking ' +
         'or debugging the page. Needs the page open in a browser.',
       inputSchema: { type: 'object', properties: {} },
@@ -623,15 +623,16 @@ export const register: Register = (on) => {
   on('tool.run', { tool: 'mcp__team-kit__chart_screenshot' }, async ($) => {
     const url = await ensureChart($)
     if (!url) return { deny: 'The org chart could not start (is python3 installed?).' }
+    const env = await $.process.hookEnv()
     const res = await $.http.fetch(new URL('/api/snap', url).toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify({ session: env.CLAUDE_CODE_SESSION_ID }),
     })
     let answer: { ok?: boolean; file?: string; size?: string; error?: string } = {}
     try { answer = JSON.parse(res.text) } catch { /* left empty */ }
     if (!answer.ok) return { deny: answer.error ?? `The org chart answered ${res.status}.` }
-    return { result: `Screenshot of the org chart (${answer.size ?? '?'} window): ${answer.file}` }
+    return { result: `Screenshot of the org chart tab showing this session (${answer.size ?? '?'}): ${answer.file}` }
   })
 
   on('command.run', { command: 'team-chart' }, async ($, e) => {

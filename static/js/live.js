@@ -27,7 +27,7 @@ async function refresh() {
     if (auto && !tl.msg && tl.src !== want) tlShow(want);  // the chat column follows the call, else the lead
     if (v) viewSeq = v.seq;
     closeLabel();
-    if (snapSeq !== null && d.snap !== snapSeq && document.visibilityState === "visible") takeShot(d.snap);
+    if (snapSeq !== null && d.snap !== snapSeq && document.visibilityState === "visible") takeShot(d.snap, d.session.id);
     snapSeq = d.snap;
     $("#sub").textContent = d.error ? d.error : `session ${d.session.id.slice(0, 8)} · ${d.lead.cwd || ""}`;
     loadTimeline();

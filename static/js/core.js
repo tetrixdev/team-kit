@@ -12,16 +12,56 @@ function loadShotLib() {
   return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = "/vendor/modern-screenshot.js";
     s.onload = () => ok(window.modernScreenshot); s.onerror = fail; document.head.appendChild(s); });
 }
-async function takeShot(seq) {
+// Sticky and fixed boxes are drawn where the person sees them. The copy the library draws cannot
+// scroll: every scrolled box (the page too) has its content shifted back by its scroll offset
+// (restoreScrollPosition), which carries a sticky box away from where it sticks and a fixed one
+// with the shifted page. So each is measured here and pinned in the copy: a sticky box moved by
+// how far it sticks (its place minus its place unstuck), a fixed one placed absolutely at its
+// place in the window, relative to the shifted body (its containing block in the copy).
+function pinBoxes() {
+  const els = [...document.body.querySelectorAll("*")].filter(e => /^(sticky|fixed)$/.test(getComputedStyle(e).position) && e.getClientRects().length);
+  const at = els.map(e => e.getBoundingClientRect()), pos = els.map(e => getComputedStyle(e).position), keep = els.map(e => e.style.position);
+  els.forEach((e, i) => { if (pos[i] === "sticky") e.style.position = "static"; });
+  const loose = els.map(e => e.getBoundingClientRect()), body = document.body.getBoundingClientRect();
+  els.forEach((e, i) => { e.style.position = keep[i]; });
+  const pins = new Map();
+  els.forEach((e, i) => {
+    const r = at[i], key = String(i);
+    if (pos[i] === "sticky") {
+      if (Math.abs(r.top - loose[i].top) < 0.5 && Math.abs(r.left - loose[i].left) < 0.5) return;
+      pins.set(key, { position: "relative", top: `${r.top - loose[i].top}px`, left: `${r.left - loose[i].left}px`, bottom: "auto", right: "auto" });
+    } else {
+      pins.set(key, { position: "absolute", top: `${r.top - body.top}px`, left: `${r.left - body.left}px`, bottom: "auto", right: "auto",
+        width: `${r.width}px`, height: `${r.height}px`, margin: "0", transform: "none" });
+    }
+    e.setAttribute("data-shot-pin", key);
+  });
+  return pins;
+}
+async function takeShot(seq, session) {
+  let pins = new Map();
   try {
     const ms = await loadShotLib();
-    const w = innerWidth, h = innerHeight;
-    // What is on screen, as the person sees it: the window's size, scrolled where it is.
-    const png = await ms.domToPng(document.documentElement, { width: w, height: h, scale: Math.min(devicePixelRatio || 1, 2),
-      backgroundColor: getComputedStyle(document.body).backgroundColor,
-      style: { transform: `translate(${-scrollX}px, ${-scrollY}px)` } });
-    await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seq, png, size: `${w}x${h}` }) });
+    // What is on screen, as the person sees it: the window's size times devicePixelRatio, scrolled
+    // where it is (the page and every scrolled box in it); canvases (the timeline) come along as images.
+    const w = innerWidth, h = innerHeight, s = devicePixelRatio || 1;
+    const bg = getComputedStyle(document.body).backgroundColor;
+    pins = pinBoxes();
+    const drawn = await ms.domToCanvas(document.documentElement, { width: w, height: h, scale: s, backgroundColor: bg,
+      features: { restoreScrollPosition: true },
+      onCloneEachNode: c => { const p = c.getAttribute && pins.get(c.getAttribute("data-shot-pin"));
+        if (p) for (const [k, v] of Object.entries(p)) c.style.setProperty(k, v, "important"); } });
+    // The file has exactly that size whatever the library returned: no stretching, no strip.
+    const out = document.createElement("canvas");
+    out.width = Math.round(w * s); out.height = Math.round(h * s);
+    const g = out.getContext("2d");
+    g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
+    g.drawImage(drawn, 0, 0);
+    const png = out.toDataURL("image/png");
+    await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seq, session, png, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
   } catch (e) { console.error("screenshot failed", e); }
+  finally { for (const e of document.querySelectorAll("[data-shot-pin]")) e.removeAttribute("data-shot-pin"); }
 }
 
 const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now()/1000 - t);

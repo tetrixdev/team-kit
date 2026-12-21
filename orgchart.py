@@ -238,7 +238,7 @@ def session_view(sid):
     defs = definitions(lead["cwd"])
     for h in helpers:  # roles used that have no definition file (built-in types)
         defs.setdefault(h["type"], {"type": h["type"], "name": h["type"], "description": "built-in agent type", "source": "built-in"})
-    return {"view": VIEW, "snap": SNAP["seq"], "session": {**s, "path": None}, "title": title, "call": call, "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
+    return {"view": VIEWS.get(s["id"], {"agent": None, "seq": 0}), "snap": SNAP["seqs"].get(s["id"], 0), "session": {**s, "path": None}, "title": title, "call": call, "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
 
 
 def tail(path, n=58):
@@ -2447,9 +2447,9 @@ TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs conn
 
 
 def open_page(sid, panel=None):
-    """Opens the page in the person's default browser when no tab has it open; at most once per 30 s."""
+    """Opens the page in the person's default browser when no tab shows this session; at most once per 30 s."""
     with TABS["lock"]:
-        if TABS["open"] > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
+        if SEEN.get(sid, 0) > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
         TABS["opened_at"] = time.time()
     url = f"http://127.0.0.1:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=setup" if panel == "setup" else "")
@@ -2468,8 +2468,11 @@ def open_page(sid, panel=None):
         return True
     except (OSError, subprocess.SubprocessError):
         return False
-VIEW = {"agent": None, "seq": 0}  # what the page should show; set by POST /api/view
-SNAP = {"seq": 0, "done": threading.Condition(), "file": None, "size": None}  # screenshots the page takes of itself
+VIEWS = {}  # session id -> {"agent", "seq"}: what that session's page tabs should show; set by POST /api/view
+# Screenshots the page takes of itself, per session: only a tab showing that session is asked.
+SNAP = {"seqs": {}, "done": threading.Condition(), "file": None, "size": None}
+SEEN = {}  # session id -> number of page tabs showing it (connected to /api/events)
+STARTED = time.time()  # tabs reconnect in the first seconds after a (re)start
 SHOTS = HOME / ".cache" / "team-kit" / "shots"
 
 
@@ -2618,7 +2621,7 @@ class H(BaseHTTPRequestHandler):
 
         def stamp():
             files = [Path(s["path"])] + list(folder.glob("agent-*"))
-            out = [VIEW["seq"], SNAP["seq"]]
+            out = [VIEWS.get(s["id"], {}).get("seq", 0), SNAP["seqs"].get(s["id"], 0)]
             for f in files:
                 try:
                     st = f.stat(); out.append((f.name, st.st_mtime_ns, st.st_size))
@@ -2633,6 +2636,7 @@ class H(BaseHTTPRequestHandler):
         last, beat, ver, cssv, res_seq, use_seq = None, 0.0, None, None, None, None
         with TABS["lock"]:
             TABS["open"] += 1
+            SEEN[s["id"]] = SEEN.get(s["id"], 0) + 1
         res_start()
         try:
             while True:
@@ -2659,26 +2663,45 @@ class H(BaseHTTPRequestHandler):
         finally:
             with TABS["lock"]:
                 TABS["open"] -= 1
+                SEEN[s["id"]] -= 1
 
-    def snap(self):
-        """Asks the open page for a picture of itself and waits for it: the saved file's path."""
+    def snap(self, sid):
+        """Asks a page tab showing session sid for a picture of itself and waits for it: the saved file's path.
+        Never another session's tab: the caller wants its own team."""
+        s = find_session(sid)
+        if not s:
+            return self.send({"ok": False, "error": f"Session {sid} is not known to the org chart."})
+        sid = s["id"]
+        for _ in range(30):  # a tab reconnects within a few seconds after the server restarted
+            with TABS["lock"]:
+                n, others = SEEN.get(sid, 0), sorted(k[:8] for k, v in SEEN.items() if v > 0 and k != sid)
+            if n > 0 or time.time() - STARTED > 10:
+                break
+            time.sleep(0.1)
+        if n <= 0:
+            return self.send({"ok": False, "error": f"No org chart tab shows this session ({sid[:8]})"
+                              + (f"; open tabs show other sessions: {', '.join(others)}" if others else "; no org chart tab is open")
+                              + ". Open it with show_in_chart (agent 'lead') first."})
         with SNAP["done"]:
-            SNAP["seq"] += 1
-            want = SNAP["seq"]
-            got = SNAP["done"].wait_for(lambda: SNAP["file"] and SNAP["file"][0] == want, timeout=15)
+            want = SNAP["seqs"][sid] = SNAP["seqs"].get(sid, 0) + 1
+            got = SNAP["done"].wait_for(lambda: SNAP["file"] and SNAP["file"][:2] == (sid, want), timeout=15)
+            file, size = SNAP["file"], SNAP["size"]
         if not got:
-            return self.send({"ok": False, "error": "No open org chart page answered within 15 seconds. Is it open in a browser?"})
-        return self.send({"ok": True, "file": SNAP["file"][1], "size": SNAP["size"]})
+            return self.send({"ok": False, "error": f"The org chart tab showing this session ({sid[:8]}) did not answer within 15 seconds;"
+                              " a tab in the background does not draw. Bring it to the front and try again."})
+        return self.send({"ok": True, "file": file[2], "size": size})
 
     def snap_upload(self, body):
         data = str(body.get("png") or "")
         if not data.startswith("data:image/png;base64,"):
             return self.send({"ok": False, "error": "not a png"})
         SHOTS.mkdir(parents=True, exist_ok=True)
-        f = SHOTS / time.strftime("chart-%Y%m%d-%H%M%S.png")
+        sid = str(body.get("session") or "")
+        t = time.time()  # two tabs answering in the same second must not share a file
+        f = SHOTS / (time.strftime("chart-%Y%m%d-%H%M%S", time.localtime(t)) + f"{t % 1:.3f}"[1:] + "-" + re.sub(r"[^\w-]", "", sid)[:8] + ".png")
         f.write_bytes(base64.b64decode(data.split(",", 1)[1]))
         with SNAP["done"]:
-            SNAP["file"], SNAP["size"] = (int(body.get("seq") or 0), str(f)), body.get("size")
+            SNAP["file"], SNAP["size"] = (sid, int(body.get("seq") or 0), str(f)), body.get("size")
             SNAP["done"].notify_all()
         self.send({"ok": True})
 
@@ -2721,7 +2744,11 @@ class H(BaseHTTPRequestHandler):
             threading.Timer(0.2, lambda: (stopping(), os._exit(0))).start()
             return
         if u.path == "/api/snap":
-            return self.snap()
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            except ValueError:
+                return self.send({"ok": False, "error": "bad request"})
+            return self.snap(body.get("session") or DEFAULT)
         if u.path == "/api/snap-upload":
             try:
                 return self.snap_upload(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
@@ -2736,9 +2763,13 @@ class H(BaseHTTPRequestHandler):
             return self.send({"ok": False, "error": str(err)})
         except ValueError:
             return self.send({"ok": False, "error": "bad request"})
-        VIEW.update(agent=agent, seq=VIEW["seq"] + 1)
-        opened = open_page(body.get("session") or DEFAULT, agent)
-        self.send({"ok": True, "showing": label, "openedTab": opened, "tabsOpen": TABS["open"]})
+        s = find_session(body.get("session") or DEFAULT)
+        if not s:
+            return self.send({"ok": False, "error": "unknown session"})
+        old = VIEWS.get(s["id"], {"seq": 0})
+        VIEWS[s["id"]] = {"agent": agent, "seq": old["seq"] + 1}
+        opened = open_page(s["id"], agent)
+        self.send({"ok": True, "showing": label, "openedTab": opened, "tabsOpen": SEEN.get(s["id"], 0)})
 
 
 if __name__ == "__main__":
