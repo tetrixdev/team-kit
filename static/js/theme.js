@@ -26,3 +26,11 @@ addEventListener("DOMContentLoaded", () => {
   b.onclick = () => { const next = THEMES[(THEMES.indexOf(themePref()) + 1) % 3]; try { localStorage.setItem("teamKitTheme", next); } catch {} applyTheme(next); };
   themeLabel(themePref());
 });
+
+// A page script that fails to load (the server restarted while this page loaded): reload, at most once per 10 s.
+// Loaded first, so it also covers main.js itself; main.js uses the same guard for scripts that loaded empty.
+window.addEventListener("error", e => {
+  if (!(e.target instanceof HTMLScriptElement)) return;
+  let last = 0; try { last = +sessionStorage.getItem("teamKitReloadAt") || 0; } catch {}
+  if (Date.now() - last > 10000) setTimeout(() => { try { sessionStorage.setItem("teamKitReloadAt", Date.now()); } catch {} location.reload(); }, 1000);
+}, true);

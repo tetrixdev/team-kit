@@ -104,12 +104,13 @@ let ICONS = {};
 // Font Awesome Free, from the plugin's own copy: a browser loads each font only when a logo of
 // that style is shown, and caches it for good (the URL carries the version).
 const FA_FACE = { s: ["tk-fa-s", "fa-solid-900", 900], r: ["tk-fa-r", "fa-regular-400", 400], b: ["tk-fa-b", "fa-brands-400", 400] };
-async function loadIcons() {
+async function loadIcons(strict = false) {  // strict: throw on failure, so start-up retries
   try {
-    const d = await (await fetch(`/api/icons?id=${encodeURIComponent(sid)}`)).json(); ICONS = d.icons || {};
+    const r = await fetch(`/api/icons?id=${encodeURIComponent(sid)}`); if (!r.ok) throw new Error(`icons ${r.status}`);
+    const d = await r.json(); ICONS = d.icons || {};
     if (!$("#fafaces") && d.fa) document.head.insertAdjacentHTML("beforeend", `<style id="fafaces">${Object.values(FA_FACE).map(([fam, file, w]) =>
       `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};font-display:block;src:url(/vendor/fontawesome/${file}.woff2?v=${encodeURIComponent(d.fa)}) format("woff2")}`).join("")}</style>`);
-  } catch {}
+  } catch (e) { if (strict) throw e; }
 }
 function badge(type, letter, cls = "") {
   const ink = inkOf(type), ic = ICONS[type] || ICONS[short(String(type))];

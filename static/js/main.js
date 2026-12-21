@@ -5,7 +5,7 @@ const NEED = ["$", "loadSessions", "loadIcons", "startTimeline", "refresh", "con
 const missing = NEED.filter(n => typeof window[n] === "undefined" && (() => { try { return typeof eval(n) === "undefined"; } catch { return true; } })());
 async function startUp() {
   for (let wait = 300; ; wait = Math.min(wait * 2, 5000)) {
-    try { await loadSessions(); await loadIcons(); return; } catch {}
+    try { await loadSessions(); await loadIcons(true); return; } catch {}
     await new Promise(r => setTimeout(r, wait));
   }
 }
