@@ -354,7 +354,9 @@ function drawChat() {
   const items = tl.items = chatItems();  // kept: the rows are measured against what was drawn
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + chatHtml(items, src, (h, i) => `<div class="ci" data-i="${i}">${h}</div>`);
-  tl.cur = -1; tl.chatHover = null; measureChat(items);
+  const held = tl.cels?.[tl.chatHover];  // the row under the mouse stays the hovered one through a live redraw
+  measureChat(items);
+  const i = held ? tl.cels.findIndex(c => c.t === held.t && c.kind === held.kind && c.msg === held.msg) : -1; tl.chatHover = i < 0 ? null : i;
 }
 // Where each chat row stands, and the map from bar positions to chat positions. Again after any
 // change of the rows' heights (a <details> opened, an image or font loaded): see chatReflowed().
@@ -368,7 +370,7 @@ function measureChat(items = tl.items || []) {
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i]; if (!it) continue;
     const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: S[speaker(it)]?.ink || "var(--muted)" });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: it.kind === "agentmsg" ? agentInk(it.m.from) : S[speaker(it)]?.ink || "var(--muted)" });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
