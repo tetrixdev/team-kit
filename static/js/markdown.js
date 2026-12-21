@@ -45,7 +45,8 @@ function md(src) {
       for (const { tag, items, start } of lists) out.push(`<${tag}${start > 1 ? ` start="${start}"` : ""}>${items.map(x => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
       continue;
     }
-    if (/^#{1,6}\s/.test(ls[0]) && ls.length === 1) { out.push(`<h4>${inline(ls[0].replace(/^#+\s*/, ""))}</h4>`); continue; }
+    if (/^#{1,6}\s/.test(ls[0]) && ls.length > 1) { blocks.splice(bi, 1, ls[0], ls.slice(1).join("\n")); bi--; continue; }  // a heading right above its text
+    if (/^#{1,6}\s/.test(ls[0])) { out.push(`<h4>${inline(ls[0].replace(/^#+\s*/, ""))}</h4>`); continue; }
     // GitHub tables: a row with pipes, then a separator row (---, :--, --:, :-:), then rows; text around them stays text.
     const ti = ls.findIndex((l, i) => l.includes("|") && MD_SEP.test(ls[i + 1] || "") && ls[i + 1].includes("-") && (ls[i + 1].includes("|") || l.trim().startsWith("|")));
     if (ti >= 0) {

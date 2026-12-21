@@ -3833,7 +3833,7 @@ def open_page(sid, panel=None, view=None, host="127.0.0.1"):
         if SEEN.get(sid, 0) > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
         TABS["opened_at"] = time.time()
-    url = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + ("&panel=settings" if panel == "settings" else "") \
+    url = f"http://{'localhost' if host == 'localhost' else '127.0.0.1'}:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}" + (f"&panel={panel}" if panel in ("settings", "agents") else "") \
         + (f"&view={view}" if view in ("normal", "overview") else "")
     try:
         wsl = "microsoft" in Path("/proc/version").read_text().lower()
@@ -3870,6 +3870,8 @@ def resolve_view(sid, want):
         return "lead", "Lead"
     if w in ("settings", "setup"):  # setup: the older name
         return "settings", "the Settings panel"
+    if w in ("agents", "agent types"):
+        return "agents", "the Agents view: every type of agent and its instructions"
     v = session_view(sid)
     hs = sorted(v.get("helpers", []), key=lambda h: h.get("last") or 0, reverse=True)
     for h in hs:

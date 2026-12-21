@@ -361,19 +361,19 @@
   /* The window beside the timeline (static/js/pane.js): --panew wide at the right edge, under the header.
      pane-side: the timeline makes room. pane-over: the window stands in the timeline's place, the chat stays;
      the timeline keeps its size underneath, so the chat's coupling to it goes on working. */
-  #pane { position: fixed; top: var(--hh, 57px); right: 0; bottom: 0; width: var(--panew, 0); z-index: 13; display: flex; flex-direction: column; background: var(--card); border-left: 1px solid var(--line); }
-  #pane[hidden], #panediv[hidden], #panenote[hidden], #paneaddr[hidden] { display: none; }
+  #pane, #agents { position: fixed; top: var(--hh, 57px); right: 0; bottom: 0; width: var(--panew, 0); z-index: 13; display: flex; flex-direction: column; background: var(--card); border-left: 1px solid var(--line); }
+  #pane[hidden], #agents[hidden], #panediv[hidden], #panenote[hidden], #paneaddr[hidden] { display: none; }
   body.pane-side main { padding-right: calc(var(--panew) + 12px); }
   body.pane-over { --tld: 0px; }
   body.pane-over .tl-detail { display: none; }
   body.pane-over #tlcols, body.pane-over #tllanes, body.pane-over #tlhs, body.pane-over #tlzoom { visibility: hidden; }
   body.pane-over .tl-row1 .kicker { max-width: var(--chatw); }
-  #pane .ph { display: flex; align-items: center; gap: 10px; height: 40px; flex: none; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+  :is(#pane, #agents) .ph { display: flex; align-items: center; gap: 10px; height: 40px; flex: none; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
   #panetitle { font-weight: 650; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 60px; }
   #paneaddr { font-size: 12px; white-space: nowrap; overflow: hidden; flex: 1 1 0; min-width: 0; }
-  #pane .acts { display: flex; gap: 2px; margin-left: auto; flex: none; }
-  #pane .acts .hbtn { height: 28px; border-color: transparent; background: none; text-decoration: none; }
-  #pane .acts .hbtn:hover { background: var(--sunk); }
+  :is(#pane, #agents) .acts { display: flex; gap: 2px; margin-left: auto; flex: none; }
+  :is(#pane, #agents) .acts .hbtn { height: 28px; border-color: transparent; background: none; text-decoration: none; }
+  :is(#pane, #agents) .acts .hbtn:hover { background: var(--sunk); }
   #panehost { flex: none; font-size: 12px; padding: 5px 14px; border-bottom: 1px solid var(--line); background: var(--sunk); }
   #panefail { flex: none; font-size: 12.5px; padding: 6px 14px; border-bottom: 1px solid var(--line); color: var(--bad); }
   #panehost a { color: var(--accent-ink); }
@@ -391,3 +391,47 @@
   #panetab { height: 26px; padding: 0 10px; max-width: 220px; flex: 0 1 auto; min-width: 60px; }
   #panetab .fi { font-size: 11px; color: var(--accent-ink); }
   #panetabname { overflow: hidden; text-overflow: ellipsis; }
+  /* The Agents view (static/js/agents.js): it stands where a window at full width does. With an agent open (.one)
+     the cards become a narrow list beside its instructions. */
+  #agents { background: var(--bg); outline: none; container-type: inline-size; }
+  #agents .ph { background: var(--card); } #agall { height: 26px; }
+  #agentsbtn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); }
+  #agentsbtn .fi { color: var(--muted); } #agentsbtn[aria-pressed="true"] .fi { color: inherit; }
+  #agsub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #agundo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px; font-size: 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--work) 9%, var(--card)); flex: none; }
+  #agundo[hidden] { display: none; } #agundo .btn { padding: 3px 10px; } #agents .bad { color: var(--bad); }
+  #agbody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  #aglist, #agdetail { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+  #aglist { padding: 22px 24px 40px; } #aglist > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
+  #agents:not(.one) #agdetail { display: none; }
+  .aglead { display: flex; justify-content: center; } .aglead .agcard { width: min(360px, 100%); }
+  .aggroup { position: relative; margin-top: 26px; padding: 12px 14px 14px; border: 1px solid var(--line-2); border-radius: var(--r-l); }
+  .aggroup::before { content: ""; position: absolute; left: 50%; bottom: 100%; height: 26px; border-left: 1px solid var(--line-2); }  /* the line up to the lead */
+  .aggroup h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; } .aggroup h3 .muted { font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .agcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .agcard { font: inherit; color: var(--ink); text-align: left; display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 11px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-1); cursor: pointer; }
+  .agcard[hidden] { display: none; }
+  .agcard:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--sunk) 55%, var(--card)); }
+  .agcard .tile { width: 32px; height: 32px; border-radius: 9px; font-size: 15px; }
+  .agcard.new { border-style: dashed; border-color: var(--line-2); box-shadow: none; background: none; } .agcard.new .tile { background: var(--sunk); color: var(--muted); }
+  .agtx { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+  .agtx b, #agname { font-weight: 650; overflow-wrap: anywhere; } .agtx b::first-letter, #agname::first-letter { text-transform: uppercase; }
+  .agds { font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .agmark { font-size: 11px; font-weight: 600; margin-top: 3px; padding: 0 7px; border-radius: 999px; color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+  .agmark.un { color: var(--ink); background: color-mix(in srgb, var(--idle) 26%, transparent); }
+  #agents.one #agbody { grid-template-columns: 226px minmax(0, 1fr); }
+  .one #aglist { padding: 12px 10px 30px; border-right: 1px solid var(--line); background: var(--card); }
+  .one .aggroup { border: 0; padding: 0; margin-top: 14px; } .one .aggroup::before, .one .aggroup h3 .muted, .one .agds { display: none; } .one .aggroup h3 { font-size: 11px; color: var(--muted); margin: 0 0 4px 8px; }
+  .one .agcards { grid-template-columns: minmax(0, 1fr); gap: 1px; } .one .aglead .agcard { width: 100%; }
+  .one .agcard { padding: 6px 8px; border-color: transparent; box-shadow: none; background: none; align-items: center; } .one .agcard .tile { width: 24px; height: 24px; border-radius: 7px; font-size: 12px; }
+  .one .agcard:hover { background: var(--sunk); } .one .agcard[aria-current] { background: color-mix(in srgb, var(--accent) 12%, transparent); } .one .agmark { margin-top: 0; }
+  @container (max-width: 640px) { #agents.one #agbody { grid-template-columns: minmax(0, 1fr); } #agents.one #aglist { display: none; } }
+  #agdetail { padding: 22px 28px 60px; } #agdetail > * { max-width: 860px; }
+  .agtop { display: flex; gap: 12px; align-items: center; font-size: 12.5px; } .agtop .tile.lg { width: 40px; height: 40px; border-radius: 11px; font-size: 19px; }
+  #agname { margin: 0; font-size: 20px; outline: none; }
+  .agwhat { margin: 10px 0; } .agwhen { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); margin: 0 0 14px; } .agwhen .fi { line-height: 18px; font-size: 12px; }
+  #agdetail .wins { margin: 4px 0 0; } .agabout { font-size: 12.5px; margin-top: 8px; }
+  .agtext { margin-top: 12px; padding: 16px 20px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); overflow-wrap: anywhere; }
+  .agtext .md { font-size: 14px; line-height: 1.55; } .agtext .md h4 { font-size: 15px; margin-top: 1.1em; } .agtext .md li { margin: .25em 0; }
+  .agtext .md > h4:first-child { margin-top: 0; }
+  .agmine + .agmine { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); } .agmine h3 { margin: 0; font-size: 14px; } .agmine .md { margin-top: 8px; }

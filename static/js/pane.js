@@ -107,13 +107,13 @@ function paneAddr() {  // the address, cut in the middle to what fits
 // ---- Layout ----
 const paneSpace = () => { const l = $("#tlcols").getBoundingClientRect().left, W = document.documentElement.clientWidth; return { W, S: W - l }; };
 function paneLayout() {
-  const r = document.documentElement, b = document.body, on = !!pane.cur && !pane.min, { S } = paneSpace();
+  const r = document.documentElement, b = document.body, own = ag.open, on = !own && !!pane.cur && !pane.min, { S } = paneSpace();  // own: the Agents view stands in the timeline's place (agents.js)
   const room = S >= PANE_TL + PANE_WIN + 180;  // side by side only where both are worth reading
-  const over = on && (!room || pane.width >= 100), side = on && !over;
-  const w = !on ? 0 : over ? S + 10 : Math.round(Math.max(PANE_WIN, Math.min(S - PANE_TL, S * pane.width / 100)));
+  const over = own || on && (!room || pane.width >= 100), side = on && !over;
+  const w = !on && !own ? 0 : over ? S + 10 : Math.round(Math.max(PANE_WIN, Math.min(S - PANE_TL, S * pane.width / 100)));
   r.style.setProperty("--panew", w + "px");
   b.classList.toggle("pane-side", side); b.classList.toggle("pane-over", over);
-  paneBox.hidden = !on; paneTab.hidden = !(pane.cur && pane.min); paneDiv.hidden = !on || !room;
+  paneBox.hidden = !on; paneTab.hidden = !(pane.cur && (pane.min || own)); paneDiv.hidden = !on || !room;
   paneDiv.setAttribute("aria-valuenow", Math.round(over ? 100 : w / S * 100));
   if (on) paneAddr();
   // The timeline measures itself again and keeps the moment at its bottom line, as after a window resize.
@@ -131,7 +131,7 @@ function paneSet(w, done) {  // percent of the space beside the chat; a timeline
   paneLayout(); if (done) { const p = Math.round(pane.width); paneOwn.set(p); paneTell("restore", p); }
 }
 $("#panemin").onclick = () => paneMin(true);
-paneTab.onclick = () => paneMin(false);
+paneTab.onclick = () => { closeAgents(); if (pane.min) paneMin(false); };
 $("#panereload").onclick = () => { pane.shown = ""; paneFrame(pane.cur); };
 $("#paneclose").onclick = () => { paneTell("close"); paneTake(null); };
 paneDiv.addEventListener("pointerdown", e => {

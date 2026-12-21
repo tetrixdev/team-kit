@@ -474,14 +474,14 @@ export const register: Register = (on) => {
       description:
         "Choose which conversation the team org chart page (a timeline of the team) shows in its drawer, next to " +
         "the timeline: 'lead' for the main conversation, 'call' for the voice call, a role ('builder', 'breaker', ...: " +
-        "its most recent helper), a helper's id or words from its task, 'settings' for the Settings panel (the person's choices for the lead), or 'close' to close the drawer. Starts the page " +
+        "its most recent helper), a helper's id or words from its task, 'settings' for the Settings panel (the person's choices for the lead), 'agents' for the Agents view (every type of agent, its instructions, the person's changes to them, and new agents), or 'close' to close the drawer. Starts the page " +
         'if it is not running and returns its link. Use when the person asks to see or look at an agent, a chat or the chart. ' +
         "view switches the page between the 'normal' timeline and the 'overview' of the whole day; given alone, the open " +
         'conversation stays as it is. Give agent, view or both.',
       inputSchema: {
         type: 'object',
         properties: {
-          agent: { type: 'string', description: "'lead', 'settings', 'close', a role, a helper id, or words from its task" },
+          agent: { type: 'string', description: "'lead', 'settings', 'agents', 'close', a role, a helper id, or words from its task" },
           view: { type: 'string', enum: ['normal', 'overview'], description: 'Which view of the timeline to show' },
         },
       },
