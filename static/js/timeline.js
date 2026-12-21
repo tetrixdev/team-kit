@@ -234,6 +234,12 @@ function resLines() {
   useBands(out);
   tl.resg = out; tl.resl = out.flatMap(g => g.lines);
 }
+// Seconds without a point before a source counts as not watched: well over its own check interval
+// (Claude usage is checked every 5 minutes, a machine every 30 s), and never under 3 minutes.
+function resGap(grp) {
+  const every = res?.sources?.find(s => s.name === grp.n)?.every || { machine: 30, claude: 300 }[tl.res?.[grp.n]?.kind] || 60;
+  return Math.max(180, 2.5 * every);
+}
 const RES_SW = 64, RES_MIN = 22, RES_GAP = 6;
 function resGeo(W) {  // strips' x (from the resources column's left) and widths; narrower when the columns are
   const gs = tl.resg || []; if (!gs.length) return { RW: 0, strips: [] };
@@ -443,14 +449,19 @@ function paint() {
     g.stroke();
     if (st.g.band) paintBand(g, st, X, t0, t1);  // usage.js: CPU or memory stacked by agent
     for (const l of st.g.lines) {
-      g.strokeStyle = l.ink; g.lineWidth = 1.5; g.beginPath(); let on = false, prev = null;
+      g.strokeStyle = l.ink; g.lineWidth = 1.5; g.beginPath();
+      const gap = resGap(st.g), now = Math.min(tl.end, Date.now() / 1000); let run = 0, prev = null;  // run: points in this unbroken stretch
+      const stop = () => { if (run === 1) { const x = X(prev[1][l.k]), y = Y(prev[0]); g.moveTo(x, y - 2); g.lineTo(x, y + 2); } run = 0; };  // a point alone: a short mark
       let j = 0, hiJ = l.pts.length; while (j < hiJ) { const m = (j + hiJ) >> 1; if (l.pts[m][0] < t0) j = m + 1; else hiJ = m; }
-      for (j = Math.max(0, j - 1); j < l.pts.length && (prev === null || prev <= t1); j++) {
+      for (j = Math.max(0, j - 1); j < l.pts.length && (prev === null || prev[0] <= t1); j++) {
         const p = l.pts[j], v = p[1][l.k];
-        if (v == null || (prev !== null && p[0] - prev > 180)) on = false;  // no line across a time nobody watched
-        prev = p[0]; if (v == null) continue;
-        on ? g.lineTo(X(v), Y(p[0])) : g.moveTo(X(v), Y(p[0])); on = true;
+        if (run && (v == null || p[0] - prev[0] > gap)) stop();  // no line across a time nobody watched
+        if (v == null) continue;
+        run++ ? g.lineTo(X(v), Y(p[0])) : g.moveTo(X(v), Y(p[0])); prev = p;
       }
+      // The next check is not due yet: the last value holds until now.
+      if (run && j === l.pts.length && now > prev[0] && now - prev[0] <= gap) { g.lineTo(X(prev[1][l.k]), Y(now)); run++; }
+      stop();
       g.stroke();
     }
   }
@@ -635,9 +646,11 @@ function detail() {
 }
 // The resources strip on hover: each line with its colour and value at that moment.
 function resPop(ev, t, grp, hot) {
-  const rows = grp.lines.map(l => {
+  const gap = resGap(grp), rows = grp.lines.map(l => {
     let lo = 0, hi = l.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l.pts[m][0] < t) lo = m + 1; else hi = m; }
-    const near = [l.pts[lo - 1], l.pts[lo]].filter(p => p && Math.abs(p[0] - t) < 120 && p[1][l.k] != null).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    // Inside the drawn line: the last known value. In a hole: only right at a point.
+    const has = p => p && p[1][l.k] != null, p = l.pts[lo - 1], q = l.pts[lo], tip = 3 / tl.S;
+    const near = has(p) && (q ? has(q) && q[0] - p[0] <= gap : t - p[0] <= gap) ? p : [p, q].filter(has).find(p => Math.abs(p[0] - t) <= tip);
     return fill("t-respop-row", { cls: "rrow", ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
   });
   const pop = $("#tlpop");
