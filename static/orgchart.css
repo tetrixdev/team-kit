@@ -78,7 +78,6 @@
   .msg.claude > .md { padding: 0 2px 0 24px; }
   .msg.voice > .md { font-size: 13px; }
   .msg.claude.voice > .md { margin: 0 10% 0 24px; padding: 6px 10px; border-radius: 4px 14px 14px 14px; background: color-mix(in srgb, var(--lead) 11%, transparent); border: 1px solid color-mix(in srgb, var(--lead) 30%, transparent); }
-  .msg.you.voice > .md { border-style: dashed; border-color: color-mix(in srgb, var(--you) 55%, transparent); }  /* dashed: said aloud, as the lines on the bars */
   .md p { margin: 0 0 .55em; } .md p:last-child { margin-bottom: 0; }
   .md h4 { margin: .7em 0 .3em; font-size: 13.5px; }
   .md ul, .md ol { margin: .2em 0 .6em; padding-left: 1.3em; } .md li { margin: .1em 0; }
