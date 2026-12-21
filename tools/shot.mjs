@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fast page screenshot over the DevTools protocol, waiting until the page is really drawn.
-// node tools/shot.mjs <url> <out.png> [--size 1270x1100] [--wait CSS] [--eval JS] [--quiet 400] [--timeout 30] [--full] [--keep]
+// node tools/shot.mjs <url> <out.png> [--size 1270x1100] [--wait CSS] [--eval JS] [--expect JS] [--quiet 400] [--timeout 30] [--full] [--keep]
+// --expect JS: evaluated after drawing; its value is printed, and a false/0/empty value exits 3.
 //
 // Why: `msedge --headless --screenshot --virtual-time-budget=N` never finishes on a page with an
 // open EventSource (the org chart's /api/events), so it runs until `timeout` kills the WSL side
@@ -21,7 +22,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a.startsWith('--')) opt[a.slice(2)] = argv[++i]
   else pos.push(a)
 }
-if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--quiet ms] [--timeout s] [--full] [--keep]'); process.exit(2) }
+if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--full] [--keep]'); process.exit(2) }
 const [url, out] = pos
 const [W, H] = opt.size.split('x').map(Number)
 const t0 = Date.now()
@@ -105,11 +106,18 @@ if (opt.wait) {
   }
   await settle()
 }
+let expect = ''
+if (opt.expect) {
+  const r = await send('Runtime.evaluate', { expression: opt.expect, awaitPromise: true, returnByValue: true }, s)
+  const v = r.exceptionDetails ? undefined : r.result.value
+  expect = ` expect=${JSON.stringify(v)}`
+  if (!v) process.exitCode = 3
+}
 const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!opt.full }, s)
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 await send('Target.closeTarget', { targetId })
 if (started && !opt.keep) { try { await send('Browser.close') } catch {} }
 ws.close()
 for (const e of errors) console.error('page error: ' + e)
-console.log(`${out} ${W}x${H} in ${((Date.now() - t0) / 1000).toFixed(1)}s${errors.length ? `, ${errors.length} page error(s)` : ''}`)
-process.exit(0)
+console.log(`${out} ${W}x${H} in ${((Date.now() - t0) / 1000).toFixed(1)}s${expect}${errors.length ? `, ${errors.length} page error(s)` : ''}`)
+process.exit(process.exitCode || 0)

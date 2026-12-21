@@ -1,0 +1,26 @@
+# tools: fast checks for working on team-kit
+
+| Command | What | Time |
+|---|---|---|
+| `tools/check.sh [plugin-dir] [--page]` | orgchart.py compiles, the page's script parses, `claude plugin validate`, and orgchart.py serving a frozen copy of a real session (every endpoint; helper and row counts match the log files). `--page` adds screenshots of chart and timeline and fails if the page throws or does not draw one card/row per agent. Exit 0 = pass. | 2 s, 7 s with `--page` |
+| `node tools/shot.mjs <url> <out.png> [--wait CSS] [--eval JS] [--expect JS] [--full] [--keep]` | Screenshot of any page with headless Chrome/Chromium/Edge (also Windows Edge from WSL), taken once the page has loaded its data. | 1.5-2.5 s (under 1 s with `--keep`) |
+| `tools/tui.sh start/send/wait/stop <name> ...` | Drive an interactive `claude` in tmux; `wait` returns as soon as claude is idle instead of a fixed `sleep 40`. | the answer's own time |
+
+Fixture for check.sh: `$TK_FIXTURE`, or made once at `${TMPDIR:-/tmp}/team-kit-fixture` from your local session with the most helpers. It never leaves your machine; delete it to refresh.
+
+## Notes
+
+- Do not use `msedge/chrome --headless --screenshot --virtual-time-budget=...` on the org chart: the page keeps an EventSource open, virtual time never runs out, and each try hangs until its timeout (1-2.7 min measured), leaving Edge running on Windows with its profile locked (the next try with that profile fails at once with exit 21). Plain `--screenshot` returns in 1 s but before the data arrives (blank chart). `shot.mjs` waits properly.
+- A live `claude -p --plugin-dir . "..."` test that starts one helper takes about 14 s. Run it in the foreground with a timeout (or let the background task notify you); a fixed `sleep 100` wastes the rest. `--model haiku` was not faster (16 s) and once changed the brief it was given, so keep the default for tests that check wording.
+- What check.sh does not cover: hooks/register.ts at run time (prompt composition, agent.spawn, tools). For that, one `claude -p --plugin-dir` run is still the check.
+
+## Tried (speed)
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Headless Edge with `--virtual-time-budget` | hangs until timeout: 100 s of 100 | no |
+| Headless Edge plain `--screenshot` | 0.8-1.6 s but chart blank (data not loaded) | no |
+| DevTools protocol from WSL to Windows Edge (shot.mjs) | 1.6-2.5 s cold, full page drawn | yes |
+| `claude -p --model haiku` for live tests | 15.9 s vs 13.6 s default; altered the given brief once | no |
+| check.sh vs known-good and 6 broken copies | good passes; python syntax, JS syntax, TS type, endpoint crash, page render crash all fail; agent frontmatter removed passes (validate itself only warns) and is listed as `warn` | yes |
+| tui.sh wait-until-idle instead of fixed sleeps | prompt answered in 2 s, /team-kit:setup first step in 28 s, vs 25-60 s fixed sleeps per step | yes |
