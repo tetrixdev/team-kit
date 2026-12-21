@@ -546,7 +546,7 @@ def log_events(path):
                     errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and b.get("is_error")]
                     # rows that start no work by themselves: a task notification, a slash command, the summary after a compaction
                     note = not results and ((e.get("origin") or {}).get("kind") == "task-notification" or bool(e.get("isCompactSummary"))
-                                            or any(QUIET_ROW.match(b.get("text") or "") for b in blocks if b.get("type") == "text"))
+                                            or all(QUIET_ROW.match(b.get("text") or "") for b in blocks if b.get("type") == "text"))
                     c["events"].append(("u", t, results, said, errs, note))
         c["events"].sort(key=lambda ev: ev[1])
         return c["events"]
