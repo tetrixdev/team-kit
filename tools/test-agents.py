@@ -4,7 +4,8 @@ Starts orgchart.py on a free port with a home folder, a project and a session of
 touched). Checks that `effective` is, character for character, what hooks/register.ts gives the lead or a new helper
 (both run on the same tweak files), that own agent files are made, changed, deleted and put back without losing a byte
 that was not meant to change, and that no path, link, other origin or missing token gets a write through."""
-import http.client, json, os, re, shutil, subprocess, sys, tempfile
+import http.client, json, os, re, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent.parent).resolve()
@@ -20,7 +21,7 @@ def need(ok, what):
 
 HOOK = r"""
 import { createInterface } from 'node:readline'
-import { statSync, readFileSync, existsSync } from 'node:fs'
+import { realpathSync, statSync, readFileSync, existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 const root = process.argv[2], on = {}
 const { register } = await import(pathToFileURL(root + '/hooks/register.ts'))
@@ -30,7 +31,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const $ = {
     plugin: { root }, session: { root: async () => cwd }, env: { get: async k => k === 'HOME' ? home : undefined }, ui: { toast() {}, log() {} },
     fs: {
-      stat: async p => { const s = statSync(p); return { kind: s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other', size: s.size } },
+      stat: async (p, o = {}) => { const s = statSync(p); return { kind: s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other', size: s.size, ...(o.resolve ? { realPath: realpathSync(p) } : {}) } },
       read: async (p, o = {}) => readFileSync(p).subarray(0, o.length ?? Infinity).toString('utf8'), exists: async p => existsSync(p) },
   }
   const got = role === 'lead'
@@ -52,8 +53,12 @@ other = "99999999-2222-3333-4444-555555555555"  # a session in the home folder: 
 (T / "hook.mjs").write_text(HOOK)
 # never the real nvidia-smi: with a home folder of its own, this server's guard doesn't see the others'
 fake = {"PATH": f"{root / 'tools' / 'fake'}:{os.environ['PATH']}", "TK_GPU_DIR": str(T / "gpu")}
-srv = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(20000 + os.getpid() % 9000)], stdout=subprocess.PIPE, stderr=open(T / "err", "w"), text=True,
-                       env={**os.environ, **fake, "HOME": str(home), "TEAM_CHART_PROJECTS": str(T / "projects")})
+def serve(port):
+    return subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(port)], stdout=subprocess.PIPE, stderr=open(T / "err", "a"), text=True,
+                            env={**os.environ, **fake, "HOME": str(home), "TEAM_CHART_PROJECTS": str(T / "projects")})
+
+
+srv, srv2 = serve(20000 + os.getpid() % 9000), serve(30000 + os.getpid() % 2000)
 hook = subprocess.Popen(["node", "--no-warnings", str(T / "hook.mjs"), str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
@@ -132,6 +137,14 @@ try:
             need(got == want, f"effective {role}, tweaks {str(a)[:40]!r} and {str(b)[:40]!r}: the hook gives {want[-90:]!r}, the page {got[-90:]!r}")
     need(changed > 150, f"only {changed} effective texts differ from the original")
     shutil.rmtree(P); shutil.rmtree(J)
+    # the project's folder is a link to the personal one: its text goes in once
+    P.mkdir(); J.symlink_to(P)
+    for role in ("lead", "builder"):
+        (P / f"{role}.md").write_text("only once")
+        hook.stdin.write(json.dumps({"home": str(home), "cwd": str(sub), "role": role, "original": originals[role]}) + "\n"); hook.stdin.flush()
+        want = json.loads(hook.stdout.readline())
+        need(want.count("only once") == 1 and want == find(role, "lead" if role == "lead" else "plugin")["effective"], f"a linked project folder, {role}: {want.count('only once')} times")
+    J.unlink(); shutil.rmtree(P)
 
     # ---- the tweak API: add, override, back to the original
     before = (root / "agents" / "builder.md").read_bytes()
@@ -144,6 +157,42 @@ try:
     need(a["tweaks"]["personal"]["mode"] == "replace" and a["tweaks"]["personal"]["body"] == "instead" and "takes precedence" not in a["original"] and a["original"] == originals["builder"], "a tweak that replaces")
     need(tweak("delete", base=r["hash"])["ok"] and find("builder", "plugin")["effective"] == originals["builder"], "back to the original")
     need((root / "agents" / "builder.md").read_bytes() == before, "the plugin's own file changed")
+
+    # many saves at once from one version, over two page servers: one is confirmed, and that one is there
+    def second(path, body):
+        c = http.client.HTTPConnection("127.0.0.1", port2, timeout=8)
+        c.request("POST", path, json.dumps(body), {"Content-Type": "application/json", "X-Team-Kit-Token": tok2})
+        return json.loads(c.getresponse().read())
+    line = srv2.stdout.readline()
+    port2 = int(re.search(r"127\.0\.0\.1:(\d+)", line)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port2, timeout=8)
+    c.request("GET", "/api/whoami", headers={"X-Team-Kit-Plugin": "1"})
+    tok2 = json.loads(c.getresponse().read())["token"]
+    act("create", "race", description="d", text="0")
+    race, tw, ha, hb = home / ".claude" / "agents" / "race.md", P / "breaker.md", find("race", "personal")["hash"], ""
+    with ThreadPoolExecutor(16) as ex:
+        for i in range(4):
+            for path, f, more in (("/api/agents", race, {"action": "save", "name": "race", "hash": ha}), ("/api/tweaks", tw, {"action": "write", "name": "breaker", "base": hb})):
+                bodies = [{"session": sid, "scope": "personal", **more, "text": f"{i} by {k}"} for k in range(16)]
+                got = list(ex.map(lambda kb: second(path, kb[1]) if kb[0] % 2 else json.loads(req("POST", path, kb[1])[1]), enumerate(bodies)))
+                won = [b["text"] for b, g in zip(bodies, got) if g["ok"]]
+                need(len(won) == 1 and f.read_text().strip().endswith(won[0]) and all(g.get("conflict") for g in got if not g["ok"]), f"{path}: {len(won)} of 16 saves at once confirmed")
+                h = next((g["hash"] for g in got if g["ok"]), "")
+                ha, hb = (h, hb) if f is race else (ha, h)
+    race.unlink(); tw.unlink()
+
+    # a removed change is kept, offered and put back
+    r = tweak("write", text="kept words")
+    (P / "builder.md").chmod(0o600)
+    r = tweak("delete", base=r["hash"], backup=True)
+    g = view()["removed"]
+    need(r["ok"] and len(g) == 1 and g[0]["backup"] == r["backup"] and (g[0]["kind"], g[0]["name"], g[0]["text"]) == ("tweak", "builder", "kept words") and abs(time.time() - g[0]["at"]) < 60, f"a removed change: {r} {g}")
+    for wrong in ("", "/etc/passwd", 5, r["backup"].replace("builder", "lead"), r["backup"].replace("personal", "project")):
+        need(tweak("write", text="x", restored=wrong)["ok"] is False and not (P / "builder.md").exists(), f"a change put back from {wrong!r}")
+    u = tweak("write", text="kept words", restored=r["backup"])
+    need(u["ok"] and (P / "builder.md").stat().st_mode & 0o777 == 0o600 and not view()["removed"], f"a change put back: {u}")
+    tweak("delete", base=u["hash"])
+    need(not view()["removed"], "a delete without backup is offered")
 
     # ---- own agents
     A = home / ".claude" / "agents"
@@ -204,6 +253,8 @@ try:
     need(u["ok"] and mine.read_bytes() == kept and mine.stat().st_mode & 0o777 == 0o600 and u["hash"] == find("mine", "personal")["hash"], f"restore: {u}")
     need(act("restore", "mine", backup=r["backup"]).get("conflict"), "restore over an agent")
 
+    need(not back.exists() and (back.parent / "put-back" / back.name).read_bytes() == kept, "the copy after a restore")
+
     # the project: the nearest agents folder up to the git root, and links
     r = act("create", "ours", "project", **new)
     need(r["ok"] and (sub / ".claude" / "agents" / "ours.md").is_file() and find("ours", "project")["editable"], f"create in the project: {r}")
@@ -244,7 +295,7 @@ try:
     need(not [f for f in files() if f.endswith(".tmp")], "a temporary file is left")
     need("Traceback" not in (T / "err").read_text(), f"the server failed: {(T / 'err').read_text()[-600:]}")
 finally:
-    for p in (srv, hook):
+    for p in (srv, srv2, hook):
         p.kill(); p.wait()
 
 print("\n".join(fails) if fails else f"{n} checks, the hook and the page agree on every text")

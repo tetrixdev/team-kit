@@ -210,7 +210,7 @@ document.addEventListener("click", async e => {
   let body;
   if (b.dataset.act === "delete") {
     if (!confirm(`Delete ${tweaks.scopes[scope].dir}/${name}.md?`)) return;
-    body = { scope, name, action: "delete", base: sc.dataset.hash };
+    body = { scope, name, action: "delete", base: sc.dataset.hash, backup: true };
   } else if (!text.trim()) { st.innerHTML = `<span class="bad">Empty: use Delete to remove the file.</span>`; return; }
   else body = { scope, name, action: "write", text, base: sc.dataset.hash };
   b.disabled = true;

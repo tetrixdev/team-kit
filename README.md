@@ -131,7 +131,7 @@ The org chart page's server lists every agent type with its instructions (`GET /
 
 - Adding to or overriding the lead or a role writes the files described in "Tweaking the prompts"; deleting that file brings the original back. The plugin's own files are never written. The lead's file also holds your Settings answers.
 - Your own agents are plain Claude Code agent files. Create, change or delete them here: a name has only lowercase letters, digits and hyphens (at most 40), a file at most 64 KB. A change rewrites only the lines that differ, so fields the page doesn't know stay as they are. A file that is a link, read-only or not UTF-8 is shown but not changed.
-- A deleted agent is kept in `~/.claude/team-kit/deleted-agents/`, and can be put back from there byte for byte.
+- A deleted agent, and a change of yours that you remove, is kept in `~/.claude/team-kit/deleted-agents/`. For a week the page offers an Undo for the last one of each agent, per scope, in any tab; after an Undo the copy moves to `put-back/` in that folder.
 - These files steer agents, so a write needs the page's own token and must come from the page itself: other sites, other local apps and a page in the side window are refused. A save names the version it read; if the file changed meanwhile, nothing is written and you get the present text.
 
 ## Install

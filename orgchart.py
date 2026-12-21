@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, stat, time, re, glob, select, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
+import contextlib, json, sys, os, stat, time, re, glob, select, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode, unquote
@@ -994,8 +994,109 @@ def put_file(f, data, old):
     return None
 
 
+WRITE_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def writing():
+    """One change at a time to the tweak and agent files, over all page servers of this person: from looking at the
+    hash to the rename, so of several saves from the same version only the first is taken. Gives False when
+    another one keeps it for too long. A computer that can't lock files has the lock inside this server only."""
+    with WRITE_LOCK:
+        fd, free = None, True
+        try:
+            import fcntl
+            f = HOME / ".cache" / "team-kit" / "agents.lock"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(f, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+            end = time.monotonic() + 5
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        free = False
+                        break
+                    time.sleep(0.01)
+        except (ImportError, OSError):
+            pass
+        try:
+            yield free
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+
+# What the page removes is kept here first, own agents and tweak files alike, until it is put back (then it goes to
+# put-back/ inside). A name says when, which scope and which folder (a hash), so it only goes back where it was.
+AGENT_BIN = HOME / ".claude" / "team-kit" / "deleted-agents"  # not in ~/.cache, which may be cleared
+BACKUP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?-(personal|project)-([0-9a-f]{16})-([^/\\\0]+\.md)")
+
+
+def backup_make(f, scope, raw):
+    """Keeps a copy of f, about to be removed. Returns (its path, None) or (None, what went wrong)."""
+    stem = f"{scope}-{digest(os.fsencode(f.parent))}-{f.name}"
+    stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
+    while os.path.lexists(kept := AGENT_BIN / f"{stamp}{f'-{n}' if n else ''}-{stem}"):
+        n += 1
+    err = put_file(kept, raw, False)
+    if err:
+        return None, f"not removed, because the backup failed: {err}"
+    try:
+        kept.chmod(f.stat().st_mode & 0o777)
+    except OSError:
+        pass
+    return kept, None
+
+
+def backup_find(ref, scope):
+    """(the kept file, its name's parts) for what the page calls it, or (None, None)."""
+    m = BACKUP.fullmatch((ref or "").rpartition("/")[2]) if isinstance(ref, str) else None
+    return (AGENT_BIN / m[0], m) if m and m[3] == scope and ref == home_short(AGENT_BIN / m[0]) else (None, None)
+
+
+def backup_used(kept):
+    try:
+        (AGENT_BIN / "put-back").mkdir(exist_ok=True)
+        kept.rename(AGENT_BIN / "put-back" / kept.name)
+    except OSError:
+        pass  # it is offered once more
+
+
+def removed_view(sid):
+    """The last thing removed per agent and scope that this session can put back, newest first."""
+    places = {(s, digest(os.fsencode(d))): ("tweak", d) for s, d in tweak_dirs(sid).items()}
+    places.update({(s, digest(os.fsencode(d))): ("own", d) for s, ds in agent_scopes(sid).items() for d in ds})
+    out, seen, names = [], set(), tweak_names()
+    found = [m for f in AGENT_BIN.glob("*.md") if (m := BACKUP.fullmatch(f.name))]
+    for m in sorted(found, key=lambda m: (m[1], int(m[2] or 0)), reverse=True):
+        kind, d = places.get((m[3], m[4]), (None, None))
+        if not kind or (m[4], m[5]) in seen:
+            continue
+        seen.add((m[4], m[5]))
+        kept, name = AGENT_BIN / m[0], m[5][:-3]
+        try:
+            if kind == "own":
+                a = agent_file(kept, "backup")
+                if not a:
+                    continue
+                name = a["name"]
+            elif name not in names:
+                continue
+            raw = kept.read_bytes()
+            if os.path.exists(d / m[5]) and (d / m[5]).read_bytes() == raw:
+                continue  # it is there again
+            at = time.mktime(time.strptime(m[1], "%Y%m%d-%H%M%S"))
+        except (OSError, ValueError, OverflowError):
+            continue
+        out.append({"kind": kind, "scope": m[3], "name": name, "backup": home_short(kept), "text": raw.decode("utf-8", "replace"), "at": at})
+    return out
+
+
 def tweak_write(sid, body):
-    """One change: write or delete <name>.md in one scope's folder."""
+    """One change: write or delete <name>.md in one scope's folder. backup: keep the text that is there now first.
+    restored: this text puts that backup back. The caller holds writing()."""
     scope, name, action = body.get("scope"), body.get("name"), body.get("action")
     dirs = tweak_dirs(sid)
     if scope not in dirs:
@@ -1013,12 +1114,27 @@ def tweak_write(sid, body):
         return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True, "current": tweak_view(f)}
     if old and old["why"]:
         return {"ok": False, "error": old["why"]}
-    if action == "delete":
-        if old:
-            f.unlink()
-        return {"ok": True, "path": str(f), "deleted": True}
-    if action != "write":
+    if action not in ("write", "delete"):
         return {"ok": False, "error": "unknown action"}
+
+    def keep():
+        kept, err = backup_make(f, scope, old["text"].encode("utf-8")) if old and body.get("backup") else (None, None)
+        return {"backup": home_short(kept)} if kept else {}, err
+    if action == "delete":
+        more, err = keep()
+        if err:
+            return {"ok": False, "error": err}
+        try:
+            if old:
+                f.unlink()
+        except OSError as e:
+            return {"ok": False, "error": f"could not delete: {e.strerror}"}
+        return {"ok": True, "path": str(f), "deleted": True, **more}
+    kept = None
+    if body.get("restored") is not None:
+        kept, m = backup_find(body["restored"], scope)
+        if not kept or m[4] != digest(os.fsencode(d)) or m[5] != f.name or not kept.is_file():
+            return {"ok": False, "error": "the backup is gone, or is not of this file"}
     text = body.get("text")
     if not isinstance(text, str):
         return {"ok": False, "error": "text must be a string"}
@@ -1028,10 +1144,18 @@ def tweak_write(sid, body):
         return {"ok": False, "error": "the text holds half an emoji, which can't be stored: take it out and save again"}
     if len(data) > TWEAK_MAX:
         return {"ok": False, "error": f"too big: {len(data)} bytes, the most is {TWEAK_MAX} (20 KB)"}
-    err = put_file(f, data, bool(old))
+    more, err = keep()
+    err = err or put_file(f, data, bool(old))
     if err:
         return {"ok": False, "error": err}
-    return {"ok": True, "path": str(f), "size": len(data), "hash": digest(data)}
+    if kept:
+        try:
+            if not old:
+                f.chmod(kept.stat().st_mode & 0o777)
+        except OSError:
+            pass
+        backup_used(kept)
+    return {"ok": True, "path": str(f), "size": len(data), "hash": digest(data), **more}
 
 
 # ---- Agent types: the lead, the plugin's roles, and the person's own agent files (README, "Agent types") ----
@@ -1249,11 +1373,7 @@ def agents_view(sid):
     for scope, ds in agent_scopes(sid).items():
         scopes[scope] = {"dir": home_short(dirs[scope]) if scope in dirs else None, "agentsDir": home_short(ds[0]), "why": agent_outside(ds[0], scope)}
         agents += [agent_view(a, scope) for _, a in sorted(agent_files(sid, scope).items())]
-    return {"agents": agents, "scopes": scopes, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "root": str(HERE)}
-
-
-AGENT_LOCK = threading.Lock()
-AGENT_BIN = HOME / ".claude" / "team-kit" / "deleted-agents"  # not in ~/.cache, which may be cleared
+    return {"agents": agents, "scopes": scopes, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "root": str(HERE), "removed": removed_view(sid)}
 
 
 def yaml_text(v):
@@ -1283,7 +1403,7 @@ def agent_compose(old, fields, text):
 
 def agent_write(sid, body):
     """One change to an own agent file: create, save, delete, or restore a deleted one. The page names a scope and an
-    agent; the file is looked up here, never taken from the page."""
+    agent; the file is looked up here, never taken from the page. The caller holds writing()."""
     no = lambda why, **more: {"ok": False, "error": why, **more}
     scope, name, action = body.get("scope"), body.get("name"), body.get("action")
     dirs = agent_scopes(sid).get(scope) if isinstance(scope, str) else None
@@ -1299,76 +1419,71 @@ def agent_write(sid, body):
     text = body["text"].replace("\r\n", "\n").replace("\r", "\n").strip() if body.get("text") is not None else None
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "".join(fields.values())) or re.search(r"\n", fields.get("model", "") + fields.get("tools", "")):
         return no("the description, model or tools hold a character that can't be stored")
-    with AGENT_LOCK:
-        old = agent_files(sid, scope).get(name)
-        now = lambda: agent_view(old, scope) if old else None
-        if action in ("create", "restore"):
-            if old:
-                return no("there is already an agent of that name", conflict=True, current=now())
-            f, data, mode = dirs[0] / f"{name}.md", None, None
-            if action == "restore":
-                m = re.fullmatch(r"\d{8}-\d{6}(?:-\d+)?-(personal|project)-([0-9a-f]{16})-([^/\\\0]+\.md)", (body.get("backup") or "").rpartition("/")[2])
-                kept = AGENT_BIN / m[0] if m else None
-                d = next((d for d in dirs if m and digest(os.fsencode(d)) == m[2]), None)
-                if not m or m[1] != scope or body["backup"] != home_short(kept):
-                    return no("that is not a backup of this agent")
-                if not d:
-                    return no("that agent was deleted from another folder; the file is still at " + home_short(kept))
-                a = agent_file(kept, "backup")
-                if not a or a["why"] or a["name"] != name:
-                    return no("the backup is gone, or is not of this agent")
-                f, data, mode = d / m[3], a["raw"], kept.stat().st_mode & 0o777
-            elif not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
-                return no("a name has only lowercase letters, digits and hyphens, at most 40, and starts with a letter or digit")
-            elif name in tweak_names():
-                return no("that is the name of one of team-kit's own agents; add to it or override it instead")
-            elif not fields.get("description") or not text:
-                return no("an agent needs a description (it tells Claude when to use it) and instructions")
-            if agent_outside(f.parent, scope):
-                return no(agent_outside(f.parent, scope))
-            if os.path.lexists(f):
-                return no("there is already a file of that name", conflict=True, current=None)
-        else:
-            if not old or (body.get("hash") or "") != digest(old["raw"]):
-                return no("the file changed since the page read it; reload and try again" if old else "that agent is not there any more",
-                          conflict=True, current=now())
-            if old["why"]:
-                return no(old["why"])
-            f, data, mode = old["file"], None, None
-        if action == "delete":
-            stem = f"{scope}-{digest(os.fsencode(f.parent))}-{f.name}"
-            stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
-            while os.path.lexists(kept := AGENT_BIN / f"{stamp}{f'-{n}' if n else ''}-{stem}"):
-                n += 1
-            err = put_file(kept, old["raw"], False)
-            if err:
-                return no(f"not deleted, because the backup failed: {err}")
-            try:
-                kept.chmod(f.stat().st_mode & 0o777)
-                f.unlink()
-            except OSError as e:
-                return no(f"could not delete: {e.strerror}")
-            return {"ok": True, "deleted": True, "path": home_short(f), "backup": home_short(kept)}
-        if data is None:
-            if old and (fields.get("description") == "" or text == ""):
-                return no("an agent needs a description and instructions")
-            if action == "create":
-                fields = {"name": name, **fields}
-            try:
-                data = agent_compose(old and old["parts"], fields, text).encode("utf-8")
-            except UnicodeEncodeError:
-                return no("the text holds half an emoji, which can't be stored: take it out and save again")
-            if len(data) > AGENT_MAX:
-                return no(f"too big: {len(data)} bytes, the most is {AGENT_MAX} ({AGENT_MAX // 1024} KB)")
-            made = agent_split(data.decode())
-            if not made or any(made[2].get(k, ("",))[0] != v for k, v in {"name": name, **fields}.items()):
-                return no("this frontmatter can't be changed safely here; edit the file itself")
-        err = put_file(f, data, bool(old)) if not old or data != old["raw"] else None
+    old = agent_files(sid, scope).get(name)
+    now = lambda: agent_view(old, scope) if old else None
+    if action in ("create", "restore"):
+        if old:
+            return no("there is already an agent of that name", conflict=True, current=now())
+        f, data, mode = dirs[0] / f"{name}.md", None, None
+        if action == "restore":
+            kept, m = backup_find(body.get("backup"), scope)
+            d = next((d for d in dirs if m and digest(os.fsencode(d)) == m[4]), None)
+            if not m:
+                return no("that is not a backup of this agent")
+            if not d:
+                return no("that agent was deleted from another folder; the file is still at " + home_short(kept))
+            a = agent_file(kept, "backup")
+            if not a or a["why"] or a["name"] != name:
+                return no("the backup is gone, or is not of this agent")
+            f, data, mode = d / m[5], a["raw"], kept.stat().st_mode & 0o777
+        elif not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+            return no("a name has only lowercase letters, digits and hyphens, at most 40, and starts with a letter or digit")
+        elif name in tweak_names():
+            return no("that is the name of one of team-kit's own agents; add to it or override it instead")
+        elif not fields.get("description") or not text:
+            return no("an agent needs a description (it tells Claude when to use it) and instructions")
+        if agent_outside(f.parent, scope):
+            return no(agent_outside(f.parent, scope))
+        if os.path.lexists(f):
+            return no("there is already a file of that name", conflict=True, current=None)
+    else:
+        if not old or (body.get("hash") or "") != digest(old["raw"]):
+            return no("the file changed since the page read it; reload and try again" if old else "that agent is not there any more",
+                      conflict=True, current=now())
+        if old["why"]:
+            return no(old["why"])
+        f, data, mode = old["file"], None, None
+    if action == "delete":
+        kept, err = backup_make(f, scope, old["raw"])
         if err:
             return no(err)
-        if mode is not None:
-            f.chmod(mode)
-        return {"ok": True, "path": home_short(f), "hash": digest(data)}
+        try:
+            f.unlink()
+        except OSError as e:
+            return no(f"could not delete: {e.strerror}")
+        return {"ok": True, "deleted": True, "path": home_short(f), "backup": home_short(kept)}
+    if data is None:
+        if old and (fields.get("description") == "" or text == ""):
+            return no("an agent needs a description and instructions")
+        if action == "create":
+            fields = {"name": name, **fields}
+        try:
+            data = agent_compose(old and old["parts"], fields, text).encode("utf-8")
+        except UnicodeEncodeError:
+            return no("the text holds half an emoji, which can't be stored: take it out and save again")
+        if len(data) > AGENT_MAX:
+            return no(f"too big: {len(data)} bytes, the most is {AGENT_MAX} ({AGENT_MAX // 1024} KB)")
+        made = agent_split(data.decode())
+        if not made or any(made[2].get(k, ("",))[0] != v for k, v in {"name": name, **fields}.items()):
+            return no("this frontmatter can't be changed safely here; edit the file itself")
+    err = put_file(f, data, bool(old)) if not old or data != old["raw"] else None
+    if err:
+        return no(err)
+    if mode is not None:
+        f.chmod(mode)
+    if action == "restore":
+        backup_used(kept)
+    return {"ok": True, "path": home_short(f), "hash": digest(data)}
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -4736,7 +4851,8 @@ class H(BaseHTTPRequestHandler):
                     raise ValueError
             except ValueError:
                 return self.send({"ok": False, "error": "bad request"})
-            answer = write(body.get("session") or DEFAULT, body)
+            with writing() as free:
+                answer = write(body.get("session") or DEFAULT, body) if free else {"ok": False, "error": "another org chart server is saving; try again"}
             return self.send(answer, status=409 if answer.get("conflict") else 200)
         if u.path == "/api/net":  # the network maximum: Settings, and the measure_network tool
             if not self.token_ok():

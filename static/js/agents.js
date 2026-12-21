@@ -2,11 +2,11 @@
 // the person's changes to them, and new agents. It stands in the timeline's place, as a window at full width
 // does (paneLayout in pane.js); the chat stays.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
-// What the person is typing (drafts), what is open and the last thing removed are kept in this tab's
-// sessionStorage, per session, so a reload of the page loses nothing.
+// What the person is typing (drafts) and what is open are kept in this tab's sessionStorage, per session, so a
+// reload of the page loses nothing. What was removed is kept by the server, so any tab can put it back.
 const agBox = $("#agents"), agList = $("#aglist"), agDet = $("#agdetail");
-const AG0 = () => ({ open: false, sel: null, tab: "now", edit: null, drafts: {}, undo: null });
-const ag = { ...AG0(), sid: null, data: null, seen: "", error: "", say: "", bad: "", ask: false, busy: false };
+const AG0 = () => ({ open: false, sel: null, tab: "now", edit: null, drafts: {} });
+const ag = { ...AG0(), sid: null, data: null, seen: "", error: "", say: "", bad: "", ask: false, busy: false, failed: {} };
 const agStore = () => "teamKitAgents:" + ag.sid;
 function agKeep() {
   if (!ag.sid) return;
@@ -111,8 +111,7 @@ function agCard(a) {
 }
 function agDrawList() {
   agBox.classList.toggle("one", !!ag.sel); $("#agall").hidden = !ag.sel;
-  const u = ag.undo; $("#agundo").hidden = !u;
-  if (u) $("#agundo").innerHTML = `<span>${esc(u.what)}</span><button class="btn" type="button" data-do="undo">Undo</button><button class="btn" type="button" data-do="undone" aria-label="Hide this line">OK</button>${u.error ? `<span class="bad">${esc(u.error)}</span>` : ""}`;
+  agDrawGone();
   if (!ag.data) { agList.innerHTML = `<div class="${ag.error ? "errbox" : "muted"}">${esc(ag.error || "loading…")}</div>`; return; }
   const f = agList.contains(document.activeElement) ? document.activeElement.dataset.ag : null, all = ag.data.agents, own = all.filter(a => !agTeam(a));
   agList.innerHTML = `<div class="aglead">${all.filter(a => a.source === "lead").map(agCard).join("")}</div>
@@ -120,6 +119,17 @@ function agDrawList() {
     <section class="aggroup"><h3>Your own agents <span class="muted">the lead can start these too</span></h3><div class="agcards">${own.map(agCard).join("")}
       <button type="button" class="agcard new" data-ag="new" ${ag.sel === "new" ? 'aria-current="true"' : ""}><span class="tile">${fi("2b")}</span><span class="agtx"><b>New agent</b><span class="agds">Write a helper of your own.</span>${ag.drafts.new && agDirty(ag.drafts.new) ? `<span class="agmark un">Not saved yet</span>` : ""}</span></button></div></section>`;
   if (f) agFocus(`[data-ag="${CSS.escape(f)}"]`);
+}
+// What was removed, one line per agent and scope, until it is put back or the person hides the line; for a week.
+const AG_HIDE = "teamKitAgentsHidden", agHidden = () => { try { return JSON.parse(localStorage.getItem(AG_HIDE)) || []; } catch { return []; } };
+const agGone = () => { const hid = agHidden(); return (ag.data?.removed || []).filter(u => ag.failed[u.backup] || !hid.includes(u.backup) && Date.now() / 1000 - u.at < 7 * 86400); };
+function agDrawGone() {
+  const box = $("#agundo"), us = agGone(), at = box.contains(document.activeElement) ? document.activeElement : null; box.hidden = !us.length;
+  const html = us.map(u => { const who = u.name === "lead" && u.kind === "tweak" ? "Lead" : agCap(short(u.name)), bad = ag.failed[u.backup], key = `data-backup="${esc(u.backup)}"`;
+    return `<div class="agun"><span>${esc(who)}${u.kind === "own" ? " is deleted" : ": your change is removed"} (${AG_WHERE[u.scope].toLowerCase()}).</span><button class="btn" type="button" data-do="undo" ${key}>Undo</button><button class="btn" type="button" data-do="undone" ${key} aria-label="Hide this line">OK</button>${bad ? `<span class="bad" role="alert">Not put back: ${esc(bad)}. This is the text, to copy:</span><div class="preview" tabindex="0">${esc(u.text)}</div>` : ""}</div>`; }).join("");
+  if (box.dataset.html === html) return;  // a text being selected stays selected
+  box.dataset.html = html; box.innerHTML = html;
+  if (at) box.querySelector(`[data-do="${at.dataset.do}"][data-backup="${CSS.escape(at.dataset.backup || "")}"]`)?.focus();
 }
 const agDrawAll = () => { agDrawList(); agDraw(); };
 
@@ -219,7 +229,7 @@ function agOwnForm(a, d) {
 // The saved text as it is now, when it is not the one this draft began from.
 function agNow(d) {
   const a = agBy(d.id); if (d.key === "new") return null;
-  if (d.own) return !a ? (d.hash = "", null) : a.hash !== d.hash ? { hash: a.hash, text: a.original } : null;
+  if (d.own) return !a ? d.hash ? { gone: true, hash: "gone", back: ag.data.removed.find(u => u.kind === "own" && u.scope === d.scope && u.name === d.name) } : null : a.hash !== d.hash ? { hash: a.hash, text: a.original } : null;
   const T = a?.tweaks[d.scope]; if (!T) { d.base = ""; return null; }  // the file is gone: saving makes it again
   return T.hash !== d.base ? { hash: T.hash, text: agText(T), T } : null;
 }
@@ -227,7 +237,9 @@ function agConf() {
   const box = $("#agconf"), d = ag.drafts[ag.edit]; if (!box || !d) return;
   const c = agNow(d), was = box.dataset.at || ""; if ((c?.hash || "") === was) return;
   box.dataset.at = c?.hash || "";
-  box.innerHTML = c ? `<div class="warnbox" role="alert"><b>The saved text was changed elsewhere since you began.</b> Nothing is overwritten: yours is below, this is the saved one now:
+  box.innerHTML = c?.gone ? `<div class="warnbox" role="alert"><b>This agent was deleted elsewhere since you began.</b> Your text is still here. ${c.back
+    ? `Put the agent back with all its settings, and then save your text in it?<div class="row"><button class="btn" type="button" data-do="revive">Put it back with my text</button></div>`
+    : `There is no backup of it. Saving makes a new agent with only what you see here: other settings it had, such as its tools or permissions, are lost.<div class="row"><button class="btn" type="button" data-do="anew">Make it anew from this</button></div>`}</div>` : c ? `<div class="warnbox" role="alert"><b>The saved text was changed elsewhere since you began.</b> Nothing is overwritten: yours is below, this is the saved one now:
     <div class="preview">${esc(c.text) || "(empty)"}</div><div class="row"><button class="btn" type="button" data-do="mine">Save mine instead of it</button><button class="btn" type="button" data-do="both">Put mine under it, then I'll look</button></div></div>` : "";
   agCount();
 }
@@ -287,33 +299,56 @@ function agAsk(a) {
     <div class="row"><button class="btn danger" type="button" data-do="remove">Remove it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
 }
 async function agRemove(b) {
-  const a = agBy(ag.sel), id = sid, items = [], name = agCap(agName(a)); let bad = ""; if (ag.busy) return;
+  const a = agBy(ag.sel), id = sid, items = []; let bad = ""; if (ag.busy) return;
   const picks = agTeam(a) ? [...agDet.querySelectorAll("[data-gone]:checked")].map(x => ({ s: x.dataset.gone, hash: x.dataset.hash })) : [];
   if (agTeam(a) && !picks.length) { $("#agbad").innerHTML = `<div class="errbox">Tick what should go.</div>`; return; }
   ag.busy = true;
   if (!agTeam(a)) {
     const r = await saveTweak({ action: "delete", scope: a.source, name: a.name, hash: b.dataset.hash }, "/api/agents");
-    if (r.ok) items.push({ own: true, scope: a.source, name: a.name, backup: r.backup }); else bad = r.error;
+    if (r.ok) items.push(r.backup); else bad = r.error;
   } else for (const { s, hash } of picks) {
-    const T = a.tweaks[s], { keep } = agParts(a, T), r = await saveTweak({ scope: s, name: agFile(a), base: hash, ...(T.link || keep ? { action: "write", text: keep } : { action: "delete" }) });  // a link stays: the file it stands for is emptied
-    if (r.ok) items.push({ scope: s, name: agFile(a), text: T.text, base: r.deleted ? "" : r.hash }); else bad = r.error;
+    const T = a.tweaks[s], { keep } = agParts(a, T), r = await saveTweak({ scope: s, name: agFile(a), base: hash, backup: true, ...(T.link || keep ? { action: "write", text: keep } : { action: "delete" }) });  // a link stays: the file it stands for is emptied
+    if (r.ok) items.push(r.backup); else bad = r.error;
   }
   ag.busy = false; if (id !== sid) return;
-  if (items.length) ag.undo = { what: items[0].own ? `${name} is deleted.` : `${name}: ${items.length > 1 ? "your changes are" : "your change is"} removed.`, items, back: agId(a) };
-  ag.ask = false; ag.bad = bad ? `Not removed: ${bad}.` : ""; if (items[0]?.own) { ag.sel = null; delete ag.drafts[agId(a) + "|own"]; }
-  ag.seen = ""; await agLoad(); agDrawAll(); agKeep(); agFocus('[data-do="undo"]');
+  ag.ask = false; ag.bad = bad ? `Not removed: ${bad}.` : ""; if (items.length && !agTeam(a)) { ag.sel = null; delete ag.drafts[agId(a) + "|own"]; }
+  ag.seen = ""; await agLoad(); agDrawAll(); agKeep(); agFocus(`[data-do="undo"][data-backup="${CSS.escape(items[0] || "")}"]`);
 }
-async function agUndo() {
-  const u = ag.undo, id = sid; if (!u || ag.busy) return;
-  ag.busy = true; u.error = "";
-  while (u.items.length) {
-    const { own, scope, name, backup, text, base } = u.items[0], r = own ? await saveTweak({ action: "restore", scope, name, backup }, "/api/agents") : await saveTweak({ action: "write", scope, name, text, base });
-    if (!r.ok) { u.error = `Not put back: ${r.error}.`; break; }
-    u.items.shift();
+// The whole file that puts a removed text back beside what is there now, or null when the person has written something
+// else there since. The lead's Settings answers are always the present ones, also when that is none.
+function agMerge(a, was, T) {
+  const now = T ? agParts(a, T) : { keep: "", mine: "" }, old = agParts(a, { text: was });
+  if (now.mine || T && agHead(T.text)) return null;
+  const lines = t => t.split(/\r?\n/).filter(Boolean).join("\n");
+  if (lines(old.keep) === lines(now.keep)) return was;  // to the byte as it was
+  const nl = /\r\n/.test(was) ? "\r\n" : "\n", head = agHead(was);
+  const own = head + (was.slice(head.length).match(/[^\n]*\n|[^\n]+$/g) || []).filter(l => !QUESTIONS.some(Q => isAnswer(Q, l))).join("");
+  return own + (own && !own.endsWith("\n") && now.keep ? nl : "") + lines(now.keep).split("\n").map(l => l && l + nl).join("");
+}
+async function agUndo(backup) {
+  const id = sid; if (ag.busy) return;
+  ag.busy = true; delete ag.failed[backup]; await agLoad();  // what is there now
+  const u = id === sid && ag.data?.removed.find(x => x.backup === backup); let r = { ok: false, error: "it is not in the backups any more" };
+  if (u?.kind === "own") r = await saveTweak({ action: "restore", scope: u.scope, name: u.name, backup }, "/api/agents");
+  else if (u) {
+    const a = ag.data.agents.find(x => agTeam(x) && agFile(x) === u.name), T = a.tweaks[u.scope], text = agMerge(a, u.text, T);
+    r = text === null ? { ok: false, error: "you have written something else there since" } : await saveTweak({ action: "write", scope: u.scope, name: u.name, text, base: T?.hash || "", restored: backup });
   }
   ag.busy = false; if (id !== sid) return;
-  if (!u.items.length) { ag.undo = null; ag.seen = ""; await agLoad(); if (!ag.edit) { agPick(u.back); ag.say = "Put back as it was."; agDraw(); agFocus("#agname"); } }
-  agDrawList(); agKeep();
+  if (!r.ok) ag.failed[backup] = r.error;
+  ag.seen = ""; await agLoad();
+  if (r.ok && !ag.edit) { agPick(u.kind === "own" ? `${u.scope}/${u.name}` : u.name === "lead" ? "lead/lead" : `plugin/team-kit:${u.name}`); ag.say = "Put back."; agDraw(); agFocus("#agname"); }
+  agDrawList(); agCount(); agKeep();
+}
+// The agent this draft is of was deleted: back with every field it had, then the draft on top of it.
+async function agRevive(d) {
+  const back = agNow(d)?.back, id = sid; if (!back || ag.busy) return;
+  ag.busy = true; agCount();
+  const r = await saveTweak({ action: "restore", scope: d.scope, name: d.name, backup: back.backup }, "/api/agents");
+  ag.busy = false; if (id !== sid) return;
+  await agLoad(); agConf(); agCount();
+  if (!r.ok && !r.conflict) $("#agbad").innerHTML = `<div class="errbox">Not put back: ${esc(r.error)}. Your text is still here.</div>`;
+  else if (!agNow(d)) await agSave();  // changed before it was deleted: both texts are shown instead
 }
 agBox.addEventListener("click", e => {
   const go = e.target.closest("[data-edit]"), b = e.target.closest("[data-do]"), d = ag.drafts[ag.edit], a = agBy(ag.sel);
@@ -326,7 +361,8 @@ agBox.addEventListener("click", e => {
     own: () => agEdit(agOwnDraft(a).key),
     ask: () => { ag.ask = true; ag.say = ag.bad = ""; agDraw(); agFocus('[data-do="keep"]'); },
     keep: () => { ag.ask = false; agDraw(); agFocus('[data-do="ask"]'); },
-    save: agSave, remove: () => agRemove(b), undo: agUndo, undone: () => { ag.undo = null; agDrawList(); agKeep(); },
+    save: agSave, remove: () => agRemove(b), undo: () => agUndo(b.dataset.backup), revive: () => agRevive(d), anew: () => { d.hash = ""; agConf(); agSave(); },
+    undone: () => { delete ag.failed[b.dataset.backup]; try { localStorage.setItem(AG_HIDE, JSON.stringify([...agHidden(), b.dataset.backup].slice(-200))); } catch {} agDrawGone(); },
     drop: () => {
       if (agDirty(d) && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Throw my text away"; b.classList.add("danger"); return; }
       delete ag.drafts[d.key]; ag.edit = null; if (ag.sel === "new") { agPick(null); return agFocus('[data-ag="new"]'); } agDrawAll(); agKeep(); agFocus("#agname");

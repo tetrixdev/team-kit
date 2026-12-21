@@ -173,7 +173,9 @@ async function tweakDirs($: Engine): Promise<{ dir: string; label: string }[]> {
   const dirs: { dir: string; label: string }[] = []
   if (home) dirs.push({ dir: `${home}/.claude/team-kit`, label: 'personal, ~/.claude/team-kit' })
   const project = await projectTweakDir($, home)
-  if (project && !dirs.some((d) => d.dir === project)) dirs.push({ dir: project, label: `this project, ${project}` })
+  // A link to the personal folder is that folder: its text goes in once.
+  const real = async (p: string) => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath ?? p
+  if (project && !(home && await real(project) === await real(`${home}/.claude/team-kit`))) dirs.push({ dir: project, label: `this project, ${project}` })
   return dirs
 }
 

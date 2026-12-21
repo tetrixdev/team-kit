@@ -398,8 +398,8 @@
   #agentsbtn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); }
   #agentsbtn .fi { color: var(--muted); } #agentsbtn[aria-pressed="true"] .fi { color: inherit; }
   #agsub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  #agundo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px; font-size: 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--work) 9%, var(--card)); flex: none; }
-  #agundo[hidden] { display: none; } #agundo .btn { padding: 3px 10px; } #agents .bad { color: var(--bad); }
+  #agundo { max-height: 45%; overflow: auto; padding: 3px 14px; font-size: 13px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--work) 9%, var(--card)); flex: none; }
+  #agundo[hidden] { display: none; } .agun { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; } .agun .preview { flex: 1 0 100%; } #agundo .btn { padding: 3px 10px; } #agents .bad { color: var(--bad); }
   #agbody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   #aglist, #agdetail { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
   #aglist { padding: 22px 24px 40px; } #aglist > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
