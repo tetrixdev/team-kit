@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, stat, time, re, glob, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
+import json, sys, os, stat, time, re, glob, select, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode, unquote
@@ -1098,6 +1098,20 @@ echo "@mem"; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null || { 
 echo "@disk"; df -Pk / 2>/dev/null | tail -1
 echo "@gpu"
 gpu_read machine
+echo "@act"  # counters since boot of the real disks and network cards (those with hardware behind them)
+v=; { read -r v < /proc/sys/kernel/osrelease; } 2>/dev/null
+case "$v" in *[Mm]icrosoft*) ;; *) if [ -r /proc/uptime ]; then
+  read -r up v < /proc/uptime; echo "clock $up"
+  for d in /sys/block/*/device; do
+    b=${d%/device}; case "${b##*/}" in sr*|fd*|zram*|"*") continue;; esac
+    { read -r v < "$b/stat"; } 2>/dev/null && echo "disk ${b##*/} $v"
+  done
+  for d in /sys/class/net/*/device; do
+    [ -e "$d" ] || continue; n=${d%/device}; s=; i=; o=
+    { read -r s < "$n/speed"; read -r i < "$n/statistics/rx_bytes"; read -r o < "$n/statistics/tx_bytes"; } 2>/dev/null
+    echo "net ${n##*/} $i $o ${s:-0}"
+  done
+fi;; esac
 echo "@end"
 """
 
@@ -1155,7 +1169,192 @@ def parse_machine(out):
             d["gpus"].append(g)
         elif line.strip():
             d["gpuError"] = line.strip()[:200]
+    d["act"] = linux_act(sec.get("act") or [])  # raw counters with device names: check_machine takes them out
     return d
+
+
+# ---- Disk and network activity: counters since boot, two checks apart, so a value is the average over
+# the whole time between them. One form for all sources: {"clock": s, "disks": {id: (busy s, bytes
+# read, bytes written)}, "nets": {id: (bytes in, bytes out, link in Mbit/s or None)}}. The ids are
+# device names; only activity()'s totals go on to the page. macOS has no busy time to read: none.
+
+def linux_act(lines):
+    out = {"clock": None, "disks": {}, "nets": {}}
+    for line in lines:
+        p = line.split()
+        try:
+            if p[0] == "clock":
+                out["clock"] = float(p[1])
+            elif p[0] == "disk":  # /sys/block/*/stat: sectors of 512 bytes, field 10 = ms with work in hand
+                out["disks"][p[1]] = (int(p[11]) / 1000, int(p[4]) * 512, int(p[8]) * 512)
+            elif p[0] == "net":
+                out["nets"][p[1]] = (int(p[2]), int(p[3]), int(p[4]) if int(p[4]) > 0 else None)
+        except (ValueError, IndexError):  # a card without counters
+            continue
+    return out if out["clock"] is not None else None
+
+
+class WinLoad:
+    """The real disks and cards of the Windows around a WSL Linux, from winload.ps1. One such process per
+    computer: the page server that holds the file lock runs it and shares each sample in a file, the
+    others read that. Nothing waits for Windows: it is asked in a thread and a check takes the newest
+    sample. After no answer nothing new starts before the old process is gone, on Linux (poll) and on
+    Windows (the script's own name lock: "busy"), and never sooner than 10 minutes, doubling to 12 hours.
+    Off until it is tried on a real Windows with this guard: TK_WINLOAD=1 switches it on."""
+    ON = os.environ.get("TK_WINLOAD") == "1"
+    DIR = HOME / ".cache" / "team-kit"  # winload.lock, winload.json (the last sample), winload.state (pause)
+    ANSWER = 12  # seconds; the script stops itself after 8 s in one sample
+    LOCK = threading.Lock()
+    proc = lock_fd = thread = None
+
+    @classmethod
+    def here(cls):
+        try:
+            return cls.ON and "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower()
+        except OSError:
+            return False
+
+    @classmethod
+    def command(cls):
+        script = subprocess.run(["wslpath", "-w", str(HERE / "winload.ps1")], capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+        return ["/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]
+
+    @classmethod
+    def latest(cls):
+        """The newest sample of this computer when it is under 2 minutes old, else None."""
+        with cls.LOCK:
+            if cls.thread is None or not cls.thread.is_alive():
+                cls.thread = threading.Thread(target=cls.turn, daemon=True)
+                cls.thread.start()
+            t = cls.thread
+        t.join(timeout=1)  # normally it answers within 0.05 s
+        try:
+            got = json.loads((cls.DIR / "winload.json").read_text())
+            return got["sample"] if 0 <= time.time() - got["at"] < 120 else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    @classmethod
+    def turn(cls):
+        import fcntl
+        try:
+            if cls.lock_fd is None:
+                cls.DIR.mkdir(parents=True, exist_ok=True)
+                fd = os.open(cls.DIR / "winload.lock", os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:  # another page server asks Windows
+                    os.close(fd)
+                    return
+                cls.lock_fd = fd
+            state = cls.DIR / "winload.state"
+            try:
+                until, n = json.loads(state.read_text())
+            except (OSError, ValueError, TypeError):
+                until, n = 0, 0
+            if time.time() < until:
+                return
+            sample = cls.ask()
+            if sample == "busy":
+                write_json(state, [time.time() + 60, n])
+            elif sample is None:
+                write_json(state, [time.time() + min(600 * 2 ** min(n, 7), 43200), n + 1])
+            else:
+                write_json(cls.DIR / "winload.json", {"at": time.time(), "sample": sample})
+                if n:
+                    write_json(state, [0, 0])
+        except Exception:  # never in the way of the check
+            pass
+
+    @classmethod
+    def ask(cls):
+        """One sample, "busy" (one is still alive on Windows) or None (no PowerShell, not allowed, no answer)."""
+        try:
+            if cls.proc is not None and cls.proc.poll() is not None:
+                cls.end()
+            elif cls.proc is not None and cls.proc.stdin.closed:  # told to go, still there
+                kill_group(cls.proc.pid)
+                return None
+            if cls.proc is None:
+                cls.proc = subprocess.Popen(cls.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env(), start_new_session=True)
+                with CHILDREN_LOCK:
+                    CHILDREN.add(cls.proc.pid)
+            cls.proc.stdin.write(b"\n"); cls.proc.stdin.flush()
+        except BrokenPipeError:  # it may have said "busy" and gone
+            pass
+        except (OSError, subprocess.SubprocessError):
+            cls.end()
+            return None
+        buf, end = b"", time.time() + cls.ANSWER
+        while not re.search(rb"(?m)^end\r?\n", buf):
+            if not select.select([cls.proc.stdout], [], [], max(0, end - time.time()))[0]:
+                break
+            chunk = os.read(cls.proc.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            buf += chunk
+        else:
+            out = {"clock": None, "disks": {}, "nets": {}}
+            for p in (line.split() for line in buf.decode("ascii", "replace").splitlines()):
+                if p == ["busy"]:
+                    cls.end()
+                    return "busy"
+                if p[:1] == ["disk"]:  # busy = its own clock less its idle time
+                    out["disks"][p[1]] = ((int(p[3]) - int(p[2])) / 1e7, int(p[4]), int(p[5]))
+                elif p[:1] == ["net"]:
+                    out["nets"][p[1]] = (int(p[2]), int(p[3]), int(p[4]) / 1e6 if 0 < int(p[4]) < 1e13 else None)
+                elif p[:1] == ["clock"]:
+                    out["clock"] = int(p[1]) / 1000
+            if out["clock"] is not None:
+                return out
+        cls.end()
+        return None
+
+    @classmethod
+    def end(cls):
+        """Closes its stdin (that ends it on Windows), then its Linux side; one that stays is kept as `proc`."""
+        p = cls.proc
+        if p is None:
+            return
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            kill_group(p.pid)
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                return
+        p.stdout.close()
+        with CHILDREN_LOCK:
+            CHILDREN.discard(p.pid)
+        cls.proc = None
+
+
+ACT_LAST = {}  # hist_key of a machine -> its last counters and what they gave
+
+
+def activity(a, b, longest):
+    """What the busiest disk and the busiest network card did between two samples: {"diskIO": {busy %,
+    read and write in MB/s}, "net": {in, out, link in Mbit/s}}; nothing after a restart, a gap longer than
+    `longest` seconds, or for a device that was not there before."""
+    out, secs = {}, b["clock"] - a["clock"] if a and b else 0
+    if not 1 <= secs <= longest:
+        return out
+    disks = [[y - x for x, y in zip(a["disks"][k], v)] for k, v in b["disks"].items() if k in a["disks"]]
+    disks = [d for d in disks if min(d[1:]) >= 0]
+    if disks:
+        busy, r, w = max(disks)
+        out["diskIO"] = {"busy": round(max(0.0, min(100.0, 100 * busy / secs)), 1), "read": round(r / secs / 1e6, 2), "write": round(w / secs / 1e6, 2)}
+    nets = [(v[0] - a["nets"][k][0], v[1] - a["nets"][k][1], v[2]) for k, v in b["nets"].items() if k in a["nets"]]
+    nets = [n for n in nets if min(n[:2]) >= 0]
+    if nets:
+        i, o, link = max(nets, key=lambda n: max(n[:2]))
+        out["net"] = {"in": round(i * 8 / secs / 1e6, 2), "out": round(o * 8 / secs / 1e6, 2), "link": round(link) if link else None}
+    return out
 
 
 def child_env():
@@ -1335,7 +1534,16 @@ def check_machine(src):
     rc, out, err = run_cmd(argv, MACHINE_TIMEOUT, stdin=MACHINE_SH)
     if "@end" not in out:
         raise RuntimeError((err.strip() or out.strip() or f"exit {rc}")[-300:])
-    return parse_machine(out)
+    data = parse_machine(out)
+    act, key = data.pop("act"), hist_key(src)
+    if not src.get("ssh") and WinLoad.here():
+        act = WinLoad.latest()
+    last, got = ACT_LAST.get(key) or (None, {})
+    if not (act and last and act["clock"] == last["clock"]):  # the same sample again (another server asks Windows): the same answer
+        last, got = act, activity(last, act, 3 * res_every(src) + 60)
+    ACT_LAST[key] = last, got
+    data.update(got)
+    return data
 
 
 METERS_MAX = 20  # meters shown per service card; the rest is counted
@@ -1425,7 +1633,7 @@ def series_measures(kind, data):
     """measure per series of hist_point(): what the page draws over time and what it does not."""
     if kind == "machine":
         # Disk is the space used: it only fills until someone clears it. Its reads and writes would be a load.
-        return {**{k: "load" for k in ("CPU", "GPU", "Mem", "GPU W")}, "Disk": "budget"}
+        return {**{k: "load" for k in ("CPU", "GPU", "Mem", "GPU W", "DiskIO", "DiskIO R", "DiskIO W", "Net in", "Net out", "Net link")}, "Disk": "budget"}
     return {str(m.get("label") or "")[:40]: m["measure"] for m in data.get("meters") or []}
 
 
@@ -1969,6 +2177,15 @@ def net_act(body):
     return {"ok": True, **net_view()}
 
 
+def net_max(v):
+    """The maximum in another machine's entry ("net" in resources.json), as read_net gives this
+    computer's own, or None without a usable number."""
+    v = v if isinstance(v, dict) else {}
+    down, up, at = net_number(v.get("down_mbps")), net_number(v.get("up_mbps")), v.get("at")
+    return {"down_mbps": down, "up_mbps": up, "source": v["source"] if v.get("source") in ("test", "person") else "person",
+            "at": at if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0 else None, "tests": []} if down or up else None
+
+
 def res_sources(cwd):
     """Every source to check, in order: the built-ins, then personal, then project entries."""
     dirs = res_dirs(cwd)
@@ -1999,6 +2216,8 @@ def res_sources(cwd):
                  "note": str(e.get("note") or "")[:200], "every": e.get("every")}
             if e.get("measure") in MEASURES:
                 s["measure"] = e["measure"]
+            if net_max(e.get("net")):
+                s["net"] = net_max(e["net"])
             if e.get("command"):
                 # A project's command runs in the project's root (the folder holding .claude/team-kit), so
                 # ./usage.sh is the same file from any subfolder; a personal one in the home folder.
@@ -2021,6 +2240,9 @@ def res_sources(cwd):
                 s["blocked"] = f"not checked: approve {what} once on this computer (it came from the project file; resources_edit approve)"
                 s["unapproved"] = True
             srcs[s["name"]] = s
+    for s in srcs.values():  # this computer's own maximum is kept for it alone, not in a project's file
+        if s["kind"] == "machine" and not s.get("ssh") and read_net():
+            s["net"] = read_net()
     return list(srcs.values()), errors
 
 
@@ -2042,7 +2264,8 @@ HIST_SAVE = {"at": 0.0, "loaded": False}
 def hist_point(kind, data):
     """One history point of a source: percent per series (machine: CPU, busiest GPU, memory, disk;
     a service or Claude usage: each meter that has a limit). "GPU W" is the odd one out: watts of all
-    cards together, for the popup; the page draws no line for it."""
+    cards together, for the popup; the page draws no line for it. So are the disk's MB/s and the
+    network's Mbit/s: the page itself holds those against the maximum it has now (see netPct)."""
     pct = lambda u, l: round(100 * u / l, 1) if isinstance(u, (int, float)) and isinstance(l, (int, float)) and l > 0 else None
     if kind == "machine":
         out = {"CPU": data.get("cpu"), "GPU": max((g["util"] for g in data.get("gpus") or []), default=None),
@@ -2051,6 +2274,9 @@ def hist_point(kind, data):
         watts = [g["watts"] for g in data.get("gpus") or [] if g.get("watts") is not None]
         if watts:
             out["GPU W"] = round(sum(watts), 1)
+        io, net = data.get("diskIO") or {}, data.get("net") or {}
+        out.update({"DiskIO": io.get("busy"), "DiskIO R": io.get("read"), "DiskIO W": io.get("write"),
+                    "Net in": net.get("in"), "Net out": net.get("out"), "Net link": net.get("link")})
     else:
         out = {str(m.get("label") or "")[:40]: pct(m.get("used"), m.get("limit")) for m in data.get("meters") or []}
     return {k: v for k, v in out.items() if v is not None}
@@ -3290,6 +3516,13 @@ def resources_edit(cwd, req):
         if not e.get("command"):
             return {"ok": False, "error": "measure is for a service (command); a machine is always load"}
         e["measure"] = req["measure"]
+    if req.get("net") not in (None, ""):
+        net = net_max(req["net"])
+        if not net:
+            return {"ok": False, "error": 'net must be {"down_mbps": 500, "up_mbps": 100}: one or both, above 0, in Mbit/s'}
+        if not e.get("ssh") or e.get("command"):
+            return {"ok": False, "error": "net is for a machine reached over ssh; this computer's own is set on the page, in Settings, under Network"}
+        e["net"] = {**{k: net[k] for k in ("down_mbps", "up_mbps") if net[k]}, "source": net["source"], "at": net["at"] or round(time.time())}
     kinds = [k for k in ("ssh", "command", "local", "disabled") if e.get(k)]
     if not (len(kinds) == 1 or kinds == ["ssh", "command"]):
         return {"ok": False, "error": "give one of: ssh (a machine), local: true (this machine), command (a service; with ssh it runs there), disabled: true (hide a built-in)"}

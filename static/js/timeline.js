@@ -235,15 +235,29 @@ async function loadRes(after, before) {
   await loadUseHist(after, before);
   resLines();
 }
-const RES_TYPES = [["CPU", "CPU"], ["Mem", "Memory"], ["GPU", "GPU"]];  // not disk space: it only fills up (disk activity would be load, and one more entry here)
+// Series, name, name above the strip. Not disk space ("Disk" in the history): it only fills up.
+const RES_TYPES = [["CPU", "CPU", "CPU"], ["Mem", "Memory", "Mem"], ["GPU", "GPU", "GPU"], ["DiskIO", "Disk activity", "Disk"], ["Net", "Network", "Net"]];
+const resOf = { DiskIO: "% of the time busy", Net: "% of its maximum" };  // the others: % of the machine
+// The network: Mbit/s in and out are kept, and held here against the maximum known now: the internet
+// speed (measured or typed in under Settings; for another machine in its entry), else the card's link.
+const netOf = n => res?.sources?.find(s => s.name === n)?.net || {};
+const netKey = () => JSON.stringify((res?.sources || []).map(s => s.net || 0));
+const netCap = (net, p, way) => net[way === "in" ? "down_mbps" : "up_mbps"] || p["Net link"] || null;
+function netPct(net, p) {
+  const v = ["in", "out"].map(w => { const c = netCap(net, p, w); return c && p["Net " + w] != null ? Math.min(100, p["Net " + w] / c * 100) : null; }).filter(x => x != null);
+  return v.length ? Math.max(...v) : null;
+}
+// The speed test's own traffic: seconds from..to, and until the check after it, whose value it is in.
+const netTest = (n, t0, t1) => (netOf(n).tests || []).some(([a, b]) => a <= t1 && b + 30 >= t0);
 function resLines() {
-  const src = Object.entries(tl.res || {}).map(([n, m]) => ({ n, label: m.label, machine: m.kind === "machine", measure: m.measure || {}, gap: resGap(n), pts: m.points.filter(p => p[0] >= tl.lo - 120) }));
+  const src = Object.entries(tl.res || {}).map(([n, m]) => ({ n, label: m.label, machine: m.kind === "machine", measure: m.measure || {}, gap: resGap(n), pts: m.points.filter(p => p[0] >= tl.lo - 120).map(p => p[1]["Net in"] == null ? p : [p[0], { ...p[1], Net: netPct(netOf(n), p[1]) }]) }));
+  tl.netKey = netKey();
   localLoad(src);  // usage.js: this machine's CPU from the samples its agents' shares come from
   const has = (s, k) => s.pts.some(p => p[1][k] != null), ms = src.filter(s => s.machine);
   // A letter per machine under the type's name; numbers when two names start alike.
   const ab = ms.map(m => (m.label.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase()), clash = new Set(ab).size < ab.length;
   ms.forEach((m, i) => m.ab = clash ? String(i + 1) : ab[i]);
-  const out = RES_TYPES.map(([k, label]) => ({ n: "type:" + k, label, k, cols: ms.filter(m => has(m, k) && m.measure[k] !== "budget").map(m => ({ n: m.n, k, name: m.label, ab: ms.length > 1 ? m.ab : "", pts: k === "CPU" && m.cpu || m.pts, gap: m.gap })) }));
+  const out = RES_TYPES.map(([k, label, short]) => ({ n: "type:" + k, label, k, short, cols: ms.filter(m => has(m, k) && m.measure[k] !== "budget").map(m => ({ n: m.n, k, name: m.label, ab: ms.length > 1 ? m.ab : "", pts: k === "CPU" && m.cpu || m.pts, gap: m.gap })) }));
   for (const s of src) if (!s.machine) out.push({ n: s.n, label: s.label, cols: Object.keys(s.measure).filter(k => s.measure[k] === "load" && has(s, k)).map(k => ({ n: s.n, k, name: k, ab: "", pts: s.pts, gap: s.gap })) });
   tl.resg = out.filter(g => g.cols.length); tl.resm = ms.length > 1 ? ms : [];
 }
@@ -289,19 +303,26 @@ function paintRes(g, G, off, Hv) {
       if (n !== q) { if (q !== null) run(q, from, i); q = n; from = i; }
     }
     if (q !== null) run(q, from, at.length - 1);
+    if (c.c.k === "Net") for (const [a, b] of netOf(c.c.n).tests || []) {  // a frame: the speed test itself
+      const ya = Math.floor(Y(a)), h = Math.max(4, Math.ceil(Y(b + 30)) - ya); if (ya > y1 || ya + h < y0) continue;
+      g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x + 0.5, ya + 0.5, c.w - 1, h);
+    }
   }
 }
 // Windows wider than 1270 px: strips and lanes grow with the window, up to full size at 2560 px
 // (the chat column does the same in orgchart.css, --chatw).
 const wideTo = (a, b) => Math.round(a + (b - a) * Math.max(0, Math.min(1, (innerWidth - 1270) / 1290)));
 // The strips' x (from the resources column's left), widths and columns: a machine's column is narrower
-// the more there are, and never so wide that the helpers lose room to it (30 % of the width at most).
+// the more there are, and never so wide that the helpers lose room to it: 30 % of the width and, at
+// 1270 px, 210 px at most. Columns give way first, then the room between strips and their names.
 const RES_GAP = 8, RES_LAB = 26;  // RES_LAB: room for a type's name
 function resGeo(W) {
   const gs = tl.resg || []; if (!gs.length) return { RW: 0, strips: [] };
-  const most = Math.max(...gs.map(g => g.cols.length)), min = W < 520 ? 25 : RES_LAB, gap = W < 520 ? 5 : RES_GAP, lab = g => g.k ? min : min + 12, size = w => gs.reduce((n, g) => n + Math.max(lab(g), g.cols.length * w) + gap, 0);  // a service's name is longer
+  const most = Math.max(...gs.map(g => g.cols.length)), room = Math.min(W * 0.3, wideTo(210, 360)); let min = W < 520 ? 25 : RES_LAB, gap = W < 520 ? 5 : RES_GAP; const lab = g => g.k ? min : min + 12, size = w => gs.reduce((n, g) => n + Math.max(lab(g), g.cols.length * w) + gap, 0);  // a service's name is longer
   let w = most < 2 ? wideTo(26, 36) : most < 3 ? wideTo(14, 20) : most < 4 ? wideTo(11, 16) : wideTo(9, 13);
-  while (w > 4 && size(w) > W * 0.3) w--;
+  while (w > 4 && size(w) > room) w--;
+  while (gap > 3 && size(w) > room) gap--;
+  while (min > 20 && size(w) > room) min--;
   let x = 0; const strips = gs.map(g => {
     const n = g.cols.length, sw = Math.max(lab(g), n * w), cw = sw / n, st = { g, x, w: sw, cols: g.cols.map((c, i) => ({ c, x: Math.round(x + i * cw), w: Math.round(x + (i + 1) * cw) - Math.round(x + i * cw) - (n > 1 ? 1 : 0) })) };
     x += sw + gap; return st;
@@ -665,6 +686,7 @@ addEventListener("resize", () => {
 // ---- Painting: only what is in view, on a canvas that stays put while the page scrolls ----
 function paint() {
   if (tl.lo === null) return;
+  if (tl.resg && tl.netKey !== netKey()) resLines();  // a new maximum: the past is held against it too
   viewLanes();
   const cols = $("#tlcols"), cv = $("#tlcanvas"), G = laneGeo(), dpr = Math.min(devicePixelRatio || 1, 2);
   const top = parseFloat(getComputedStyle(cv.parentElement).top) || 0, Hv = Math.max(50, innerHeight - top - $("#tldetail").offsetHeight);
@@ -844,7 +866,7 @@ function laneHeads(G, off, Hv) {
   const key = tl.keys.map((_, k) => G.lx(k)).join() + tl.agents.filter(a => a.status === "working").map(a => a.type).join() + "|" + G.lw + "|" + G.sx + "|" + G.range + "|" + G.W + "|" + G.strips.map(st => st.g.label + st.w + st.cols.map(c => c.c.name + c.c.ab)).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
-    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: how much of the ${st.g.k ? "machine" : "limit"} is in use. ${st.g.cols.map(c => (c.ab ? c.ab + " = " : "") + c.name).join(", ")}. Hover the strip for the values.`)}"><b>${esc(st.g.k || st.g.label)}</b><span class="ab">${st.cols.map(c => `<span style="width:${c.w}px">${esc(c.c.ab)}</span>`).join("")}</span></div>`).join("") + blockHeads(G) + Array.from({ length: tl.nl }, (_, k) => {
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${resOf[st.g.k] || `how much of the ${st.g.k ? "machine" : "limit"} is in use`}. ${st.g.cols.map(c => (c.ab ? c.ab + " = " : "") + c.name).join(", ")}. Hover the strip for the values.`)}"><b>${esc(st.g.short || st.g.label)}</b><span class="ab">${st.cols.map(c => `<span style="width:${c.w}px">${esc(c.c.ab)}</span>`).join("")}</span></div>`).join("") + blockHeads(G) + Array.from({ length: tl.nl }, (_, k) => {
     const x = G.lx(k), lw = G.lwk(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4) || lw < G.lw / 2) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
@@ -898,6 +920,18 @@ function detail() {
     <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>
     ${tokHour(a.id, s[0]) ? `<div class="muted" style="font-size:12px">${tokHour(a.id, s[0])}</div>` : ""}<div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
 }
+// Under a machine's %: its disk's MB/s, or its network's Mbit/s and what they are held against.
+function rateRow(c, h) {
+  const at = k => resVal({ ...c, k }, h.t0, h.t), n = v => v < 9.95 ? v.toFixed(1) : String(Math.round(v)), row = s => `<div class="muted" style="font-size:12px;margin:-2px 0 4px 18px">${s}</div>`;
+  if (c.k === "DiskIO") { const r = at("DiskIO R"), w = at("DiskIO W"); return r == null || w == null ? "" : row(`its busiest disk: reads ${n(r)} MB/s, writes ${n(w)} MB/s`); }
+  if (c.k !== "Net" || at("Net in") == null) return "";
+  const net = netOf(c.n), link = at("Net link"), day = net.at ? " " + new Date(net.at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+  const line = (w, name) => { const own = net[w === "in" ? "down_mbps" : "up_mbps"], cap = own || link;
+    return `${name} ${n(at("Net " + w))}${cap ? ` of ${own ? "" : "the link's "}${n(cap)}` : ""} Mbit/s${own ? `, ${net.source === "test" ? "measured" : "set by hand"}${day}` : ""}`; };
+  const none = !net.down_mbps && !net.up_mbps, mine = res?.sources?.some(s => s.name === c.n && !s.ssh);
+  return row(line("in", "down")) + row(line("out", "up")) + (netTest(c.n, h.t0, h.t) ? row("<b>a speed test ran here: partly its own traffic</b>") : "") +
+    (none && mine ? row("Compared with the network card's speed; measure your real maximum in Settings, under Network.") : "");
+}
 // A strip on hover: every machine's value at that moment, then who uses it on this one. The popup
 // stands against the strips' left edge, so the mouse can go into it: an agent's row there lets its
 // column stand out.
@@ -905,8 +939,8 @@ function resPop(ev, h) {
   const pop = $("#tlpop"), grp = h.g, val = v => v == null ? "no data" : `${v > 0 && v < 9.95 ? v.toFixed(1) : Math.round(v)} %`;
   // Why there is no GPU figure, for the moments since the last check only.
   const why = c => c.k === "GPU" && h.t > Date.now() / 1000 - 300 && res?.sources?.find(s => s.name === c.n)?.data?.gpuError;
-  const rows = grp.cols.map(c => { const v = resVal(c, h.t0, h.t); return fill("t-respop-row", { cls: c === h.col && grp.cols.length > 1 ? "rrow hot" : "rrow", badge: `<span class="hc${v == null ? " none" : v >= RES_FULL ? " full" : ""}" style="${v == null ? "" : `background:${resInk(v)}`}"></span>`, name: (c.ab ? c.ab + " · " : "") + c.name, value: v == null && why(c) || val(v) }); });
-  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(h.t, true)} · % of the ${grp.k ? "machine" : "limit"}</span></div>${rows.join("")}${localRows(grp, h.t)}`;
+  const rows = grp.cols.map(c => { const v = resVal(c, h.t0, h.t); return fill("t-respop-row", { cls: c === h.col && grp.cols.length > 1 ? "rrow hot" : "rrow", badge: `<span class="hc${v == null ? " none" : v >= RES_FULL ? " full" : ""}" style="${v == null ? "" : `background:${resInk(v)}`}"></span>`, name: (c.ab ? c.ab + " · " : "") + c.name, value: v == null && why(c) || val(v) }) + rateRow(c, h); });
+  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(h.t, true)} · ${resOf[grp.k] || `% of the ${grp.k ? "machine" : "limit"}`}</span></div>${rows.join("")}${localRows(grp, h.t)}`;
   pop.classList.remove("seg"); pop.classList.add("show", "res");
   const room = h.left - 8, over = room < 220; pop.style.width = over ? "" : Math.min(340, room) + "px"; pop.classList.toggle("over", over);
   const ph = pop.offsetHeight;

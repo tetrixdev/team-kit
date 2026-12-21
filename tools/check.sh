@@ -10,7 +10,7 @@
 #    7-14 s and the type check was silently skipped. Started first, in the background.
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
-#    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
+#    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one), tools/test-winload.py (the same for the Windows counters) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
 #    and tools/test-net.py: the speed test, against a local stand-in for the service
 #  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
@@ -84,6 +84,7 @@ if [ ! -d "$FX" ]; then
   echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
 fi
 timeout 60 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
+timeout 30 python3 "$DIR/tools/test-winload.py" > "$W/win.out" 2>&1 & WINT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
 timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
 # 3
@@ -156,5 +157,6 @@ PY
   fi
 fi
 if wait $GPUT; then ok "nvidia-smi guard: $(cat "$W/gpu.out")"; else bad "nvidia-smi guard (tools/test-gpu.py):"; sed 's/^/        /' "$W/gpu.out" | tail -15; fi
+if wait $WINT; then ok "winload guard: $(cat "$W/win.out")"; else bad "winload guard (tools/test-winload.py):"; sed 's/^/        /' "$W/win.out" | tail -15; fi
 printf '%s in %.1fs\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"
 exit $FAIL

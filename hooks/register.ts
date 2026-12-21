@@ -379,7 +379,7 @@ type Candidate = {
 }
 
 // The fields of a resources_edit call that go to orgchart.py.
-const EDIT_FIELDS = ['action', 'name', 'ssh', 'command', 'local', 'disabled', 'label', 'note', 'every', 'scope', 'added_by', 'measure'] as const
+const EDIT_FIELDS = ['action', 'name', 'ssh', 'command', 'local', 'disabled', 'label', 'note', 'every', 'net', 'scope', 'added_by', 'measure'] as const
 
 function candidateLine(c: Candidate): string {
   const where = [c.via.join(', '), c.os].filter(Boolean).join('; ')
@@ -600,6 +600,11 @@ export const register: Register = (on) => {
           disabled: { type: 'boolean', description: 'Hide a built-in source of this name' },
           label: { type: 'string' }, note: { type: 'string', description: 'What it is for' },
           every: { type: 'number', description: 'Seconds between checks (at least 10; default 30 machines, 60 services)' },
+          net: {
+            type: 'object',
+            description: "Machine over ssh: the most its internet connection carries, in Mbit/s, when that is less than its network card's link speed (which counts without it). One or both. Adding replaces the entry, so give its ssh again. This computer's own is set on the page, in Settings, under Network",
+            properties: { down_mbps: { type: 'number' }, up_mbps: { type: 'number' }, source: { type: 'string', enum: ['test', 'person'] } },
+          },
           scope: { type: 'string', enum: ['project', 'personal'] },
           added_by: { type: 'string', description: "Who adds it, e.g. 'flow-watcher' or 'lead'" },
         },
