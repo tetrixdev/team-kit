@@ -67,7 +67,7 @@
      the page itself (data-swap: that HTML in place of the element), data-attr="attr:key ..." = attributes, data-if = left out when its value is empty. -->
 <template id="t-legend"><div class="tl-legend"><i data-swap="kinds"></i>
       <span><svg width="30" height="10" viewBox="0 0 30 10" aria-hidden="true"><line x1="4" y1="5" x2="24" y2="5" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="5" r="3" fill="currentColor"/><path d="M29 5l-5-3.5v7z" fill="currentColor"/></svg>message, sender's colour</span>
-      <span><i style="height:2px;width:18px;background:var(--accent);border-radius:0"></i>you wrote (dotted: said on a call)</span></div>
+      <span><i style="height:2px;width:18px;background:var(--you);border-radius:0"></i>you wrote (dotted: said on a call)</span></div>
       <div class="line muted" style="font-family:inherit">Hover a bar to see what an agent was doing, an arrow to read the message; click to open it beside.</div></template>
 <template id="t-msgpop"><div class="ph"><i data-swap="fromBadge"></i><i data-swap="from"></i> → <i data-swap="toBadge"></i><i data-swap="to"></i> <span class="t" data-text="when"></span> <i data-swap="kind"></i></div>
     <div class="sm" data-if="summary" data-text="summary"></div><div class="md" data-html="body"></div><div class="hint">Click to read all of it</div></template>

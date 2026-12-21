@@ -8,7 +8,7 @@
 const KINDS = [["thinking", "Thinking"], ["read", "Reading, searching"], ["edit", "Editing"], ["run", "Running a command or tool"], ["talk", "Messaging, delegating"], ["ask", "Asking the person"], ["idle", "Idle"]];
 const KLABEL = Object.fromEntries(KINDS);
 const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", "#7f8a99", "#b59a2f", "#5aa0e0"];
-const ROLE_INK = { lead: "#5b8def" };
+const ROLE_INK = { lead: "#d97757" };  // as --lead
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The whole day on one screen"]];
 const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
@@ -411,7 +411,7 @@ function paint() {
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, GAP * dpr, -off * dpr); g.clearRect(-GAP, off, CW, Hv);
   const vis = (a, b) => b >= off - 2 && a <= off + Hv + 2;
   const col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
-  const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
+  const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), you = cssVar("--you"), bg = getComputedStyle(document.body).backgroundColor;
   const tTop = tAt(off), tBot = tAt(off + Hv);
   if (tl.day) paintHeat(g, G, vis);
   // Clock in the gutter: about one label per 70 px.
@@ -456,7 +456,7 @@ function paint() {
   }
   // What the person said: a line across all columns at that moment.
   // Typed: solid. Said aloud on a call: fainter and dotted, since a call has many short lines.
-  g.strokeStyle = accent; g.lineWidth = 1;
+  g.strokeStyle = you; g.lineWidth = 1;
   // Overview: a tick in the gap left of the lead and a faint line, so dense hours do not hide the
   // bars; the line of the marker under the mouse is drawn full.
   const said = tl.day ? (tl.dayEvents || []).filter(e => e.kind === "you" || e.kind === "call").map(e => ({ t: e.t, kind: e.kind === "you" ? "user" : "voice", who: "user" })) : tl.conv.lead || [];
@@ -535,17 +535,17 @@ function chatLinks(g, G, off, leadL) {
   if (cur !== tl.cur) {
     let hl = $("#tlcur"); if (!hl) { hl = document.createElement("div"); hl.id = "tlcur"; $("#tlchatin").prepend(hl); }
     const c = cels[cur]; hl.style.display = c ? "block" : "none";
-    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; hl.style.setProperty("--hk", c.kind === "user" ? "var(--accent)" : c.kind === "assistant" ? inkOf("lead") : "var(--muted)"); }
+    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; hl.style.setProperty("--hk", c.kind === "user" ? "var(--you)" : c.kind === "assistant" ? inkOf("lead") : "var(--muted)"); }
     tl.cur = cur;
   }
-  const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
+  const you = cssVar("--you"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
   const head = (x, y, d, sz) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - d * sz, y - sz * 0.45); g.lineTo(x - d * sz, y + sz * 0.45); g.closePath(); g.fill(); };
   for (const i of vis) {
     const c = cels[i], on = i === cur;
     const yc = Math.max(cr.top + 2, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
     if (!on && (yb < off || yb > off + (cr.bottom - cr.top))) continue;
     const dir = c.kind === "user" ? 1 : c.kind === "assistant" ? -1 : 0;
-    g.strokeStyle = g.fillStyle = dir > 0 ? accent : dir < 0 ? lead : muted;
+    g.strokeStyle = g.fillStyle = dir > 0 ? you : dir < 0 ? lead : muted;
     g.globalAlpha = on ? 0.95 : 0.3; g.lineWidth = on ? 2 : 1;
     g.beginPath(); g.moveTo(xl, yc); g.bezierCurveTo(mid, yc, mid, yb, leadL - (dir > 0 ? 6 : 0), yb); g.stroke();
     const sz = on ? 9 : 6;
