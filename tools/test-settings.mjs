@@ -4,6 +4,7 @@
 // places of helpers that wait for a column.
 import { spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, statSync, lstatSync, symlinkSync, existsSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import vm from 'node:vm'
@@ -11,6 +12,8 @@ import vm from 'node:vm'
 const root = resolve(process.argv[2] || join(import.meta.dirname, '..')), T = mkdtempSync(join(tmpdir(), 'tk-settings-'))
 const sid = 'aaaaaaaa-0000-4000-8000-000000000001', D = join(T, '.claude/team-kit'), F = join(D, 'lead.md'), fails = []
 let n = 0, srv
+// Never the real nvidia-smi nor its guard's real state, also when run by hand (check.sh sets the same); nor a PowerShell on Windows
+Object.assign(process.env, { PATH: `${join(import.meta.dirname, 'fake')}:${process.env.PATH}`, TK_GPU_DIR: join(T, 'gpu'), TK_WINLOAD: '0' })
 const need = (ok, what) => { n++; if (!ok) fails.push(what) }
 const src = f => readFileSync(join(root, 'static/js', f), 'utf8')
 const calls = join(T, 'calls')
@@ -18,11 +21,13 @@ try {
   mkdirSync(D, { recursive: true }); mkdirSync(join(T, 'work')); mkdirSync(join(T, 'projects/-w'), { recursive: true })
   const t = new Date().toISOString()
   writeFileSync(join(T, `projects/-w/${sid}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u1', timestamp: t, cwd: join(T, 'work'), sessionId: sid, message: { role: 'user', content: 'hello' } }) + '\n')
-  // a budget that resets in 3 s and is otherwise checked once an hour
-  writeFileSync(join(T, 'bud.json'), JSON.stringify({ used: 95, limit: 100, unit: '%', reset: String(Math.ceil(Date.now() / 1000) + 3) }))
-  writeFileSync(join(D, 'resources.json'), JSON.stringify({ sources: [{ name: 'local', disabled: true }, { name: 'claude', disabled: true }, { name: 'bud', command: `date +%s.%N >> ${calls}; cat ${T}/bud.json`, every: 3600 }] }))
-  srv = spawn('python3', ['-I', join(root, 'orgchart.py'), sid, '--port', '8950'], { env: { ...process.env, HOME: T, TEAM_CHART_PROJECTS: join(T, 'projects') }, stdio: ['ignore', 'pipe', 'ignore'] })
-  const url = await new Promise((ok, no) => { let o = ''; srv.stdout.on('data', d => { const m = (o += d).match(/http:\/\/127\.0\.0\.1:\d+/); if (m) ok(m[0]) }); srv.on('exit', () => no(new Error('orgchart.py did not start'))); setTimeout(() => no(new Error('orgchart.py did not start in 8 s')), 8000).unref() })
+  // a budget that resets 3-4 s after its first check (not after this test's start: on a busy computer the
+  // server needs longer than that, and then the reset is past before anything is checked) and is otherwise checked once an hour
+  const first = `[ -s ${T}/bud.json ] || echo '{"used": 95, "limit": 100, "unit": "%", "reset": "'$(($(date +%s) + 4))'"}' > ${T}/bud.json`
+  writeFileSync(join(D, 'resources.json'), JSON.stringify({ sources: [{ name: 'local', disabled: true }, { name: 'claude', disabled: true }, { name: 'bud', command: `date +%s.%N >> ${calls}; ${first}; cat ${T}/bud.json`, every: 3600 }] }))
+  const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)) }) })  // from a fixed one up there are only 20 to try
+  srv = spawn('python3', ['-I', join(root, 'orgchart.py'), sid, '--port', String(port)], { env: { ...process.env, HOME: T, TEAM_CHART_PROJECTS: join(T, 'projects') }, stdio: ['ignore', 'pipe', 'ignore'] })
+  const url = await new Promise((ok, no) => { let o = ''; srv.stdout.on('data', d => { const m = (o += d).match(/http:\/\/127\.0\.0\.1:\d+/); if (m) ok(m[0]) }); srv.on('exit', () => no(new Error('orgchart.py did not start'))); setTimeout(() => no(new Error('orgchart.py did not start in 20 s')), 20000).unref() })
   const token = (await (await fetch(url + '/api/whoami', { headers: { 'X-Team-Kit-Plugin': '1' } })).json()).token
   fetch(url + '/api/resources').catch(() => {})  // starts the checks
 
@@ -100,7 +105,7 @@ try {
   const at = left => vm.runInContext(`budOf({ used: 95, limit: 100, resetAt: ${1000 + left}, period: 604800 }, 1000)`, bud)
   need(at(-1).p === null && at(-1).state === 'none', `after the reset: ${at(-1).p}%, ${at(-1).state}`); need(at(60).p === 95 && at(60).state === 'over', 'before the reset')
   const times = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
-  for (const end = Date.now() + 7000; times() < 2 && Date.now() < end;) await new Promise(r => setTimeout(r, 100))
+  for (const end = Date.now() + 15000; times() < 2 && Date.now() < end;) await new Promise(r => setTimeout(r, 100))
   await new Promise(r => setTimeout(r, 1500)); need(times() === 2, `budget checked ${times()} times around its reset, want 2`)
 } catch (e) { fails.push(String(e.stack || e)) } finally { srv?.kill(); rmSync(T, { recursive: true, force: true }) }
 console.log(fails.length ? `${fails.length} of ${n} failed\n${fails.slice(0, 25).join('\n')}` : `${n} checks`)

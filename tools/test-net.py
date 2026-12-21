@@ -3,7 +3,7 @@
 Starts orgchart.py with a home folder of its own against tools/speedserver.py (never the real
 service): who may start a test, one at a time, the pause, the result, failures that keep the old
 numbers, numbers by hand, stop, and what a request says about this computer."""
-import http.client, json, os, re, subprocess, sys, tempfile
+import http.client, json, os, re, socket, subprocess, sys, tempfile
 from pathlib import Path
 
 projects = Path(sys.argv[1]).resolve()
@@ -11,6 +11,8 @@ root = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).parent.parent).
 sid = max(projects.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime).stem
 fails, n = [], 0
 tmp = tempfile.TemporaryDirectory()
+# Never the real nvidia-smi nor its guard's real state, also when run by hand (check.sh sets the same); nor a PowerShell on Windows
+os.environ.update(PATH=f"{Path(__file__).resolve().parent / 'fake'}:{os.environ['PATH']}", TK_GPU_DIR=str(Path(tmp.name) / "gpu"), TK_WINLOAD="0")
 FILE = Path(tmp.name) / ".claude/team-kit/net.json"
 FILE.parent.mkdir(parents=True)  # no checks of this machine or of Claude's usage: they have nothing to do with it
 FILE.with_name("resources.json").write_text(json.dumps({"sources": [{"name": x, "disabled": True} for x in ("local", "claude")]}))
@@ -30,8 +32,14 @@ def service(*args):
     return p.stdout.readline().strip()
 
 
+def free_port():  # one the system gives: from 8900 up there are only 20 to try, too few for several copies of this test
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def page(base):
-    p = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", "8900"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    p = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(free_port())], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                          env={**os.environ, "HOME": tmp.name, "TEAM_CHART_PROJECTS": str(projects), "TEAM_KIT_SPEEDTEST_URL": base})
     procs.append(p)
     return int(re.search(r"127\.0\.0\.1:(\d+)", p.stdout.readline())[1])
