@@ -70,7 +70,7 @@ async function ensureDay() {  // load back to the day's start (once; live update
   tl.early = false;
   if (tl.again) { tl.again = false; loadTimeline(); }
 }
-function tlReset() { Object.assign(tl, { res: null, resT: 0, resl: [], lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, hover: null, early: false }); }
+function tlReset() { Object.assign(tl, { res: null, resT: 0, lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, hover: null, early: false }); }
 
 // ---- Data: windows of the run, merged; earlier windows load when the person scrolls up ----
 const api = (path, q) => fetch(`/api/${path}?id=${encodeURIComponent(sid)}&${q}`).then(r => r.json());
@@ -208,15 +208,16 @@ function buildLanes() {
   }
   tl.lanes = lanes; tl.nl = ends.length;
 }
-// ---- Resources on the right: a strip per source, each machine's CPU, GPU, memory and disk or each
-// usage meter as a line on a 0-100 % scale (history kept by the server, also over restarts) ----
-const RES_INK = { CPU: "#4c8dff", GPU: "#9a7bff", Mem: "#2aa5b0", Disk: "#8a8780" }, RES_MORE = ["#d98a2b", "#e0646c", "#3fa66f", "#d46aa6", "#b59a2f"];
+// ---- Resources on the right: a strip per type (CPU, memory, GPU, then what a service limits at
+// once), in it a heat column per machine: how much of its cap is in use, on one fixed scale. Only what
+// goes up and down is here (measure "load"): that is where a bottleneck shows. What fills up until a
+// reset or a clean-up (a budget: Claude usage, disk space) is not. History kept by the server, also over restarts. ----
 async function loadRes(after, before) {
   try {
     const h = (await (await fetch(`/api/resources?hist=1&after=${Math.max(0, after)}${before ? "&before=" + before : ""}`)).json()).hist || {};
     tl.res ||= {};
     for (const [n, v] of Object.entries(h)) {
-      const m = tl.res[n] ||= { label: v.label, kind: v.kind, points: [] }; m.label = v.label;
+      const m = tl.res[n] ||= { label: v.label, kind: v.kind, points: [] }; m.label = v.label; Object.assign(m.measure ||= {}, v.measure);
       const have = new Set(m.points.map(p => p[0])); m.points = m.points.concat(v.points.filter(p => !have.has(p[0]))).sort((a, b) => a[0] - b[0]);
       tl.resT = Math.max(tl.resT || 0, m.points[m.points.length - 1]?.[0] || 0);
     }
@@ -224,33 +225,78 @@ async function loadRes(after, before) {
   await loadUseHist(after, before);
   resLines();
 }
-// Grouped like the Resources cards: one strip per source (a machine, Claude usage, each service),
-// one line per series in it; a new source gets its own strip by itself.
+const RES_TYPES = [["CPU", "CPU"], ["Mem", "Memory"], ["GPU", "GPU"]];  // not disk space: it only fills up (disk activity would be load, and one more entry here)
 function resLines() {
-  const out = [];
-  for (const [n, m] of Object.entries(tl.res || {})) {
-    const pts = m.points.filter(p => p[0] >= tl.lo - 120), keys = [...new Set(pts.flatMap(p => Object.keys(p[1])))];
-    if (!keys.length) continue;
-    let oi = 0;
-    out.push({ n, label: m.label, lines: keys.map(k => ({ k, pts, name: k, ink: m.kind === "machine" && RES_INK[k] || RES_MORE[oi++ % RES_MORE.length] })) });
-  }
-  useBands(out);
-  tl.resg = out; tl.resl = out.flatMap(g => g.lines);
+  const src = Object.entries(tl.res || {}).map(([n, m]) => ({ n, label: m.label, machine: m.kind === "machine", measure: m.measure || {}, gap: resGap(n), pts: m.points.filter(p => p[0] >= tl.lo - 120) }));
+  localLoad(src);  // usage.js: this machine's CPU from the samples its agents' shares come from
+  const has = (s, k) => s.pts.some(p => p[1][k] != null), ms = src.filter(s => s.machine);
+  // A letter per machine under the type's name; numbers when two names start alike.
+  const ab = ms.map(m => (m.label.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase()), clash = new Set(ab).size < ab.length;
+  ms.forEach((m, i) => m.ab = clash ? String(i + 1) : ab[i]);
+  const out = RES_TYPES.map(([k, label]) => ({ n: "type:" + k, label, k, cols: ms.filter(m => has(m, k) && m.measure[k] !== "budget").map(m => ({ n: m.n, k, name: m.label, ab: ms.length > 1 ? m.ab : "", pts: k === "CPU" && m.cpu || m.pts, gap: m.gap })) }));
+  for (const s of src) if (!s.machine) out.push({ n: s.n, label: s.label, cols: Object.keys(s.measure).filter(k => s.measure[k] === "load" && has(s, k)).map(k => ({ n: s.n, k, name: k, ab: "", pts: s.pts, gap: s.gap })) });
+  tl.resg = out.filter(g => g.cols.length); tl.resm = ms.length > 1 ? ms : [];
 }
 // Seconds without a point before a source counts as not watched: well over its own check interval
-// (Claude usage is checked every 5 minutes, a machine every 30 s), and never under 3 minutes.
-function resGap(grp) {
-  const every = res?.sources?.find(s => s.name === grp.n)?.every || { machine: 30, claude: 300 }[tl.res?.[grp.n]?.kind] || 60;
+// (a machine is checked every 30 s), and never under 3 minutes.
+function resGap(n) {
+  const every = res?.sources?.find(s => s.name === n)?.every || { machine: 30, claude: 300 }[tl.res?.[n]?.kind] || 60;
   return Math.max(180, 2.5 * every);
+}
+// A column's value over the moments t0..t1 (one row of pixels), for the drawing and the popup alike:
+// the average of its checks in there, else between the two around it; the last one holds until the
+// next check is due. Null: no data (nobody watched, or it did not answer), never the same as 0.
+function resVal(c, t0, t1) {
+  const pts = c.pts, now = Math.min(tl.end, Date.now() / 1000), at = i => pts[i]?.[1][c.k];
+  let lo = 0, hi = pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][0] < t0) lo = m + 1; else hi = m; }
+  let n = 0, sum = 0, i = lo; for (; i < pts.length && pts[i][0] < t1; i++) if (at(i) != null) { n++; sum += at(i); }
+  if (n) return sum / n;
+  const p = lo - 1, t = (t0 + t1) / 2, a = at(p), b = at(i);
+  if (a != null && b != null && pts[i][0] - pts[p][0] <= c.gap) return a + (b - a) * (t - pts[p][0]) / (pts[i][0] - pts[p][0]);
+  if (a != null && i >= pts.length && t <= now + 1 && t - pts[p][0] <= c.gap) return a;
+  return null;
+}
+const RES_FULL = 90;  // % of the cap from which it counts as full: its own colour and a dark edge
+const resInk = v => { const [a, b] = ["--heat0", "--heat1"].map(n => cssVar(n).match(/[\d.]+/g).map(Number)), f = Math.max(0, Math.min(1, v / RES_FULL)); return v >= RES_FULL ? cssVar("--full") : `rgb(${[0, 1, 2].map(i => Math.round(a[i] + (b[i] - a[i]) * f)).join()})`; };
+function noData(g) {  // thin slanted lines: not a colour of the scale
+  const c = document.createElement("canvas"), d = devicePixelRatio || 1; c.width = c.height = 6 * d;
+  const h = c.getContext("2d"); h.scale(d, d); h.strokeStyle = cssVar("--faint"); h.lineWidth = 1; h.beginPath();
+  for (const x of [-6, 0, 6]) { h.moveTo(x, 6); h.lineTo(x + 6, 0); } h.stroke();
+  const p = g.createPattern(c, "repeat"); p.setTransform(new DOMMatrix().scale(1 / d)); return p;
+}
+function paintRes(g, G, off, Hv) {
+  const y0 = Math.max(Math.floor(off), Math.ceil(Y(tl.day ? tl.d0 : tl.lo))), y1 = Math.min(Math.ceil(off + Hv), Math.floor(Y(tl.end))), ink = cssVar("--ink"), none = noData(g);
+  const at = []; for (let y = y0; y <= y1; y++) at.push(tAt(y));
+  const pal = Array.from({ length: 46 }, (_, i) => resInk(i * 2));  // steps of 2 %, 45: full
+  for (const st of G.strips) for (const c of st.cols) {
+    const x = G.rx + c.x, run = (q, a, b) => {
+      g.fillStyle = q < 0 ? none : pal[q]; g.fillRect(x, y0 + a, c.w, b - a + (q < 0 ? 0 : 0.6));  // a little over the next one: no pale seams between pixels
+      if (q === 45) { g.fillStyle = ink; g.fillRect(x, y0 + a, Math.min(2, c.w / 4), b - a); }
+    };
+    let q = null, from = 0;
+    for (let i = 0; i + 1 < at.length; i++) {
+      const v = resVal(c.c, at[i], at[i + 1]), n = v == null ? -1 : v >= RES_FULL ? 45 : Math.min(44, Math.round(Math.max(0, v) / 2));
+      if (n !== q) { if (q !== null) run(q, from, i); q = n; from = i; }
+    }
+    if (q !== null) run(q, from, at.length - 1);
+  }
 }
 // Windows wider than 1270 px: strips and lanes grow with the window, up to full size at 2560 px
 // (the chat column does the same in orgchart.css, --chatw).
 const wideTo = (a, b) => Math.round(a + (b - a) * Math.max(0, Math.min(1, (innerWidth - 1270) / 1290)));
-const RES_SW = 64, RES_SW2 = 100, RES_MIN = 22, RES_GAP = 6;
-function resGeo(W) {  // strips' x (from the resources column's left) and widths; narrower when the columns are
+// The strips' x (from the resources column's left), widths and columns: a machine's column is narrower
+// the more there are, and never so wide that the helpers lose room to it (30 % of the width at most).
+const RES_GAP = 8, RES_LAB = 26;  // RES_LAB: room for a type's name
+function resGeo(W) {
   const gs = tl.resg || []; if (!gs.length) return { RW: 0, strips: [] };
-  const want = W < 520 ? 26 : wideTo(RES_SW, RES_SW2), cap = Math.max(RES_MIN, (W * 0.3 - RES_GAP * gs.length) / gs.length), w = Math.max(RES_MIN, Math.min(want, cap));
-  return { RW: gs.length * (w + RES_GAP), strips: gs.map((g, i) => ({ g, x: i * (w + RES_GAP), w })) };
+  const most = Math.max(...gs.map(g => g.cols.length)), min = W < 520 ? 25 : RES_LAB, gap = W < 520 ? 5 : RES_GAP, lab = g => g.k ? min : min + 12, size = w => gs.reduce((n, g) => n + Math.max(lab(g), g.cols.length * w) + gap, 0);  // a service's name is longer
+  let w = most < 2 ? wideTo(26, 36) : most < 3 ? wideTo(14, 20) : most < 4 ? wideTo(11, 16) : wideTo(9, 13);
+  while (w > 4 && size(w) > W * 0.3) w--;
+  let x = 0; const strips = gs.map(g => {
+    const n = g.cols.length, sw = Math.max(lab(g), n * w), cw = sw / n, st = { g, x, w: sw, cols: g.cols.map((c, i) => ({ c, x: Math.round(x + i * cw), w: Math.round(x + (i + 1) * cw) - Math.round(x + i * cw) - (n > 1 ? 1 : 0) })) };
+    x += sw + gap; return st;
+  });
+  return { RW: x, strips };
 }
 // Lanes keep a readable width, the same all session (from the most helpers that ever ran at once).
 // When a helper in view does not fit, the helpers' lanes scroll sideways (scrollbar under the lane
@@ -582,32 +628,7 @@ function paint() {
     g.fillStyle = muted; g.font = tl.day ? "10.5px system-ui, sans-serif" : "11.5px system-ui, sans-serif"; g.fillText(`· ${durWords(b - a + 60)} ${tl.day ? "quiet" : "nothing happening"} ·`, G.x0 + (G.lanesR - G.x0) / 2, (y0 + y1) / 2);
   }
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left";
-  // Resources: a strip per source, its lines on a 0-100 % scale; faint marks at 0, 50 and 100 %.
-  const t0 = tAt(off - 60), t1 = tAt(off + Hv + 60);
-  for (const st of G.strips) {
-    const rx = G.rx + st.x, rw = st.w, X = v => rx + Math.max(0, Math.min(100, v)) / 100 * rw;
-    g.fillStyle = track; g.fillRect(rx, off, rw, Hv);
-    g.strokeStyle = line; g.lineWidth = 1; g.beginPath();
-    for (const v of [0, 50, 100]) { const x = Math.round(X(v)) + 0.5; g.moveTo(x, off); g.lineTo(x, off + Hv); }
-    g.stroke();
-    if (st.g.band) paintBand(g, st, X, t0, t1);  // usage.js: CPU or memory stacked by agent
-    for (const l of st.g.lines) {
-      g.strokeStyle = l.ink; g.lineWidth = 1.5; g.beginPath();
-      const gap = resGap(st.g), now = Math.min(tl.end, Date.now() / 1000); let run = 0, prev = null;  // run: points in this unbroken stretch
-      const stop = () => { if (run === 1) { const x = X(prev[1][l.k]), y = Y(prev[0]); g.moveTo(x, y - 2); g.lineTo(x, y + 2); } run = 0; };  // a point alone: a short mark
-      let j = 0, hiJ = l.pts.length; while (j < hiJ) { const m = (j + hiJ) >> 1; if (l.pts[m][0] < t0) j = m + 1; else hiJ = m; }
-      for (j = Math.max(0, j - 1); j < l.pts.length && (prev === null || prev[0] <= t1); j++) {
-        const p = l.pts[j], v = p[1][l.k];
-        if (run && (v == null || p[0] - prev[0] > gap)) stop();  // no line across a time nobody watched
-        if (v == null) continue;
-        run++ ? g.lineTo(X(v), Y(p[0])) : g.moveTo(X(v), Y(p[0])); prev = p;
-      }
-      // The next check is not due yet: the last value holds until now.
-      if (run && j === l.pts.length && now > prev[0] && now - prev[0] <= gap) { g.lineTo(X(prev[1][l.k]), Y(now)); run++; }
-      stop();
-      g.stroke();
-    }
-  }
+  paintRes(g, G, off, Hv);
   // What the person said: a line across all columns at that moment.
   // Typed: solid. Said aloud on a call: fainter and dotted, since a call has many short lines.
   g.strokeStyle = you; g.lineWidth = 1;
@@ -667,7 +688,7 @@ function paint() {
     const d = t.right ? 1 : -1, w = AH * 0.45; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * (AH + 2), t.y - w); g.lineTo(t.x2 - d * (AH + 2), t.y + w); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
-  // An agent's band under the pointer in a resource strip: its column stays, the others dim.
+  // An agent's row under the pointer in a resource strip's popup: its column stays, the others dim.
   const hb = tl.hover?.type === "res" && tl.lanes[tl.hover.agent] != null ? tl.by[tl.hover.agent] : null;
   if (hb) {
     const k = tl.lanes[hb.id], xa = k ? Math.max(G.lo, G.lx(k)) : G.x0, xb = k ? Math.min(G.hi, G.lx(k) + G.lw) : G.split, ya = Y(Math.max(hb.first, tl.lo)) - 4, yb = Y(endOf(hb)) + 4;
@@ -744,10 +765,10 @@ function laneHeads(G, off, Hv) {
     const score = s <= tRef && e >= tRef ? 2 : e >= tTop && s <= tRef ? 1 : 0;
     if (score && (!cur || score > cur.score || (score === cur.score && s > cur.a.first))) who[k] = { a, score };
   }
-  const key = G.lw + "|" + G.sx + "|" + G.range + "|" + G.W + "|" + (tl.resg || []).map(g => g.label + g.lines.length).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
+  const key = G.lw + "|" + G.sx + "|" + G.range + "|" + G.W + "|" + G.strips.map(st => st.g.label + st.w + st.cols.map(c => c.c.name + c.c.ab)).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
-    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${[...st.g.lines.map(l => l.name), st.g.band && "shaded by agent"].filter(Boolean).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${st.g.label.split(/\s+/).map(w => `<span class="w">${esc(w)}</span>`).join(" ")}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: how much of the ${st.g.k ? "machine" : "limit"} is in use. ${st.g.cols.map(c => (c.ab ? c.ab + " = " : "") + c.name).join(", ")}. Hover the strip for the values.`)}"><b>${esc(st.g.k || st.g.label)}</b><span class="ab">${st.cols.map(c => `<span style="width:${c.w}px">${esc(c.c.ab)}</span>`).join("")}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
     const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
@@ -773,8 +794,8 @@ function hitTest(ev) {
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
   if (tl.day && x > G.lanesR && x < G.rx - 4) return heatHit(y);
-  const st = G.strips.find(st => x >= G.rx + st.x - 3 && x <= G.rx + st.x + st.w + 3);
-  if (st) return { type: "res", t: tAt(y), g: st.g, agent: st.g.band && bandAt(st.g.band, tAt(y), (x - G.rx - st.x) / st.w * 100, 300 / st.w) || undefined };
+  const st = G.strips.find(st => x >= G.rx + st.x - 4 && x <= G.rx + st.x + st.w + 4);
+  if (st) return { type: "res", id: st.g.n, t0: tAt(Math.floor(y)), t: tAt(Math.floor(y) + 1), g: st.g, col: (st.cols.find(c => x < G.rx + c.x + c.w + 1) || st.cols[st.cols.length - 1]).c, left: r.left + G.rx };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.S);
@@ -786,36 +807,42 @@ function hitTest(ev) {
   if (i + 1 < segs.length && segs[i + 1][0] <= t + slack) return { type: "seg", agent: a.id, index: i + 1 };
   return null;
 }
+// The strips' one scale, and what each machine's letter stands for.
+const resLegend = () => !tl.resg?.length ? "" : `<span class="hl">in use: 0<i class="ramp"></i>${RES_FULL} %<i class="hc full"></i>nearly full<i class="hc none"></i>no data</span>` + (tl.resm.length ? `<span>${tl.resm.map(m => `<b>${esc(m.ab)}</b> ${esc(m.label)}`).join(" · ")}</span>` : "");
 function detail() {
   const h = tl.hover, box = $("#tldetail");
   const a = h?.type === "seg" ? tl.by[h.agent] : null, s = a?.segs[h.index];
-  const key = s ? h.agent + ":" + s[0] + s[1] + s[2] : "legend";
+  const key = s ? h.agent + ":" + s[0] + s[1] + s[2] : "legend" + resLegend();
   if (box.dataset.key === key) return; box.dataset.key = key;
   if (!s) {
-    box.innerHTML = fill("t-legend", { kinds: KINDS.map(([k, l]) => `<span><i style="background:var(--k-${k})"></i>${l}</span>`).join("") }); return;
+    box.innerHTML = fill("t-legend", { kinds: KINDS.map(([k, l]) => `<span><i style="background:var(--k-${k})"></i>${l}</span>`).join(""), load: resLegend() }); return;
   }
   box.innerHTML = `<div class="row1"><span class="sw" style="background:var(--k-${s[2]})"></span><b>${esc(nameOf(a))}${a.description ? ` <span class="muted" style="font-weight:400">· ${esc(a.description)}</span>` : ""} · ${esc(KLABEL[s[2]] || s[2])}</b>
     <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>
     ${tokHour(a.id, s[0]) ? `<div class="muted" style="font-size:12px">${tokHour(a.id, s[0])}</div>` : ""}<div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
 }
-// The resources strip on hover: each line with its colour and value at that moment.
-function resPop(ev, t, grp, hot) {
-  const gap = resGap(grp), rows = grp.lines.map(l => {
-    let lo = 0, hi = l.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l.pts[m][0] < t) lo = m + 1; else hi = m; }
-    // Inside the drawn line: the last known value. In a hole: only right at a point.
-    const has = p => p && p[1][l.k] != null, p = l.pts[lo - 1], q = l.pts[lo], tip = 3 / tl.S;
-    const near = has(p) && (q ? has(q) && q[0] - p[0] <= gap : t - p[0] <= gap) ? p : [p, q].filter(has).find(p => Math.abs(p[0] - t) <= tip);
-    return fill("t-respop-row", { cls: "rrow", ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
-  });
-  const pop = $("#tlpop");
-  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || (grp.band ? "" : '<div class="muted">No resource checks at this time.</div>')}${grp.band ? bandRows(grp.band, t, hot) : ""}`;
-  pop.classList.add("show");
-  const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  let x = ev.clientX - pw - 16, y = ev.clientY + 14;
-  if (x < 8) x = ev.clientX + 16;
-  if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
-  pop.style.left = x + "px"; pop.style.top = y + "px";
+// A strip on hover: every machine's value at that moment, then who uses it on this one. The popup
+// stands against the strips' left edge, so the mouse can go into it: an agent's row there lets its
+// column stand out.
+function resPop(ev, h) {
+  const pop = $("#tlpop"), grp = h.g, val = v => v == null ? "no data" : `${v > 0 && v < 9.95 ? v.toFixed(1) : Math.round(v)} %`;
+  const rows = grp.cols.map(c => { const v = resVal(c, h.t0, h.t); return fill("t-respop-row", { cls: c === h.col && grp.cols.length > 1 ? "rrow hot" : "rrow", badge: `<span class="hc${v == null ? " none" : v >= RES_FULL ? " full" : ""}" style="${v == null ? "" : `background:${resInk(v)}`}"></span>`, name: (c.ab ? c.ab + " · " : "") + c.name, value: val(v) }); });
+  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(h.t, true)} · % of the ${grp.k ? "machine" : "limit"}</span></div>${rows.join("")}${localRows(grp, h.t)}`;
+  pop.classList.remove("seg"); pop.classList.add("show", "res");
+  const room = h.left - 8, over = room < 220; pop.style.width = over ? "" : Math.min(340, room) + "px"; pop.classList.toggle("over", over);
+  const ph = pop.offsetHeight;
+  pop.style.left = (over ? Math.max(8, ev.clientX - pop.offsetWidth - 16) : h.left - 4 - pop.offsetWidth) + "px";
+  pop.style.top = Math.max(8, Math.min(innerHeight - ph - 8, ev.clientY - 24)) + "px";
 }
+const popShut = () => { const pop = $("#tlpop"); clearTimeout(tl.aim); if (pop.classList.contains("res")) { pop.classList.remove("res", "over"); pop.style.width = ""; } };
+$("#tlpop").addEventListener("mousemove", ev => {
+  if (tl.hover?.type !== "res") return; clearTimeout(tl.aim);
+  const row = ev.target.closest("[data-use]"), id = row?.dataset.use;
+  if (id === tl.hover.agent) return;
+  for (const el of document.querySelectorAll("#tlpop [data-use] .rrow")) el.classList.toggle("hot", el.parentNode === row);
+  tl.hover = { ...tl.hover, agent: id }; paint();
+});
+$("#tlpop").addEventListener("mouseleave", ev => { if (tl.hover?.type !== "res" || ev.relatedTarget?.closest?.("#tlcols")) return; popShut(); $("#tlpop").classList.remove("show"); tl.hover = null; paint(); });
 function showPop(ev, m) {
   const A = tl.by[m.from] || { id: m.from, type: "?" }, B = tl.by[m.to] || { id: m.to, type: "?" }, pop = $("#tlpop");
   const kind = m.kind === "start" ? '<span class="pill">started it</span>' : m.kind === "report" ? '<span class="pill">report</span>' : "";
@@ -872,20 +899,25 @@ async function tlShow(src, msg) {
 }
 const cols = $("#tlcols");
 cols.addEventListener("mousemove", ev => {
+  // From a strip to the popup on its left, over other strips: the popup waits while the mouse keeps going.
+  clearTimeout(tl.aim);
+  if (tl.hover?.type === "res" && $("#tlpop").classList.contains("res") && ev.movementX < 0 && -ev.movementX > Math.abs(ev.movementY)) tl.aim = setTimeout(() => colsHover(ev), 90); else colsHover(ev);
+});
+function colsHover(ev) {
   let h = hitTest(ev);
   if (ev.target.closest(".sh") && h?.type !== "msg") h = null;  // over a header card only an arrow wins
   const key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
   cols.style.cursor = h ? "pointer" : "default";
   if ($("#tlpop").classList.contains("pinned")) { /* a pinned popup stays until Esc or a click elsewhere */ }
-  else if (h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
+  else if (h?.type === "res") resPop(ev, h);
+  else if (popShut(), h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
   else if (h?.type === "heat") heatPop(ev, h.b);
   else if (h?.type === "str") strPop(ev, h);
-  else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g, h.agent); }
   else if (h?.type === "seg") segPop(ev, h, false);
   else { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); }
-  if (key !== old) { tl.hover = h; paint(); }
-});
-cols.addEventListener("mouseleave", () => { if (!$("#tlpop").classList.contains("pinned")) { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); } if (tl.hover) { tl.hover = null; paint(); } });
+  if (key !== old || (h?.type === "res" && tl.hover.agent)) { tl.hover = h; paint(); } else if (h) tl.hover = h;
+}
+cols.addEventListener("mouseleave", ev => { clearTimeout(tl.aim); if ($("#tlpop").classList.contains("res") && ev.relatedTarget?.closest?.("#tlpop")) return; popShut(); if (!$("#tlpop").classList.contains("pinned")) { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); } if (tl.hover) { tl.hover = null; paint(); } });
 cols.addEventListener("click", ev => {
   if (tl.day && tl.lo !== null) { ev.stopPropagation(); setDay(false, tAt(ev.clientY - $("#tlcols").getBoundingClientRect().top)); return; }
   const h = hitTest(ev); if (!h) segUnpin();

@@ -13,6 +13,8 @@
     --track: light-dark(#ecebe5, #211f1c);
     /* one per agent (agentInk in usage.js): at least 3:1 on their own tile, and apart from each other, the lead's orange and the person's blue */
     --ag0: light-dark(#007755, #11dd88); --ag1: light-dark(#cc2277, #ff2299); --ag2: light-dark(#886611, #ddbb11); --ag3: light-dark(#7722ff, #cc22ff); --ag4: light-dark(#334411, #bbcc88); --ag5: light-dark(#8855aa, #9977aa); --ag6: light-dark(#772233, #ffaabb); --ag7: light-dark(#117700, #55aa22); --ag8: light-dark(#660066, #ff88ee);
+    /* resource strips, one fixed scale: 0 to 90 % of the cap from heat0 to heat1, then full (also marked by a dark edge) */
+    --heat0: light-dark(#e3e9f1, #1f2833); --heat1: light-dark(#0f4296, #7fb2ff); --full: light-dark(#e8501c, #ff6a3d);
     /* groups of other work on this machine: muted, clear of the agents' colours (ΔE76 >= 11 at the bands' 60 %) */
     --ot0: light-dark(#285850, #306870); --ot1: light-dark(#a0b090, #90b098); --ot2: light-dark(#583840, #805850); --ot3: light-dark(#586078, #504860); --ot4: light-dark(#e8d8b8, #e0d8b8); --ot5: light-dark(#706848, #484828);
     /* type scale and shape */
@@ -148,10 +150,9 @@
   .lmore:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   .lmore:disabled { opacity: .35; cursor: default; }
   #tllanes .gut { position: absolute; bottom: 2px; font-size: 10.5px; color: var(--muted); }
-  #tllanes .rh { position: absolute; top: 2px; height: 34px; font-size: 10.5px; color: var(--muted); cursor: help; }
-  #tllanes .rh b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 10px; line-height: 1.05; color: var(--ink); font-weight: 600; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: none; }
-  #tllanes .rh b .w { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
-  #tllanes .rh .sc { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 1px; }
+  #tllanes .rh { position: absolute; bottom: 1px; height: 28px; font-size: 10.5px; color: var(--muted); cursor: help; }
+  #tllanes .rh b { display: block; font-size: 10px; line-height: 13px; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+  #tllanes .rh .ab { display: flex; gap: 1px; } #tllanes .rh .ab span { flex: none; text-align: center; font-size: 10px; line-height: 14px; }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
   .lh { top: 0; height: 38px; gap: 4px; justify-content: center; padding: 0; }  /* the logo, and the role's name under it where it fits */
   body:not(.tlday) .lh { flex-direction: column; gap: 3px; }
@@ -225,9 +226,13 @@
   .tl-detail .line { font: 12px var(--mono); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tl-legend { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: var(--fs-xs); color: var(--muted); }
   .tl-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .tl-legend span i.ramp { width: 56px; background: linear-gradient(90deg, var(--heat0), var(--heat1)); } .tl-legend b { color: var(--ink); }
+  .hc { display: inline-block; width: 14px; height: 12px; border-radius: 2px; } .hc.full { background: var(--full); box-shadow: inset 2px 0 0 var(--ink); }
+  .hc.none { background: repeating-linear-gradient(-45deg, transparent 0 3px, var(--faint) 3px 4px); }
   .tl-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
   #tlpop { position: fixed; z-index: 20; pointer-events: none; width: min(440px, 90vw); max-height: 360px; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow-2); padding: 11px 14px 12px; display: none; font-size: 13px; }
   #tlpop.show { display: block; }
+  #tlpop.res { pointer-events: auto; max-height: 70vh; overflow: auto; } #tlpop.res.over { pointer-events: none; }
   #tlpop .ph { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 13px; }
   #tlpop .ph .t { font-weight: 400; color: var(--muted); }
   #tlpop .sm { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }

@@ -95,34 +95,26 @@ async function loadUseHist(after, before) {
     for (const [id, v] of Object.entries(d.agents || {})) uh.tok[id] = v.quarters || [];
   } catch {}
 }
-// Called from resLines(): the "This machine" strip gets the CPU band under its lines, and a second
-// strip shows memory by agent.
-function useBands(out) {
+// Called from resLines(): this machine's CPU comes from the same 10 s samples as its agents' shares, so
+// the strip and the popup agree (a check reads 1 s every 30 s); checks fill in where no sample is. With
+// "This machine" hidden from the resources, the samples alone give its CPU and memory.
+function localLoad(src) {
   uh.watts = (tl.res?.local?.points || []).filter(p => p[1]["GPU W"] != null).map(p => [p[0], p[1]["GPU W"]]);
-  for (const g of out) g.lines = g.lines.filter(l => l.k !== "GPU W");  // watts are no percentage: only in the popup
   if (!uh.pts.length) return;
-  const local = out.find(g => g.n === "local");
-  if (local) {  // its CPU line from the same 10 s samples as the band, so the two agree (the check reads 1 s every 30 s)
-    local.band = "cpu";
-    const cpu = local.lines.find(l => l.k === "CPU");
-    if (cpu) cpu.pts = uh.pts.map(p => [p[0], { CPU: Object.values(p[1]).reduce((n, v) => n + v[0], 0) / uh.cpus }]);
-  }
-  out.splice(local ? out.indexOf(local) + 1 : 0, 0, { n: "use-mem", label: "Memory", band: "mem", lines: [] });
-  if (!local) out.unshift({ n: "use-cpu", label: "CPU", band: "cpu", lines: [] });
-}
-function bandOrder() {  // lead, helpers in lane order, others, then Claude Code itself and other at the outside
-  const ids = new Set(uh.pts.flatMap(p => Object.keys(p[1])));
-  const lane = id => id === "claude" ? 1e6 : id === "other:rest" || id === "other" ? 1e6 + 2 : isOther(id) ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
-  return [...ids].sort((x, y) => lane(x) - lane(y) || (x < y ? -1 : x > y ? 1 : 0));
+  const sum = (p, kind) => Object.values(p[1]).reduce((n, v) => n + bandVal(kind, v), 0), own = uh.pts.map(p => [p[0], { CPU: sum(p, "cpu") }]);
+  const local = src.find(s => s.n === "local");
+  if (!local) return void src.unshift({ n: "local", label: "This machine", machine: true, measure: {}, gap: 180, pts: uh.pts.map(p => [p[0], { CPU: sum(p, "cpu"), ...(uh.mem ? { Mem: sum(p, "mem") } : {}) }]) });
+  let i = 0; const near = t => { while (i < own.length && own[i][0] < t - 60) i++; return i < own.length && own[i][0] <= t + 60; };
+  const rest = local.pts.map(p => near(p[0]) ? [p[0], { ...p[1], CPU: undefined }] : p);
+  local.cpu = own.concat(rest.filter(p => p[1].CPU != null)).sort((a, b) => a[0] - b[0]);
 }
 // One colour per agent, everywhere on the page (the icon's shape says the role): --ag0..--ag8 in
 // orgchart.css, a light and a dark tone each. Given in start order from the timeline's list, which
 // always holds every agent of the session; the lead has its own. An agent gets the colour that has
-// been free longest, so agents at work at the same time share one only when all are taken; every
-// second user of a colour is hatched in the bands. Kept in localStorage: an agent that is woken up
+// been free longest, so agents at work at the same time share one only when all are taken. Kept in localStorage: an agent that is woken up
 // again after it ended would otherwise shift the later ones at a reload.
 const AG_N = 9;
-let agOf = { sid: null, at: null, map: {} };  // map: id -> n; colour n % AG_N, hatched when floor(n / AG_N) is odd
+let agOf = { sid: null, at: null, map: {} };  // map: id -> n; colour n % AG_N
 function agIdx(id) {
   if (agOf.sid !== sid) { let all = {}; try { all = JSON.parse(localStorage.getItem("teamKitAgentInk")) || {}; } catch {} agOf = { sid, at: null, map: all[sid] || {} }; }
   if (agOf.at !== tl.agents) {
@@ -147,64 +139,23 @@ const agentInk = id => id === "lead" ? inkOf("lead") : USE_GREY[id] || (agIdx(id
 const inkPx = v => { const m = /^var\((.+)\)$/.exec(v); return m ? cssVar(m[1]) : v; };
 const agentPx = id => inkPx(agentInk(id));
 const agentBadge = (a, cls = "") => badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), cls, agentInk(a.id));
-const bandHatched = id => id !== "lead" && !USE_GREY[id] && Math.floor((agIdx(id) || 0) / AG_N) % 2 === 1;
-const hatchCache = new Map();
-function bandFill(g, id) {
-  const ink = agentPx(id); if (!bandHatched(id)) return ink;
-  let c = hatchCache.get(ink);
-  if (!c) { c = document.createElement("canvas"); c.width = c.height = 6; const h = c.getContext("2d");
-    h.strokeStyle = ink; h.lineWidth = 2; h.beginPath(); h.moveTo(-1, 7); h.lineTo(7, -1); h.moveTo(5, 7); h.lineTo(7, 5); h.moveTo(-1, 1); h.lineTo(1, -1); h.stroke(); hatchCache.set(ink, c); }
-  return g.createPattern(c, "repeat");
-}
 function useType(id) { return id === "lead" ? "lead" : tl.by[id]?.type || lastData?.helpers?.find(h => h.id === id)?.type; }
 const bandVal = (kind, v) => kind === "cpu" ? v[0] / uh.cpus : uh.mem ? v[1] * 1e6 / uh.mem * 100 : 0;  // % of the machine
-function paintBand(g, st, X, t0, t1) {
-  const kind = st.g.band, order = bandOrder(), gap = (tl.day ? 60 : 10) * 3.5;
-  let i = 0, hi = uh.pts.length; while (i < hi) { const m = (i + hi) >> 1; if (uh.pts[m][0] < t0) i = m + 1; else hi = m; }
-  const runs = []; let run = [];
-  for (i = Math.max(0, i - 1); i < uh.pts.length; i++) {
-    const p = uh.pts[i]; if (run.length && p[0] - run[run.length - 1].t > gap) { runs.push(run); run = []; }
-    let c = 0; const cum = [0]; for (const id of order) { c += p[1][id] ? bandVal(kind, p[1][id]) : 0; cum.push(Math.min(100, c)); }
-    run.push({ t: p[0], y: Y(p[0]), cum });
-    if (p[0] > t1) break;
-  }
-  runs.push(run);
-  g.save(); g.globalAlpha = 0.6;
-  order.forEach((id, k) => {
-    g.fillStyle = bandFill(g, id);
-    for (const r of runs) {
-      if (r.length < 2) continue;
-      g.beginPath(); r.forEach((q, j) => j ? g.lineTo(X(q.cum[k + 1]), q.y) : g.moveTo(X(q.cum[k + 1]), q.y));
-      for (let j = r.length - 1; j >= 0; j--) g.lineTo(X(r[j].cum[k]), r[j].y);
-      g.closePath(); g.fill();
-    }
-  });
-  g.restore();
-}
 const bandSample = t => {  // the sample nearest to t
   let lo = 0, hi = uh.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (uh.pts[m][0] < t) lo = m + 1; else hi = m; }
   return [uh.pts[lo - 1], uh.pts[lo]].filter(p => p && Math.abs(p[0] - t) < (tl.day ? 90 : 25)).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
 };
-// Whose band is under the pointer, v % across the strip (slack: 3 px in %)? Many bands are thinner
-// than a pixel, so a helper's band within the slack wins over the wide greys. Null: nobody's.
-function bandAt(kind, t, v, slack) {
-  const p = bandSample(t); if (!p) return null;
-  let c = 0, best = null, bd = slack;
-  for (const id of bandOrder()) {
-    if (!p[1][id]) continue; const a = c; c += bandVal(kind, p[1][id]); if (USE_GREY[id]) continue;
-    const d = v < a ? a - v : v > c ? v - c : -1; if (d < bd) { bd = d; best = id; }
-  }
-  return best;
-}
-// Hover rows for a band strip: each agent's share at that moment, with its icon as in the column header.
+// Rows under a strip's values, for this machine: who uses the CPU or memory at that moment, or who has
+// the graphics card open. Each agent with its icon as in the column header.
 const bandBadge = id => USE_GREY[id] ? `<span class="tile sm" style="background:${USE_GREY[id]}"></span>` : agentBadge({ id, type: useType(id) || "?" }, "sm");
-function bandRows(kind, t, hot) {
-  const p = bandSample(t);
-  if (!p) return '<div class="muted" style="font-size:12px">No process sample at this time.</div>';
-  const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2] || r[0] === hot).sort((a, b) => b[2] - a[2]);
-  const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
-  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { cls: id === hot ? "rrow hot" : "rrow", badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
-    value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("") + (kind === "cpu" ? gpuAt(p, t) : "");
+function localRows(grp, t) {
+  const kind = { CPU: "cpu", Mem: "mem" }[grp.k], p = bandSample(t); if (!grp.cols.some(c => c.n === "local")) return "";
+  if (grp.k === "GPU") return gpuAt(p, t);
+  if (!kind) return "";
+  if (!p) return '<div class="muted" style="font-size:12px">Who used it: no sample at this time.</div>';
+  const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1).sort((a, b) => b[2] - a[2]);
+  return `<div class="sm" style="margin-top:4px">This machine, by agent (estimate${kind === "cpu" ? `; % of all ${uh.cpus} cores` : ""}):</div>` +
+    rows.map(([id, v, pc]) => `<div ${USE_GREY[id] ? "" : `data-use="${esc(id)}"`}>${fill("t-respop-row", { cls: "rrow", badge: bandBadge(id), name: useName(id), value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} %` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })}</div>`).join("");
 }
 // "Tokens in that hour": for the hover of a bar or a stretch.
 function tokHour(id, t) {

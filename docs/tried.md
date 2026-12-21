@@ -284,3 +284,10 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - Two reports showed twice not because of the `[harness: …` line itself but the "(`<` → `<\`)" in it: stripping `<[^>]+>` ran on to the next ">" and took the report's start. Now only real tags go.
   - Went: finding "click elsewhere" with `closest("#tlchat …")`. The click had already redrawn the chat, so its target was out of the page and every close let go at once; the event's path is used now.
   - Notes without opacity: 4.7:1 or more in light, 6.3 in dark (computed, also marked and hovered).
+- **Resource strips by type, as heat columns** (stayed, the person's choice out of three designs shown as a mock-up with 1, 2 and 4 machines). CPU, Mem, GPU, then a service's concurrency; in each a column per machine.
+  - Went: one strip per type with a line per machine (four lines cross in 36 px); one block per machine (310 px with four machines, 7 helper columns instead of 9 at 1270 px); and the strips per source before it, with the bands per agent (who uses what is in the popup now).
+  - Only `measure: "load"` is drawn. Budgets (Claude usage) only fill up until a reset, so their course shows no bottleneck; they are in the header. Disk went for the same reason: the checks measure space used, not reads and writes. A disk activity strip would fit; nothing measures it yet.
+  - Width at 1270 px: 102 px with one machine, 108 with two (was 210), 169 with four and a service; 10 helper columns fit instead of 9.
+  - One fixed scale, 0 to 90 % from pale to strong blue, then orange. Full against the nearest step of the scale: delta E at least 64, also simulated for the three kinds of colour blindness, light and dark; a dark edge marks it without colour. No data is slanted lines, never the colour of 0 %.
+  - Drawing and popup read one function (`resVal`), so they can't disagree: 321 points compared, 0 different. In Overview a row of pixels is the average of its checks, so a very short peak is softened there.
+  - The popup stands against the strips, and waits 90 ms while the mouse moves left over other strips, so an agent's row in it can be reached from the GPU strip too.
