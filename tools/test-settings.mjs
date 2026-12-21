@@ -107,6 +107,9 @@ try {
   const times = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
   for (const end = Date.now() + 15000; times() < 2 && Date.now() < end;) await new Promise(r => setTimeout(r, 100))
   await new Promise(r => setTimeout(r, 1500)); need(times() === 2, `budget checked ${times()} times around its reset, want 2`)
-} catch (e) { fails.push(String(e.stack || e)) } finally { srv?.kill(); rmSync(T, { recursive: true, force: true }) }
+} catch (e) { fails.push(String(e.stack || e)) } finally {
+  if (srv && srv.exitCode === null) { srv.kill(); await new Promise(ok => srv.on('exit', ok)) }  // it may still write in there
+  rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+}
 console.log(fails.length ? `${fails.length} of ${n} failed\n${fails.slice(0, 25).join('\n')}` : `${n} checks`)
 process.exit(fails.length ? 1 : 0)
