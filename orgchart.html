@@ -5,16 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="team-kit-token" content="{{TOKEN}}">
 <title>Team org chart</title>
+<script src="/static/js/theme.js"></script>
 <link rel="stylesheet" href="/static/orgchart.css">
 </head>
 <body>
 <header>
-  <h1>Team org chart</h1>
+  <h1><span class="brand" aria-hidden="true"><i class="fi">&#xf0e8;</i></span>Team org chart</h1>
   <span class="muted" id="sub"></span>
   <div class="spacer"></div>
   <button id="call" type="button" title="A voice call is open: show it"><i class="dot"></i> <span id="calltext">On a call</span></button>
   <button id="setupbtn" class="hbtn" type="button" title="Set up team-kit: your preferences for the lead">Setup</button>
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
+  <button id="themebtn" class="hbtn icon" type="button" title="Theme"><i class="fi t-system">&#xf042;</i><i class="fi t-light">&#xf185;</i><i class="fi t-dark">&#xf186;</i></button>
   <select id="sessions" title="Session"></select>
   <div id="hres" aria-label="Resources"></div>
 </header>

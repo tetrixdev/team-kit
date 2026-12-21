@@ -20,7 +20,16 @@ const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getH
 const dur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad2(Math.round(s % 60))}s` : `${Math.floor(s / 3600)}h ${pad2(Math.round(s % 3600 / 60))}m`;
 const durWords = s => s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h${Math.round(s % 3600 / 60) ? ` ${Math.round(s % 3600 / 60)} min` : ""}`;
 const nameOf = a => a.id === "lead" ? "Lead" : short(a.type);
-const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// A colour variable as the canvas can use it: the palette is light-dark(...), so it is resolved
+// through a hidden element and kept until the theme changes (themeChanged() empties the cache).
+const CSSV = new Map();
+const cssVar = n => {
+  if (!CSSV.has(n)) {
+    const p = $("#cssprobe") || document.body.appendChild(Object.assign(document.createElement("i"), { id: "cssprobe", hidden: true }));
+    p.style.color = ""; p.style.color = `var(${n}, transparent)`; CSSV.set(n, getComputedStyle(p).color);
+  }
+  return CSSV.get(n);
+};
 const endOf = a => a.done ? (a.last ?? a.first) : tl.end;
 
 function startTimeline() {
@@ -691,4 +700,4 @@ cols.addEventListener("click", ev => {
 });
 $("#tlback").onclick = () => { auto = true; tl.msg = null; tlShow(lastData?.call?.open ? "call" : "lead"); };
 new ResizeObserver(() => { const t = $("#tlhead"); document.documentElement.style.setProperty("--tlt", (($("header").offsetHeight || 0) + t.offsetHeight) + "px"); }).observe($("#tlhead"));
-matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", paint);
+addEventListener("themechange", () => { CSSV.clear(); paint(); });
