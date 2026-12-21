@@ -309,3 +309,8 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - The watched files are in the state file, so a restart keeps them, and a save while the server was down reloads too.
   - Half an emoji: replaced by the replacement mark; the state file is plain ASCII, so no text can break its writing.
   - Redirects are followed on the same host only (same port, or http to https): else "unknown". The cost: a site that sends `example.com` to `www.example.com` is no longer checked.
+
+## A hung graphics driver (December 2026)
+
+- **`timeout -k 1` around nvidia-smi** (went, not enough): with WSL's /dev/dxg hung, nvidia-smi sits in state D, KILL does nothing, and every check and every 10 s sample left one more behind (over 80 in 3 minutes).
+- **One guard for every nvidia-smi, in the check script itself** (stayed; `GPU_SH`): the process holds a file lock through an inherited descriptor, so a stuck one blocks all later ones by existing, also after its server is gone; an old one in state D in /proc blocks too; 60 s to 10 min of quiet afterwards. It runs detached and the check prints the newest answer, so nothing waits for the card. Checked with a fake that ignores TERM (`tools/test-gpu.py`): 8 askers at once start 1.

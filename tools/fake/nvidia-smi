@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in for the checks: the real nvidia-smi is never run by them (a hung driver would keep it
+# forever). FAKE_GPU=hang: never ends and ignores TERM. Each start is a line in $FAKE_LOG.
+echo $$ >> "${FAKE_LOG:-/dev/null}"
+if [ "${FAKE_GPU:-}" = hang ]; then trap '' TERM; while :; do sleep 0.2; done; fi
+case "$*" in
+  *query-gpu*) echo "Fake GPU, 42, 1000, 8000, 100.5";;
+  *compute-apps*) echo "123, 456";;
+  *) exit 1;;
+esac

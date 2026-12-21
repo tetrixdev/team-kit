@@ -10,7 +10,7 @@
 #    7-14 s and the type check was silently skipped. Started first, in the background.
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
-#    beside it tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
+#    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
 #  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
 # Fixture: $TK_FIXTURE (a folder shaped like ~/.claude/projects) or, made once, a copy of
@@ -24,6 +24,8 @@ ok()   { printf '  ok    %s\n' "$1"; }
 bad()  { printf '  FAIL  %s\n' "$1"; FAIL=1; }
 cleanup() { [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
+# Never the real nvidia-smi in a check, nor its guard's real state: with a hung driver each one started stays forever.
+export PATH="$HERE/fake:$PATH" TK_GPU_DIR="$W/gpu"
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
@@ -80,6 +82,7 @@ if [ ! -d "$FX" ]; then
   mkdir -p "$FX/$proj/$(basename "$sd")" && cp "$sd.jsonl" "$FX/$proj/" && cp -r "$sd/subagents" "$FX/$proj/$(basename "$sd")/"
   echo "  note  fixture made: frozen copy of session $(basename "$sd") in $FX"
 fi
+timeout 60 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
 # 3
 if [ -n "${VAL:-}" ]; then
@@ -149,5 +152,6 @@ PY
     done
   fi
 fi
+if wait $GPUT; then ok "nvidia-smi guard: $(cat "$W/gpu.out")"; else bad "nvidia-smi guard (tools/test-gpu.py):"; sed 's/^/        /' "$W/gpu.out" | tail -15; fi
 printf '%s in %.1fs\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"
 exit $FAIL

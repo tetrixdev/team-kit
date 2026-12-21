@@ -864,7 +864,9 @@ function detail() {
 // column stand out.
 function resPop(ev, h) {
   const pop = $("#tlpop"), grp = h.g, val = v => v == null ? "no data" : `${v > 0 && v < 9.95 ? v.toFixed(1) : Math.round(v)} %`;
-  const rows = grp.cols.map(c => { const v = resVal(c, h.t0, h.t); return fill("t-respop-row", { cls: c === h.col && grp.cols.length > 1 ? "rrow hot" : "rrow", badge: `<span class="hc${v == null ? " none" : v >= RES_FULL ? " full" : ""}" style="${v == null ? "" : `background:${resInk(v)}`}"></span>`, name: (c.ab ? c.ab + " · " : "") + c.name, value: val(v) }); });
+  // Why there is no GPU figure, for the moments since the last check only.
+  const why = c => c.k === "GPU" && h.t > Date.now() / 1000 - 300 && res?.sources?.find(s => s.name === c.n)?.data?.gpuError;
+  const rows = grp.cols.map(c => { const v = resVal(c, h.t0, h.t); return fill("t-respop-row", { cls: c === h.col && grp.cols.length > 1 ? "rrow hot" : "rrow", badge: `<span class="hc${v == null ? " none" : v >= RES_FULL ? " full" : ""}" style="${v == null ? "" : `background:${resInk(v)}`}"></span>`, name: (c.ab ? c.ab + " · " : "") + c.name, value: v == null && why(c) || val(v) }); });
   pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(h.t, true)} · % of the ${grp.k ? "machine" : "limit"}</span></div>${rows.join("")}${localRows(grp, h.t)}`;
   pop.classList.remove("seg"); pop.classList.add("show", "res");
   const room = h.left - 8, over = room < 220; pop.style.width = over ? "" : Math.min(340, room) + "px"; pop.classList.toggle("over", over);

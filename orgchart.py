@@ -1024,11 +1024,70 @@ MACHINE_TIMEOUT, SERVICE_TIMEOUT, CLAUDE_TIMEOUT = 20, 20, 60
 SSH_TARGET = re.compile(r"^(?:[A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # no leading '-' (user or host): never an ssh option
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
 
-# The standard machine check: plain POSIX sh, run locally or as `ssh <target> sh -s`.
-MACHINE_SH = r"""
+# The one way this server runs nvidia-smi, here and over ssh. When the driver hangs (WSL's /dev/dxg),
+# an nvidia-smi sits in state D, no signal ends it, and each new one adds to the pile. So: at most one
+# at a time per computer over all page servers. It runs detached and holds a file lock itself (inherited
+# fd 9), so a stuck one keeps the lock for as long as it exists, whoever started it; ~/.cache/team-kit/gpu.lock
+# says its pid and start. Any older nvidia-smi in state D (looked up in /proc by name) blocks too.
+# After trouble it waits 60 s, then 120, ... up to 600; an answer resets that. Nobody waits for the card:
+# gpu_start starts a question, gpu_read prints the newest answer (or why there is none).
+GPU_SH = r"""
 LC_ALL=C; export LC_ALL
-if timeout -k 1 1 true 2>/dev/null; then t() { timeout -k 1 "$@"; }  # KILL a second later: a hung nvidia-smi can ignore TERM
-elif command -v timeout >/dev/null 2>&1; then t() { timeout "$@"; }; else t() { shift; "$@"; }; fi
+G=${TK_GPU_DIR:-$HOME/.cache/team-kit}; GP=${TK_GPU_PROC:-/proc}; GX=
+for n in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do command -v "$n" >/dev/null 2>&1 && { GX=$n; break; }; done
+g_now() { date +%s; }
+g_state() { UNTIL=0; N=0; STUCK=0; [ -f "$G/gpu.state" ] && read -r UNTIL N STUCK < "$G/gpu.state"; UNTIL=${UNTIL:-0}; N=${N:-0}; STUCK=${STUCK:-0}; }
+g_save() { echo "$1 $2 $3" > "$G/gpu.state.$$" && mv -f "$G/gpu.state.$$" "$G/gpu.state"; }
+g_trouble() { N=$((N + 1)); w=$((N > 10 ? 600 : 60 * N)); g_save $(($(g_now) + w)) $N 0; }
+# "old": one hangs in state D for 10 s or more; "new": one is in D this moment (also a healthy one can be)
+g_hung() {
+  up=$(cut -d. -f1 /proc/uptime 2>/dev/null); hz=$(getconf CLK_TCK 2>/dev/null || echo 100); r=
+  for c in $(grep -lx nvidia-smi "$GP"/[0-9]*/comm 2>/dev/null); do
+    d=${c%/comm}
+    a=$(cat "$d/stat" "$d"/task/*/stat 2>/dev/null | sed 's/^.*) //' | awk -v u="${up:-0}" -v h="$hz" '$1 == "D" { print (u - $20 / h >= 10) ? "old" : "new"; exit }')
+    [ "$a" = old ] && { echo old; return; }
+    [ -n "$a" ] && r=$a
+  done
+  echo $r
+}
+g_ask() {  # in the background: <name> <arguments>
+  k=$1; shift
+  exec 9>>"$G/gpu.lock" || exit
+  if ! flock -w 2 9; then
+    read -r p t < "$G/gpu.lock"
+    [ $(($(g_now) - ${t:-0})) -ge 12 ] && { g_state; [ "$STUCK" = 1 ] || g_save "$UNTIL" "$N" 1; }
+    exit
+  fi
+  h=$(g_hung); g_state
+  [ "$h" = old ] && { [ "$STUCK" = 1 ] || g_save "$UNTIL" "$N" 1; exit; }
+  [ -n "$h" ] && exit
+  [ "$STUCK" = 1 ] && { g_trouble; exit; }  # the stuck one is gone: now the wait starts
+  [ "$UNTIL" -gt "$(g_now)" ] && exit
+  # (the shell's own pid: it stays until the nvidia-smi under it has ended)
+  echo "$(sh -c 'echo $PPID') $(g_now)" > "$G/gpu.lock"
+  if timeout -k 1 1 true 2>/dev/null; then timeout -k 1 8 "$GX" "$@"; else timeout 8 "$GX" "$@"; fi > "$G/gpu.$k.new" 2>&1; rc=$?
+  g_state
+  case $rc in 124|137|143) g_trouble; exit;; esac
+  g_save 0 0 0; mv -f "$G/gpu.$k.new" "$G/gpu.$k"
+}
+gpu_start() {
+  [ -n "$GX" ] && command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "$G"
+  (trap '' HUP; g_ask "$@") </dev/null >/dev/null 2>&1 &
+}
+gpu_read() {  # <name>: the answer when it is at most 90 s old
+  [ -n "$GX" ] || return 0
+  command -v flock >/dev/null 2>&1 || { echo "the graphics card is not asked: no flock on this machine"; return; }
+  g_state; m=$(date -r "$G/gpu.$1" +%s 2>/dev/null || echo 0)
+  if [ "$STUCK" = 0 ] && [ "$UNTIL" -le "$(g_now)" ] && [ $(($(g_now) - m)) -le 90 ] ; then cat "$G/gpu.$1"
+  elif [ "$STUCK" = 1 ] || [ "$UNTIL" -gt "$(g_now)" ] || [ "$(g_hung)" = old ]; then echo "the graphics card doesn't answer"
+  else echo "no answer from the graphics card yet"; fi
+}
+"""
+
+# The standard machine check: plain POSIX sh, run locally or as `ssh <target> sh -s`.
+MACHINE_SH = GPU_SH + r"""
+gpu_start machine --query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits
 echo "@uname"; uname -sn
 echo "@nproc"; nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null
 echo "@load"; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null
@@ -1038,9 +1097,7 @@ echo "@stat2"; head -1 /proc/stat 2>/dev/null
 echo "@mem"; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null || { echo "MemTotalBytes: $(sysctl -n hw.memsize 2>/dev/null)"; vm_stat 2>/dev/null; }
 echo "@disk"; df -Pk / 2>/dev/null | tail -1
 echo "@gpu"
-for n in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
-  if command -v "$n" >/dev/null 2>&1; then t 8 "$n" --query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits 2>&1; break; fi
-done
+gpu_read machine
 echo "@end"
 """
 
@@ -2505,17 +2562,23 @@ def parse_pmon(out):
     return got
 
 
-def gpu_use(exe):
+def gpu_ask(name, args):
+    """What nvidia-smi last said to this question, and asks it again: through the guard (GPU_SH), so
+    one at a time and without waiting for a card that hangs."""
+    return run_cmd(["sh", "-s"], 8, stdin=GPU_SH + f"gpu_start {name} {args}\nsleep 1\ngpu_read {name}\n")[1]
+
+
+def gpu_use():
     """Use per program where the driver tells it (native Linux; not under WSL). Asked again after
     10 minutes when it had nothing to say."""
     if time.time() < PMON["off_until"]:
         return {}
     try:
-        rc, out, _ = run_cmd([exe, "pmon", "-c", "1", "-s", "u"], 5)
+        out = gpu_ask("pmon", "pmon -c 1 -s u")
     except RuntimeError:
-        rc, out = 1, ""
-    got = parse_pmon(out) if rc == 0 else {}
-    if not got:
+        out = ""
+    got = parse_pmon(out)
+    if not got and "graphics card" not in out:  # (no answer yet is not a "no")
         PMON["off_until"] = time.time() + 600
     return got
 
@@ -2523,19 +2586,16 @@ def gpu_use(exe):
 def gpu_procs():
     """{pid: (GPU memory in MiB or None, % of the card or None)} of the programs that have the card
     open, from nvidia-smi, or {} with no NVIDIA GPU."""
-    exe = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else None)
-    if not exe:
-        return {}
     try:
-        rc, out, _ = run_cmd([exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], 8)
+        out = gpu_ask("apps", "--query-compute-apps=pid,used_memory --format=csv,noheader,nounits")
     except RuntimeError:
         return {}
     got = {}
-    for line in out.splitlines() if rc == 0 else []:
+    for line in out.splitlines():
         p = [x.strip() for x in line.split(",")]
         if len(p) == 2 and p[0].isdigit():
             got[int(p[0])] = float(p[1]) if re.fullmatch(r"\d+(?:\.\d+)?", p[1]) else None
-    use = gpu_use(exe) if got else {}
+    use = gpu_use() if got else {}
     return {pid: (mem, use.get(pid)) for pid, mem in got.items()}
 
 
