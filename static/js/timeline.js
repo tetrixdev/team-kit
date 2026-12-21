@@ -107,8 +107,9 @@ async function loadTimeline(force) {
       takeAgents(d); tl.end = d.end; const from = Math.max(tl.lo, d.start);
       for (const [k, m] of tl.msgs) if (m.t >= from) tl.msgs.delete(k);
       d.messages.forEach(m => m.t >= tl.lo && tl.msgs.set(m.id, m)); mergeSegs(d, from);
-      const srcs = convSrcs(), cs = await Promise.all(srcs.map(s => convQ(s, tl.conv[s] ? from : tl.lo)));
-      srcs.forEach((s, i) => { const old = tl.conv[s]; tl.conv[s] = old ? old.filter(it => it.t < from).concat(cs[i].items || []) : (cs[i].items || []); });
+      const srcs = convSrcs(), had = srcs.map(s => !!tl.conv[s]), cs = await Promise.all(srcs.map((s, i) => convQ(s, had[i] ? from : tl.lo)));
+      srcs.forEach((s, i) => { const old = had[i] && tl.conv[s];  // asked for whole: it replaces what tlShow fetched meanwhile, else every row stands twice
+        tl.conv[s] = old ? old.filter(it => it.t < from).concat(cs[i].items || []) : (cs[i].items || []); });
     }
     await loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
     layout(); if (tl.day && tl.lo > dayStart() + 0.5) setTimeout(ensureDay);
@@ -485,7 +486,7 @@ function measureChat(items = tl.items || []) {
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i]; if (!it) continue;
     const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: it.kind === "agentmsg" ? agentInk(it.m.from) : S[speaker(it)]?.ink || "var(--muted)", key: it.m?.id || it.key || `${it.kind}|${it.t}|${(it.text || "").slice(0, 60)}` });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: it.kind === "agentmsg" ? agentInk(it.m.from) : S[speaker(it)]?.ink || "var(--muted)", key: it.m ? "m:" + it.m.id : it.key || `${it.kind}|${it.t}|${(it.text || "").slice(0, 60)}` });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -526,6 +527,7 @@ const chatEnd = () => $("#tlchatin").offsetHeight - (parseFloat($("#tlchatin").s
 function holdRow(c, click) { if (c) { tl.hold = { key: c.key, top: c.top - $("#tlchat").scrollTop, y: scrollY, click }; tl.pinned = false; } }
 function dropHold() { tl.hold = null; chatPad(0); }
 function applyHold() {
+  if (!tl.hold && tl.pinned) keepLine();
   const h = tl.hold; if (!h) return false;
   const c = tl.msg || tl.day ? null : tl.cels.find(c => c.key === h.key), chat = $("#tlchat"); if (!c) { dropHold(); return false; }
   const want = Math.max(0, c.top - h.top), short = want + chat.clientHeight - chatEnd();
@@ -542,9 +544,45 @@ function barsToChat() {  // the bars to the moment at the chat's bottom
   p == null ? scrollTo(0, document.documentElement.scrollHeight) : scrollToY(p);
   if (tl.hold) tl.hold.y = scrollY; tl.pinned = false;
 }
-function pinChat() { dropHold(); tl.pinned = true; scrollTo(0, document.documentElement.scrollHeight); sync(); paint(); }
+function pinChat() { dropHold(); tl.keep = null; tl.pinned = true; scrollTo(0, document.documentElement.scrollHeight); sync(); paint(); }
 // Before the row changes: a click (or Enter) on anything that opens in the chat.
-const holdClicked = el => holdRow((tl.cels || []).find(c => c.el === el.closest("#tlchat .ci")), true);
+function holdClicked(el) {
+  const c = (tl.cels || []).find(c => c.el === el.closest("#tlchat .ci")), k = el.dataset.toggle, d = el.parentElement;
+  holdRow(c, true);
+  tl.keep = c && !(k ? opened.has(k) : d.open) ? { key: c.key, sel: k ? `[data-toggle="${CSS.escape(k)}"]` : `details[data-open="${CSS.escape(d.dataset.open || "")}"] > summary`, fresh: d.dataset.open } : null;
+}
+// What was opened last (tl.keep), as it stands now: its clicked line's top and its own bottom edge,
+// from the top of what the chat shows. Looked up each time, as a redraw makes new elements.
+function openedAt() {
+  const k = tl.keep, el = k && tl.cels.find(c => c.key === k.key)?.el.querySelector(k.sel); if (!el) return null;
+  const y = $("#tlchat").getBoundingClientRect().top;
+  return { line: el.getBoundingClientRect().top - y, bottom: el.parentElement.getBoundingClientRect().bottom - y };
+}
+// Opened past the chat's bottom edge: the chat moves down until its end shows, with 12 px of room,
+// but no further than the clicked line at the top or the end of the chat. What moves is the place where
+// the row is held, and the way left is measured in every frame, so a live redraw in between can't make it jump.
+function revealOpened() {
+  const h = tl.hold, user = tl.chatUser, chat = $("#tlchat"), t0 = performance.now(), ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150;
+  let done = 0;
+  const step = () => {
+    if (!h || tl.hold !== h || tl.chatUser !== user) return;  // let go, or the person scrolls or clicks
+    const o = openedAt(); if (!o) return;
+    const left = Math.min(o.bottom + 12 - chat.clientHeight, o.line, chatEnd() - chat.scrollTop - chat.clientHeight);
+    if (left < 0.5) return;
+    const x = ms ? Math.min(1, (performance.now() - t0) / ms) : 1, e = 1 - (1 - x) ** 3;
+    h.top -= x === 1 ? left : left * (e - done) / (1 - done); done = e;
+    if (!applyHold()) scrollTo(0, document.documentElement.scrollHeight);  // at the end of the chat: it follows again
+    sync(); paint();
+    if (x < 1) requestAnimationFrame(step);
+  };
+  step();
+}
+// Following new messages stops where it would push the line opened last out at the top; it is held there.
+function keepLine() {
+  const o = !tl.msg && !tl.day && openedAt(), chat = $("#tlchat"); if (!o) return;
+  const over = chatEnd() - chat.clientHeight - chat.scrollTop - o.line;  // how far above the top it would go
+  if (over > 1) { holdRow(tl.cels.find(c => c.key === tl.keep.key)); tl.hold.top -= o.line; }
+}
 document.addEventListener("click", e => { const s = e.target.closest("#tlchat summary"); if (s) holdClicked(s); }, true);
 // Down, with the bars already at the end but the chat held above its own: to the bottom of both.
 const atPageEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
@@ -603,7 +641,7 @@ $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat:
   if (performance.now() - (tl.chatUser || 0) > 1200) return sync();
   const short = chat.scrollTop + chat.clientHeight - chatEnd();
   if (short >= -1.5) return pinChat();  // at the end of the rows, or in the room left below a closed one
-  chatPad(0); tl.chatSet = chat.scrollTop;
+  chatPad(0); tl.keep = null; tl.chatSet = chat.scrollTop;
   holdRow(tl.cels.find(c => c.top + c.h > chat.scrollTop));
   barsToChat();
 });
@@ -613,6 +651,7 @@ addEventListener("scroll", () => {
   tl.scrolled = performance.now();
   if (tl.hold && Math.abs(scrollY - tl.hold.y) >= 1.5) dropHold();  // the bars were scrolled: the chat follows them again
   tl.pinned = !tl.hold && innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
+  if (!tl.pinned && !tl.hold) tl.keep = null;
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); paint(); if ($("#tlcols").getBoundingClientRect().top > -900) loadEarlier(); });
 }, { passive: true });
 // A resize keeps the time at the bottom line (paint remembers it while the window size is unchanged).
@@ -932,7 +971,7 @@ document.addEventListener("click", e => { if (!e.target.closest("#tlpop") && !e.
 // Choose what the chat column shows (timeline view): an agent's chat, the call, or one message.
 async function tlShow(src, msg) {
   const tRef = tAt(refY());
-  dropHold(); tl.msg = msg || null; if (src) tl.src = src;
+  dropHold(); tl.keep = null; tl.msg = msg || null; if (src) tl.src = src;
   if (!tl.msg && tl.lo !== null && !tl.conv[tl.src]) { try { tl.conv[tl.src] = (await convQ(tl.src, tl.lo)).items || []; } catch { tl.conv[tl.src] = []; } }
   if (tl.lo === null) { drawChat(); return; }
   const pinned = tl.pinned; layout(); if (!pinned) scrollToY(Y(tRef));

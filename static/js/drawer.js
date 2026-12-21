@@ -109,6 +109,7 @@ document.addEventListener("click", e => {
   e.stopPropagation();
   if (e.target.closest("#drawer")) return drawConversation(false);
   layout();  // the clicked row stays where it is (holdRow)
+  if (opened.has(k)) revealOpened();
 }, true);
 
 // A <details> opened or closed (toggle does not bubble, so caught on the way down): remembered for
@@ -117,7 +118,9 @@ document.addEventListener("toggle", e => {
   const d = e.target; if (!(d instanceof HTMLDetailsElement) || !d.dataset.open) return;
   if (d.open && d.dataset.am) { const b = d.querySelector(".amb"), m = tl.msgs.get(d.dataset.am); if (m && !b.innerHTML) b.innerHTML = amBody(m); }
   d.open ? opened.add(d.dataset.open) : opened.delete(d.dataset.open);
-  if (d.closest("#tlchat")) chatReflowed();
+  if (!d.closest("#tlchat")) return;
+  chatReflowed();
+  if (tl.keep?.fresh === d.dataset.open) { tl.keep.fresh = null; if (d.open) revealOpened(); }  // clicked, not opened again by a redraw
 }, true);
 
 document.addEventListener("click", e => {
