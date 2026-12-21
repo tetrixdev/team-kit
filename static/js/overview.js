@@ -111,15 +111,16 @@ function paintStretches(g, G, off, Hv, vis, col, bx) {
     for (const [t] of a.errs || []) { if (t < tl.d0) continue; const y = Y(t); if (vis(y, y)) g.fillRect(x - 3, y - 1.5, 3, 3); }
   }
 }
-// The heat strip: per 15 minutes, how many agents were busy on average. Square-root scale so a
-// quiet quarter still shows; empty quarters are left blank.
+// The heat strip: per 15 minutes, how many agents were busy on average (busy-seconds / 900), on an
+// absolute square-root scale: 1 agent fully busy is about 0.6, 3 or more is full. A faint floor
+// keeps quiet quarters visible; empty quarters are left blank.
 function paintHeat(g, G, vis) {
   if (!tl.heat) return;
-  const mx = Math.max(1, ...tl.heat.values()), c = cssVar("--accent");
+  const c = cssVar("--accent");
   g.fillStyle = c;
   for (const [b, v] of tl.heat) {
     const y0 = Y(b), y1 = Y(b + HEAT); if (!vis(y0, y1) || y1 - y0 < 0.5) continue;
-    g.globalAlpha = 0.12 + 0.88 * Math.sqrt(v / mx); g.fillRect(G.lanesR + 2, y0, 8, Math.max(0.8, y1 - y0 - 0.5));
+    g.globalAlpha = 0.12 + 0.88 * Math.min(1, Math.sqrt(v / HEAT / 3)); g.fillRect(G.lanesR + 2, y0, 8, Math.max(0.8, y1 - y0 - 0.5));
   }
   g.globalAlpha = 1;
 }
