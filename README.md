@@ -20,7 +20,7 @@ Claude can show you something beside the chat and the timeline: just say so ("sh
 
 `action` (`show`, `minimise`, `restore`, `reload`, `close`) and `width` (20-100 percent of the space beside the chat; 100 takes the timeline's place, as it always does with under 1000 px beside the chat) change what is shown; with no arguments the tool says what is shown, also after you changed it by hand. What is shown survives a restart of the page server (`~/.cache/team-kit/panes/`, one file per session, dropped after 30 days).
 
-HTML from a file or from Claude runs sandboxed in an origin of its own: it can run scripts and load from the web, but it can't read the org chart page, its API or your cookies. Only web files (HTML, CSS, scripts, images, fonts, media, JSON, text) from the shown file's own folder are served, under a random address; never hidden files or links that lead out of it. The page can't `fetch()` those files either: put data in the page or in a `.js` file.
+HTML from a file or from Claude runs sandboxed in an origin of its own: it can run scripts and load from the web, but it can't read the org chart page, its API or your cookies. Only web files (HTML, CSS, scripts, images, fonts, media, JSON, text) from the shown file's own folder are served, under a random address; never hidden files or links that lead out of it. The page can't `fetch()` those files or show one in a frame of its own: put data in the page or in a `.js` file, and an inner frame in `srcdoc`. No other site can put the org chart page or this window in a frame.
 
 ## Resources
 

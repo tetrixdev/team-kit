@@ -516,7 +516,7 @@ export const register: Register = (on) => {
         'file: the absolute path of an .html file; scripts, styles, images and fonts next to it load too, and the window reloads each time ' +
         'one of them is saved, so prefer it for anything you will keep changing. ' +
         'html: a full document or a fragment. Your HTML may run scripts and load from the web, but it is sandboxed: no cookies, no local storage, ' +
-        'no access to the org chart page, and fetch() of a file next to it fails (put data in the page or in a .js file). ' +
+        'no access to the org chart page, and fetch() of a file next to it, or a frame showing one, fails (put data in the page or in a .js file, and an inner frame in srcdoc). ' +
         "action: 'show' (default), 'minimise', 'restore', 'reload' or 'close'; without url, file or html, an action, width or title applies to what is " +
         'already shown. width: percent of the space beside the chat, 20-100; 100 takes the place of the timeline. ' +
         'With under 1000 px beside the chat the window always takes the place of the timeline, whatever the width. chart_screenshot can not draw what is inside the window. ' +

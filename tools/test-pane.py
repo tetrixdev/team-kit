@@ -137,12 +137,37 @@ try:
     need(a["openedTab"] is False and a["tabs"] == ["127.0.0.1"], f"tabs: {a}")
     st, h, b = req("GET", p["url"])
     need(st == 200 and b"<b>hi</b>" in b and b"<!doctype html>" in b, "html fragment not served")
-    csp = h["Content-Security-Policy"]
+    csp, framers = (h.get_all("Content-Security-Policy") + [None])[:2]
+    need(framers == f"frame-ancestors http://127.0.0.1:{port} http://localhost:{port}" and h["X-Frame-Options"] is None, f"/pane/ may be framed by: {framers}")
     need(csp.startswith("sandbox ") and "same-origin" not in csp and "top-navigation" not in csp and "escape" not in csp, f"CSP {csp}")
     need(h["X-Content-Type-Options"] == "nosniff" and h["Referrer-Policy"] == "no-referrer" and h["Access-Control-Allow-Origin"] is None, "headers of /pane/")
     need(until(lambda: events[-1] and events[-1]["key"] == p["key"]), "no live event for a new pane")
     p2 = tool(html="<b>2</b>")["pane"]
     need(p2["key"] == p["key"] and p2["v"] > p["v"] and p2["rev"] > p["rev"], f"html again: {p2}")
+
+    # nobody may frame the page or an API answer, errors and refusals too
+    for path in ("/", f"/api/pane?id={sid}", f"/api/session?id={sid}", "/api/whoami", "/api/sessions", "/api/tweaks", "/static/js/pane.js", "/none", "/pane/x/", f"/api/events?id={sid}"):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=8); c.request("GET", path); h = c.getresponse().headers; c.close()
+        need("frame-ancestors 'none'" in (h.get_all("Content-Security-Policy") or []) and h["X-Frame-Options"] == "DENY", f"{path} may be framed")
+    need(req("POST", "/api/pane", {"id": sid})[1]["X-Frame-Options"] == "DENY", "a POST answer may be framed")
+
+    # hostile HTML must not hold up the server (one regex did, for seconds)
+    big = 1 << 20
+    for what, src in {"comments": "<!--a-->" * (big // 8) + "<p>x", "few comments": "<!--a-->" * 22 + "<p>x", "open comments": "<!--" * (big // 4), "blanks": " " * big, "comment ends": "<!--" + "-->" * (big // 3),
+                      "titles": "<title>" * (big // 7), "open titles": "<title " * (big // 7), "title ends": "<title>" + "</titl" * (big // 6), "digits": "<title>&#" + "9" * big + "</title>",
+                      "a title of blanks": "<title>" + " " * big + "</title>"}.items():
+        t = time.time()
+        try:
+            a = tool(html=src); t1 = time.time(); st, _, b = req("GET", a["pane"]["url"]); t2 = time.time()
+        except OSError:
+            need(False, f"1 MB of {what}: no answer in 8 s")
+            break
+        need(st == 200 and len(b) > len(src) and max(t1 - t, t2 - t1) < .05, f"1 MB of {what}: shown in {t1 - t:.3f} s, served in {t2 - t1:.3f} s")
+    for src, whole in {"<!doctype html>x": 1, " \n<!-- a > b --><!--> <HTML lang=en>x": 1, "<!-- c --><p>x": 0, "<!-- <html> x": 0, "<htmlx>": 0, "": 0}.items():
+        if src:
+            tool(html=src); need((req("GET", pane()["url"])[2] == src.encode()) == bool(whole), f"whole document or fragment: {src!r}")
+    for src, want in {"<TITLE lang=en>A\n &lt;b></title><title>B</title>": "A <b>", "<titles>x</titles><title>C</title >": "C", "<title>": "Page", "<title> </title>": "Page"}.items():
+        need((got := tool(html=src)["pane"]["title"]) == want, f"title of {src!r}: {got!r}")
 
     # actions, width, the person's hand
     r0 = pane()["rev"]

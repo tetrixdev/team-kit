@@ -3060,6 +3060,41 @@ def frame_check(url, page):
     return box[0] if box else (None, "no answer within 2 seconds")
 
 
+# Both read untrusted HTML while every other request waits (one long regex holds Python's lock), so
+# they look at the start only and never go back over it.
+HTML_HEAD = 65536
+
+
+def html_whole(text):
+    """Whether `text` is a whole document (a doctype or <html> after blanks and comments), not a fragment."""
+    text, at = text[:HTML_HEAD], 0
+    while True:
+        at = re.compile(r"\s*").match(text, at).end()
+        if not text.startswith("<!--", at):
+            return bool(re.compile(r"<(?:!doctype|html)\b", re.I).match(text, at))
+        end = text.find("-->", at + 2)  # + 2: "<!-->" is a whole comment
+        if end < 0:
+            return False
+        at = end + 3
+
+
+def html_title(text):
+    """The first <title> in `text`, in one line; "" without one."""
+    text = text[:HTML_HEAD]
+    m = re.search(r"<title(?=[\s/>])", text, re.I)
+    start = text.find(">", m.end()) + 1 if m else 0
+    end = re.compile(r"</title", re.I).search(text, start) if start else None
+    if not end:
+        return ""
+    import html as htmllib
+    return " ".join(htmllib.unescape(text[start:min(end.start(), start + 2000)]).split())
+
+
+def pane_framers():
+    """Who may frame /pane/: the org chart page itself, under each name it answers to."""
+    return f"http://127.0.0.1:{PORT} http://localhost:{PORT}" + (f" https://{REMOTE['dns']}:{REMOTE['https']}" if REMOTE["on"] else "")
+
+
 def pane_source(body):
     """The new pane's content from a tool call: exactly one of url, file and html."""
     given = [k for k in ("url", "file", "html") if body.get(k) not in (None, "")]
@@ -3106,10 +3141,7 @@ def pane_source(body):
         with real.open("rb") as fh:
             text = fh.read(65536).decode("utf-8", "replace")
         out = {"kind": "html", "file": str(real), "root": str(root), "mtime": mtime, "title": f.name}
-    m = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
-    if m and m[1].strip():
-        import html as htmllib
-        out["title"] = " ".join(htmllib.unescape(m[1]).split())
+    out["title"] = html_title(text) or out["title"]
     return {**out, "blocked": False, "why": None}
 
 
@@ -3179,8 +3211,18 @@ def pane_act(sid, body, tool):
 
 
 class H(BaseHTTPRequestHandler):
+    framed_by = ""  # the origins that may show this answer in a frame; only /pane/ sets it
+
     def log_message(self, *a):
         pass
+
+    def end_headers(self):
+        """Every answer says who may frame it: nobody, or a hidden copy of the page on another site
+        could catch the person's clicks (error pages and streams pass here too)."""
+        self.send_header("Content-Security-Policy", "frame-ancestors " + (self.framed_by or "'none'"))
+        if not self.framed_by:
+            self.send_header("X-Frame-Options", "DENY")
+        super().end_headers()
 
     def send(self, body, ctype="application/json", status=200):
         b = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -3233,7 +3275,7 @@ class H(BaseHTTPRequestHandler):
             if rel:
                 return self.send_error(404)
             body = p["html"]
-            if not re.match(r"\s*(<!--.*?-->\s*)*<(!doctype|html)\b", body, re.S | re.I):  # a fragment
+            if not html_whole(body):
                 body = ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
                         '<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:16px}</style></head><body>\n' + body + "\n</body></html>")
             body = body.encode("utf-8", "replace")
@@ -3253,6 +3295,7 @@ class H(BaseHTTPRequestHandler):
                 if seen is not None and len(seen) < 200:
                     seen.setdefault(str(real), st.st_mtime_ns)
         ctype = PANE_TYPES[ext]
+        self.framed_by = pane_framers()
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
