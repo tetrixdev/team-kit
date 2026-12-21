@@ -1,6 +1,6 @@
 # Working towards a hard goal with a team of AI helpers
 
-Version 1, December 2026. Every rule here comes from something that went right or wrong on a real project; the examples say what. It has been used on one project so far.
+Version 1, December 2026. Every rule here comes from something that went right or wrong on a real project; the examples say what. It has been used on several projects.
 
 ## The idea in short
 
@@ -27,7 +27,7 @@ Measure the real thing, or find published figures with their source, before sett
 - *Learned:* of 434 goals inherited from the old version, none came from the real world. They were the old version's own best scores.
 
 **Write down the resources as well,** beside the goal and the tests: every processor, graphics card, memory, AI budget and the person's own time; what each is good at, who uses it now, who goes first. Give different kinds of work different machines where they suit it, so that nobody queues (for example: long solving on the graphics card, short tests on the processor). Look at it again whenever the bottleneck moves.
-- Machines exist to be used: with the person's yes, helpers claim what they need and the Flow watcher fills idle processors and graphics cards. Cap each long job instead, so nothing is overrun: thread counts set (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`), `nice`, one heavy compile at a time per machine behind a lock, a minimum of free memory kept.
+- Machines exist to be used: with the person's yes, helpers claim what they need and the Flow watcher fills idle processors and graphics cards. Cap each long job instead, so nothing is overrun: threads (`OMP_NUM_THREADS` and the like), `nice`, one heavy compile per machine behind a lock, memory left free.
 
 ### 3. Make checking extremely fast
 This comes before any improvement, because it multiplies everything after it. Aim at a second from change to score. Choose the programming language, the machine and the size of the test set for that.
@@ -35,7 +35,7 @@ This comes before any improvement, because it multiplies everything after it. Ai
 - Build or compile time is check time. Tens of seconds per change, experiments included, is a bottleneck to fix at once.
 - Measure the whole turnaround as well: from a new version to the person (or a blind helper) trying it. Aim for one to two minutes.
 - Same input, same result, always. Without that no small gain can be trusted.
-- One test run at a time on a machine, so timings are clean.
+- A timing run gets the machine to itself; everything else runs side by side, each job capped.
 
 ### 4. Find out what is possible at all
 Build something slow that may take minutes for one answer but comes close to the best possible. It tells you how far you are from the ceiling, whether a test asks the impossible, and what the best answer looks like.
@@ -60,10 +60,10 @@ Each role is its own helper with its own context. The point is that no one judge
 | **Challenger** | builds one radically different approach deep, beside the main line, to beat it | be stopped because the first rounds score lower |
 | **Teacher** | slow, thorough solving: the best possible answer and which limit holds it back | share code with whatever checks its answers |
 | **Reference** | the researcher: collects how the real world does it, with sources and licences; turns it into ranges; answers open questions | turn a guess or a generated example into a goal |
-| **Speed** | makes the check and the program faster with identical results, aiming at 100 times | change what is measured |
+| **Speed** | makes the check and the program faster with identical results | change what is measured |
 | **Flow watcher** (in a company: operations or process improvement) | finds the one thing that holds up the whole team right now and says it plainly: "the bottleneck is X, it costs us Y". Looks in this order: is this work needed at all, can the process be smarter, can the machines be divided better, and only then is more machine needed. Runs at all times while helpers work, a round about every 15 minutes (`pace.py`, the org chart's resources, each helper's current work); fixes what is harmless | make a change with impact without asking the person, through the Lead; loosen a check to go faster |
 
-Small project: Lead, Builder, Breaker and Critic are enough. Add the Flow watcher as soon as helpers run, Reference at the start, Speed when a check takes over a few seconds, Teacher when nobody knows the ceiling, Challenger when gains dry up.
+Small project: Lead, Builder, Breaker and Critic, plus the Flow watcher whenever helpers run. Add Reference at the start, Speed when a check takes over a few seconds, Teacher when nobody knows the ceiling, Challenger when gains dry up.
 
 ## Rules that made the difference
 
@@ -75,7 +75,7 @@ Small project: Lead, Builder, Breaker and Critic are enough. Add the Flow watche
 - **Beware of a local high:** a place where every small change makes it worse although something much better exists. Sign: an hour of rounds with no gain. Then stop tuning and send the challenger, or remove a limit.
 - **No in-between solutions.** If the better final solution is known, build that.
 - **Nothing is sacred:** not the language, the method, the structure, the tests, nor what was built yesterday. If it no longer fits the goal or the speed, scrap it and start again; old work becomes a reference, not a foundation. Only the agreed goal and acceptance tests change with the person alone.
-- **Not letting go of what we built:** count the tries spent inside one structure. When it keeps growing patches or off switches, start drastic Challengers that don't reuse it.
+- **Sunk cost:** count the tries spent inside one structure. When it keeps growing patches or off switches, start drastic Challengers that don't reuse it.
 - **Big design choices are argued first:** several helpers argue them from different angles, then the Breaker challenges the result, before anyone builds.
 - **Let the answer come out by itself.** Prefer real limits (what the material can bear) to rules about the outcome ("the first step always at 45 degrees"). The person's or the AI's own picture of the answer may be wrong.
 - **Repair the cause, not the case.** Ten small rules for ten faults do not add up to a good result.
@@ -111,8 +111,7 @@ Small project: Lead, Builder, Breaker and Critic are enough. Add the Flow watche
 - **Watch the fast test itself.** Time it every few hours and name it, with its command, in every builder's brief. (Once it had been broken for hours without anyone saying so; everybody quietly used the slow way.) Short tests go before long calculations.
 - **A Flow watcher runs at all times while helpers work,** a round about every 15 minutes; the lead checks it is alive and restarts it after a pause or a usage limit. Each round it rereads every helper's current work instead of carrying over last round's bottleneck, and looks at minutes since each helper's last commit, what they wait for (`pace.py name=transcript ...`: share of the last hour spent in tools), each process's owner, wall time, CPU, threads and memory, long sleeps and machines left idle. Over half waiting is a warning: the machine or the queue is the limit, not the thinking. (Once it was 89% for the builder and nobody had noticed.) Tests pause long calculations instead of queueing behind them.
 - **When something is slower than expected, find where the time went in the logs.** No guessing.
-- **Name the critical path:** the one result everyone waits for. Anything slowing it goes first. A gate never holds a switch-over when a cheaper proof exists: compare old and new on results already there, and run the full acceptance check beside it.
-- **Run independent variants side by side,** not one after another.
+- **Name the critical path:** the one result everyone waits for. Anything slowing it goes first. Switch over on the cheaper proof (old and new compared on results already there) with the old version one command away; it is a success only after the Breaker's full check.
 - **A full context is no reason to replace a helper.** What it knows of the work is worth more than a clean start. Replace it when its work gets worse (repeating tries, forgetting agreements) or the job really is another one.
 - **Short loops:** no single step over a minute in the foreground; a first usable version within 30 minutes; a report after about 60.
 - **Helpers may talk to each other directly,** and report to the lead. Each finds the others with the plugin's `team_list` tool (or by asking the lead) when it needs them (a list in a brief is stale as soon as the next helper starts), and messages one in the right role before starting a new one.
