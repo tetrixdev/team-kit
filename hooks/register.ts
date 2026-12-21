@@ -339,6 +339,9 @@ type Candidate = {
   ssh?: { ok: boolean; user?: string; uname?: string; nvidia?: boolean; target?: string; error?: string; tried?: string[] }
 }
 
+// The fields of a resources_edit call that go to orgchart.py.
+const EDIT_FIELDS = ['action', 'name', 'ssh', 'command', 'local', 'disabled', 'label', 'note', 'every', 'scope', 'added_by'] as const
+
 function candidateLine(c: Candidate): string {
   const where = [c.via.join(', '), c.os].filter(Boolean).join('; ')
   const s = c.ssh
@@ -515,17 +518,17 @@ export const register: Register = (on) => {
   on('tool.check', { tool: 'mcp__team-kit__resources_scan' }, () => ({ decision: 'allow' as const }))
 
   on('tool.run', { tool: 'mcp__team-kit__resources_edit' }, async ($, e) => {
-    const req = { ...(e as unknown as Record<string, unknown>) }
-    delete req.agentId
+    const ev = e as unknown as Record<string, unknown>
+    const req: Record<string, unknown> = {}
+    for (const k of EDIT_FIELDS) if (ev[k] !== undefined) req[k] = ev[k]
     const a = await resourcesCli($, '--resources-edit', req, 40000)
     if (!a.ok) return { deny: String(a.error ?? 'not changed') }
-    if (a.removed) return { result: `Removed "${String(a.removed)}" from ${String(a.path)}. The page drops it within seconds.` }
     const t = a.sshTest as { ok?: boolean; user?: string; error?: string } | undefined
-    return {
-      result: `Saved in ${String(a.path)}: ${JSON.stringify(a.entry)}.` +
-        (t ? (t.ok ? ` ssh test: works (as ${t.user}).` : ` ssh test FAILED: ${t.error}. The card will show this error until it works.`) : '') +
-        ' The org chart page shows it within seconds (first check up to 30 s).',
-    }
+    let text = `Saved in ${String(a.path)}: ${JSON.stringify(a.entry)}.`
+    if (t) text += t.ok ? ` ssh test: works (as ${t.user}).` : ` ssh test FAILED: ${t.error}. The card will show this error until it works.`
+    text += ' The org chart page shows it within seconds (first check up to 30 s).'
+    if (a.removed) text = `Removed "${String(a.removed)}" from ${String(a.path)}. The page drops it within seconds.`
+    return { result: text }
   })
 
   on('tool.run', { tool: 'mcp__team-kit__team_list' }, async ($, e) => {

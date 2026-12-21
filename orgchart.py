@@ -954,6 +954,8 @@ def check_claude(src):
             err = "/usage showed no limits: " + (out.strip() or e2.strip())[:200]
         except RuntimeError as x:
             err = str(x)
+        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):  # a setup-token sign-in chats but may not read usage
+            err = "usage can't be read with a long-lived token (CLAUDE_CODE_OAUTH_TOKEN); sign in with `claude` on this machine to see it. (" + err[:160] + ")"
     else:
         err = "claude is not on this server's PATH"
     n = usage_estimate()
