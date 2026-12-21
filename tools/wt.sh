@@ -28,7 +28,13 @@ serve)
   need; [ -d "$D" ] || die "no worktree $D"
   sid=${3:-$(ls -t ~/.claude/projects/*/*.jsonl 2>/dev/null | head -1 | xargs -r basename | sed 's/\.jsonl$//')}
   [ -n "$sid" ] || die "no session found"
-  if [ -f "$D/.wt-server" ] && read -r url pid _ < "$D/.wt-server" && kill -0 "$pid" 2>/dev/null; then echo "$url/?id=$sid"; exit 0; fi
+  answers() { curl -s -o /dev/null -m 1 "$1/api/whoami"; }
+  if [ -f "$D/.wt-server" ] && read -r url pid _ < "$D/.wt-server" && kill -0 "$pid" 2>/dev/null; then
+    answers "$url" && { echo "$url/?id=$sid"; exit 0; }
+    # alive but not answering: stopping (after a SIGTERM, say). Wait for it to go, then start anew.
+    for i in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$pid" 2>/dev/null && die "the old server (pid $pid, $url) is still running but does not answer; stop it (kill $pid) and serve again"
+  fi
   port=$((8820 + $(printf '%s' "$name" | cksum | cut -d' ' -f1) % 80))
   free() { python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1",int(sys.argv[1])))' "$1" 2>/dev/null; }
   for i in $(seq 80); do free $port && break; port=$((8820 + (port - 8819) % 80)); done
@@ -40,6 +46,8 @@ serve)
   [ -n "$url" ] || die "server did not start: $(tail -3 "$log")"
   owner=$(ss -ltnp 2>/dev/null | grep "127.0.0.1:$port " | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
   echo "$url ${owner:-$pid} $sid" > "$D/.wt-server"   # the process that listens: that is the one rm stops
+  for i in $(seq 30); do answers "$url" && break; sleep 0.1; done
+  answers "$url" || die "the server on $url started but does not answer within 3 s: $(tail -3 "$log")"
   echo "$url/?id=$sid" ;;
 land)
   need; [ -d "$D" ] || die "no worktree $D"

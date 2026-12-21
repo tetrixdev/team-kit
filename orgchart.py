@@ -1902,6 +1902,13 @@ def tokens_of(usage, since=None):
 # ---- process samples ----
 CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+try:  # glibc: at most 2 malloc arenas (one per thread made the heap 283 MB against 186 MB with 2, in a 4-thread test)
+    import ctypes
+    LIBC = ctypes.CDLL("libc.so.6") if platform.system() == "Linux" else None
+    if LIBC is not None:
+        LIBC.mallopt(-8, 2)  # M_ARENA_MAX
+except (OSError, AttributeError, ImportError):
+    LIBC = None
 USE = {"lock": threading.Lock(), "prev": {}, "owner": {}, "now": None, "hist": [], "thread": None, "boot": None, "seq": 0}
 
 
@@ -2116,6 +2123,17 @@ def sample_use():
             USE["seq"] += 1
 
 
+def malloc_trim():
+    """Give freed heap back to the system (glibc only; elsewhere nothing). Each request thread
+    parses large log lines in its own malloc arena, and the freed space stayed with the process:
+    270 MB after a day for about 3 MB of live data. Trimming brings it back to 50-75 MB."""
+    if LIBC is not None:
+        try:
+            LIBC.malloc_trim(0)
+        except Exception:
+            pass
+
+
 def use_loop():
     try:
         hist_load()  # the samples saved before a restart
@@ -2128,6 +2146,8 @@ def use_loop():
                 sample_use()
         except Exception as err:  # one bad sample must not end the sampling
             USE["error"] = f"{type(err).__name__}: {err}"[:300]
+        if USE["seq"] % 6 == 0:  # about once a minute
+            malloc_trim()
         time.sleep(max(1.0, PROC_EVERY - (time.time() - t0)))
 
 
