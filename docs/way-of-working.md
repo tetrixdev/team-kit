@@ -27,7 +27,7 @@ Measure the real thing, or find published figures with their source, before sett
 - *Learned:* of 434 goals inherited from the old version, none came from the real world. They were the old version's own best scores.
 
 **Write down the resources as well,** beside the goal and the tests: every processor, graphics card, memory, AI budget and the person's own time; what each is good at, who uses it now, who goes first. Give different kinds of work different machines where they suit it, so that nobody queues (for example: long solving on the graphics card, short tests on the processor). Look at it again whenever the bottleneck moves.
-- Machines exist to be used: with the person's yes, helpers claim what they need and the Flow watcher fills idle processors and graphics cards. Cap each long job instead, so nothing is overrun: threads (`OMP_NUM_THREADS` and the like), `nice`, one heavy compile per machine behind a lock, memory left free.
+- Machines exist to be used: with the person's yes, helpers claim what they need and the Flow watcher fills idle processors and graphics cards. Cap each long job instead, so nothing is overrun: thread counts set (e.g. `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`), `nice`, one heavy compile at a time per machine behind a lock, a minimum of free memory kept.
 
 ### 3. Make checking extremely fast
 This comes before any improvement, because it multiplies everything after it. Aim at a second from change to score. Choose the programming language, the machine and the size of the test set for that.
