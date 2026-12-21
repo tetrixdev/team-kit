@@ -296,4 +296,4 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - Only touched answers are written, so a file changed elsewhere meanwhile keeps its other answers: the save is refused once, then shown against the new text.
   - Went: "add / replace / leave", and free answers as a bare "- text", which could not be found again. They now read "- Length of updates: text". A free answer saved by an older version stays in the file as a hand-written line.
   - A project's answers win in its sessions, so the panel opens on the project when it has any, and each question names the other scope's answer.
-  - Checked in a fresh browser profile with a made-up HOME and project: 24 readings (first visit, read back, only that line, conflict, both scopes, aliases).
+  - Checked in a fresh browser profile with a made-up HOME and project: 21 readings (first visit, read back, only that line, conflict, both scopes, aliases).
