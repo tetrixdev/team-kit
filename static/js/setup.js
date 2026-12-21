@@ -9,9 +9,9 @@ async function loadTweaks() {
   if (!r.ok) throw new Error(r.status === 403 ? "The page is older than the server: reload it." : `server answered ${r.status}`);
   return tweaks = await r.json();
 }
-async function saveTweak(body) {
+async function saveTweak(body, path = "/api/tweaks") {
   let r;
-  try { r = await askOwn("/api/tweaks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: sid, ...body }) }); }
+  try { r = await askOwn(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: sid, ...body }) }); }
   catch { return { ok: false, error: "the org chart server does not answer. Run /team-chart in Claude Code to start it again, then save once more." }; }
   if (r.status === 409) return r.json(); // changed since the page read it: the answer says so
   if (!r.ok) return { ok: false, error: r.status === 403 ? "refused: reload the page" : `server answered ${r.status}` };

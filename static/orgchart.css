@@ -410,7 +410,6 @@
   .aggroup h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; } .aggroup h3 .muted { font-weight: 400; font-size: 12px; margin-left: 6px; }
   .agcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
   .agcard { font: inherit; color: var(--ink); text-align: left; display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 11px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-1); cursor: pointer; }
-  .agcard[hidden] { display: none; }
   .agcard:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--sunk) 55%, var(--card)); }
   .agcard .tile { width: 32px; height: 32px; border-radius: 9px; font-size: 15px; }
   .agcard.new { border-style: dashed; border-color: var(--line-2); box-shadow: none; background: none; } .agcard.new .tile { background: var(--sunk); color: var(--muted); }
@@ -435,3 +434,12 @@
   .agtext .md { font-size: 14px; line-height: 1.55; } .agtext .md h4 { font-size: 15px; margin-top: 1.1em; } .agtext .md li { margin: .25em 0; }
   .agtext .md > h4:first-child { margin-top: 0; }
   .agmine + .agmine { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); } .agmine h3 { margin: 0; font-size: 14px; } .agmine .md { margin-top: 8px; }
+  .agacts { margin: 0 0 14px; } .agh { margin: 4px 0; font-size: 15px; } #agdetail .agabout { margin-bottom: 6px; }
+  .agscope { border: 0; padding: 0; margin: 10px 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; } .agscope legend { font-weight: 600; padding: 0; margin-bottom: 4px; } .agscope label, .agpick { display: inline-flex; gap: 6px; align-items: baseline; }
+  #agdetail textarea, #agdetail input[type=text], #agdetail select { font: 13.5px/1.5 inherit; font-family: inherit; font-size: 13.5px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); }
+  #agdetail textarea { display: block; width: 100%; min-height: 160px; height: max(200px, 46vh); font: 13px/1.55 var(--mono); resize: vertical; } #agdetail textarea.short { min-height: 0; height: auto; font: inherit; font-size: 13.5px; }
+  .agform { display: grid; gap: 14px; margin-top: 8px; } .agform > label { display: grid; gap: 4px; justify-items: start; } .agform .muted { font-size: 12px; } .agform input[type=text] { width: min(320px, 100%); } .agform .agscope { margin: 0; }
+  #agcount { font-size: 12.5px; color: var(--muted); margin-right: auto; } #agcount.over { color: var(--bad); font-weight: 600; }
+  .agorig { margin-top: 18px; font-size: 13px; } .agorig summary { cursor: pointer; color: var(--muted); } .agask { font-size: 13.5px; } .agask p { margin: 4px 0 10px; } .agask .agpick { margin-top: 8px; }
+  #agdetail .warnbox .link { font-size: inherit; text-decoration: underline; } #agdetail .preview { background: var(--card); border: 1px solid var(--line); }
+  #agdetail :is(.link, .wins button):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
