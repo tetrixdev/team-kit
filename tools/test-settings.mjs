@@ -67,6 +67,16 @@ try {
   }
   for (const w of ['Dutch', 'Brazilian Portuguese', '日本語']) { put(`- Talk to me in ${w}.\n- mine\n`); await save('lang', L); same(`${L}\n- mine\n`, `an older version's answer: ${w}`) }
 
+  // every choice about commits and pushes: written, found again, and taken out by the default; near misses stay
+  const git = js('QUESTIONS.find(q => q.key === "git").opts.map(o => o[1])')
+  need(git[0] === '' && git.length === 4 && new Set(git).size === 4, `commit and push: choices ${JSON.stringify([...git])}`)
+  for (const l of git.slice(1)) {
+    put('- mine\n'); await save('git', l); same(`- mine\n${l}\n`, 'commit and push: not written'); await js('openSetup()')
+    need(js('savedLine(QUESTIONS.find(q => q.key === "git"), setupFile().text)') === l, `commit and push: not found again: ${l}`)
+    await save('git', ''); same('- mine\n', 'commit and push: default leaves a line')
+    put(`${l} Except on Fridays.\n`); await save('git', C); same(`${l} Except on Fridays.\n${C}\n`, 'commit and push: a line by hand')
+  }
+
   // 4 helpers waiting for a column: places of their own, clear of the columns, at every width
   const tls = src('timeline.js'), geo = tls.slice(tls.indexOf('const ARW ='), tls.indexOf('// The lanes with a bar or header card'))
   for (let W = 420; W <= 1900; W += 37) for (const before of [0, 1]) for (let k = 1; k <= 3; k++) {

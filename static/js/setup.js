@@ -35,7 +35,7 @@ const QUESTIONS = [
     ["Short: a few lines, conclusion first", "", "the plugin's default"],
     ["Detailed: with reasons", "- Give detailed updates: the conclusion first, then the reasons."]] },
   { key: "git", own: "Commits and pushes by helpers", q: "May helpers commit and push on their own?", opts: [
-    ["No preference", "", "no line: the lead decides per brief"],
+    ["No preference", "", "the plugin's default: the lead asks once per project, and asks before pushing until you have answered"],
     ["Commit yes, push only when I say", "- Helpers may commit; push only when I say so."],
     ["Commit and push on their own", "- Helpers may commit and push on their own."],
     ["Neither without asking me", "- Helpers do not commit or push without asking me first."]] },

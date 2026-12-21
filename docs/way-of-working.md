@@ -104,6 +104,7 @@ Small project: Lead, Builder, Breaker and Critic, plus the Flow watcher whenever
 
 ### Keeping it moving
 - **Write down every idea tried, with its result and why it stayed or went** (`docs/tried.md`). It stops helpers from repeating each other and is the memory of the project.
+- **Never shorten instructions to save words.** Change what is wrong, contradictory or truly said twice in the same file; keep every rule with its reason. Why: a few hundred words cost almost nothing, and a dropped rule changes behaviour unnoticed.
 - **Commit often,** each helper in its own copy of the code, so nobody waits.
 - **After a handover the old helper is out of that copy.** Tell it so, and tell the other helpers who took over: a message can wake it, and it then commits over its successor's unfinished work. The same holds for any helper paused on purpose: send rules to those through the lead, or skip them. Commit named files, never everything (`git commit -a`).
 - **Stop only your own processes, by their number.** Never by a name or pattern (`pkill -f`, `killall`): that once stopped another project's service on the same machine. Put this in every helper's brief.
@@ -124,6 +125,7 @@ Small project: Lead, Builder, Breaker and Critic, plus the Flow watcher whenever
 - **Short updates in plain words:** what changed, the figure before and now, what is still wrong.
 - **Ask only what is theirs to decide,** and keep working on the rest meanwhile. Research and reversible trials need no yes. When they leave, list open decisions as numbered options with a recommendation (answerable as "1.1 A").
 - **Answer their exact question first,** and send a short update unasked when they have heard nothing for a while.
+- **One thing at a time while they follow live:** when the person is following live (on a call, or answering within a minute), bring one thing at a time: open it for them, say what it is and what to look for, and wait for their reaction before the next. Queue finished work in the order they asked for it, and hold back helper reports that need nothing from them. Keep previews few, and show new things on the page they already have open where possible. Why: several previews and reports at once left a person not knowing where to look.
 - **Their remark is the best test there is.** Turn each one into a test family, not a patch.
 
 ## The fast loop, for small clear changes
