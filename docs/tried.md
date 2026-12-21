@@ -135,3 +135,4 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   it, e.g. "2. text", then a blank line, then "   more text". 5 items in the real conversation did
   this. Now a list block must start with an item; otherwise it is a paragraph. A numbered list
   that resumes at "3." keeps its number (`<ol start>`). Kept.
+- **Refuse long leading sleeps** (stayed): helpers waited 2194 s in 58 fixed sleeps (`sleep 100; cat task.output`, tmux `sleep 30`) in one session, still happening after the rule "never a fixed sleep" was in every prompt. A `tool.call` hook on Bash refuses a command that starts with `sleep` >= 10 s (also after `cd x &&`), not in run_in_background, not inside loops or quotes, not `sleep N &`. 16 regex cases right; live `claude -p`: `sleep 12; echo done` refused with the hint, `sleep 1; echo fine` runs.

@@ -370,6 +370,17 @@ function candidateLine(c: Candidate): string {
   return `- ${c.host} [${where}]: ${test}${c.already ? ` (already a source: "${c.already}")` : ''}`
 }
 
+// A fixed wait of 10 s or more at the start of a Bash command ("sleep 100; cat out", "sleep 60 &&
+// ..."): the helper waits the full time whatever happens. 2194 s of helper time went to these in one
+// session. Sleeps inside a condition loop, a backgrounded "sleep N &" and quoted text are left alone.
+function longLeadingSleep(command: string): number | undefined {
+  const m = /^\s*(?:cd\s+[^;&|\n]+?\s*(?:&&|;)\s*)*sleep\s+(\d+(?:\.\d+)?)([smh]?)\s*(;|&&|\|\||\n|$)/.exec(command)
+  if (!m) return undefined
+  const unit = m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1
+  const secs = Number(m[1]) * unit
+  return secs >= 10 ? secs : undefined
+}
+
 export const register: Register = (on) => {
   let lead: string | undefined
 
@@ -564,6 +575,18 @@ export const register: Register = (on) => {
       : `No helpers${role ? ` with role ${role}` : ''} in this session yet.`)
     for (const h of shown) lines.push(helperLine(h, self))
     return { result: lines.join('\n') }
+  })
+
+  // No fixed waits of 10 s or more: the helper rules already forbid them; this makes it stick.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (e.tool !== 'Bash' || e.run_in_background) return next(e)
+    const secs = longLeadingSleep(e.command)
+    if (secs === undefined) return next(e)
+    return {
+      deny: `team-kit: a fixed \`sleep ${secs}\` at the start of a command is refused: it waits the full time even when the job is done sooner. ` +
+        'Run the job with run_in_background and wait for its completion notice, or wait on a condition with a timeout ' +
+        '(e.g. `timeout 300 bash -c \'until grep -q DONE out.log; do sleep 1; done\'`), or use the Monitor tool.',
+    }
   })
 
   // team_list only reads this session's own helper list: no permission prompt for it
