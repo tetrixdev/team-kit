@@ -190,6 +190,30 @@
   .adds label { font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
   .bad { color: #b3261e; }
   .plugin-head { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 4px 0 8px; }
+  /* Resources strip: one compact card per machine or service */
+  #resources { max-width: 1400px; margin: 0 auto 16px; }
+  body.timeline #resources { display: none; }
+  .res-head { display: flex; align-items: baseline; gap: 10px; font-size: 11.5px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .res-head .muted { text-transform: none; letter-spacing: 0; }
+  .res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+  .res { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px 8px; min-width: 0; font-size: 11.5px; }
+  .res .rt { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .res .rt b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res .rt .h { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .res .dot.ok { background: var(--work); } .res .dot.bad { background: #b3261e; } .res .dot.wait { background: var(--done); }
+  .meter { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-top: 4px; }
+  .meter .ml { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter .mv { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .meter .bar { height: 6px; border-radius: 4px; background: var(--track); overflow: hidden; }
+  .meter .bar i { display: block; height: 100%; border-radius: 4px; background: var(--k-read); }
+  .meter .bar i.hi { background: var(--idle); } .meter .bar i.full { background: #b3261e; }
+  .res.svc .meter { grid-template-columns: minmax(0, 1fr) auto; }
+  .res.svc .meter { row-gap: 2px; }
+  .res.svc .meter .bar, .res.svc .meter .rs { grid-column: 1 / -1; }
+  .meter .rs { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res .rf { color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res .rerr { color: #b3261e; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .res.stale .meter { opacity: .5; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -209,7 +233,7 @@
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <select id="sessions" title="Session"></select>
 </header>
-<main><div class="chart" id="chart"></div>
+<main><section id="resources" aria-label="Resources"></section><div class="chart" id="chart"></div>
 <section id="timeline" aria-label="Timeline">
   <div class="tl-top">
     <div><div class="kicker" id="tlkick"></div><h2>Where the team's time goes</h2></div>
@@ -357,11 +381,60 @@ function connect() {
   if (live) live.close();
   live = new EventSource(`/api/events?id=${encodeURIComponent(sid)}`);
   live.addEventListener("update", refresh);
+  live.addEventListener("resources", e => { try { res = JSON.parse(e.data); drawResources(); } catch {} });
   // New server or page code: load the new page (the server restarts itself on a change).
   live.addEventListener("hello", e => { if (window.codeVersion && window.codeVersion !== e.data) location.reload(); window.codeVersion = e.data; });
   live.onopen = () => $("#live").classList.add("on");
   live.onerror = () => $("#live").classList.remove("on");  // EventSource reconnects by itself
 }
+
+// ---- Resources: machines and services (resources.json; the server checks them and sends them here) ----
+let res = null;
+const GB = b => b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + " GB" : Math.round(b / 1e6) + " MB";
+const pctOf = (u, l) => l > 0 ? Math.max(0, Math.min(100, u / l * 100)) : null;
+const num = v => Math.abs(v) >= 1e6 ? k(v) : Number.isInteger(v) ? String(v) : v.toFixed(Math.abs(v) < 10 ? 2 : 1);
+function meter(label, p, value, tip) {
+  const w = p == null ? 0 : p, cls = w >= 90 ? "full" : w >= 75 ? "hi" : "";
+  return `<div class="meter" title="${esc(tip || `${label}: ${value}`)}"><span class="ml">${esc(label)}</span><span class="bar"><i class="${cls}" style="width:${w.toFixed(1)}%"></i></span><span class="mv">${esc(value)}</span></div>`;
+}
+function resCard(s) {
+  const d = s.data, err = s.error, stale = !!err && !!d;
+  const state = err ? "bad" : d ? "ok" : "wait";
+  const who = [s.origin === "built-in" ? "built in" : `${s.origin} file`, s.addedBy && `added by ${s.addedBy}`, s.addedAt && s.addedAt.slice(0, 10)].filter(Boolean).join(" · ");
+  const tip = [s.label, s.ssh, s.note, who, s.file].filter(Boolean).join("\n");
+  let body = "", host = s.ssh || (s.kind === "machine" ? d?.host || "" : "");
+  if (d && s.kind === "machine") {
+    const m = d;
+    if (m.cpu != null || m.load) body += meter("CPU", m.cpu, m.cpu != null ? `${Math.round(m.cpu)}%` : "–", `CPU ${m.cpu ?? "?"}% over 1 s · load ${m.load ? m.load.join(" ") : "?"} · ${m.cpus || "?"} cores`);
+    if (m.mem) body += meter("Mem", pctOf(m.mem.used, m.mem.total), `${GB(m.mem.used)} / ${GB(m.mem.total)}`);
+    (m.gpus || []).forEach((g, i) => {
+      const n = m.gpus.length > 1 ? `GPU${i}` : "GPU";
+      body += meter(n, g.util, `${Math.round(g.util)}% · ${(g.memUsed / 1024).toFixed(1)}/${(g.memTotal / 1024).toFixed(0)} GB`, `${g.name}: ${g.util}% busy, memory ${Math.round(g.memUsed)} of ${Math.round(g.memTotal)} MiB`);
+    });
+    if (m.disk) body += meter("Disk", pctOf(m.disk.used, m.disk.total), `${GB(m.disk.free)} free`, `Disk ${m.disk.mount}: ${GB(m.disk.used)} used of ${GB(m.disk.total)}, ${GB(m.disk.free)} free`);
+  } else if (d) {
+    for (const x of d.meters || []) {
+      const p = x.limit ? pctOf(x.used ?? 0, x.limit) : null;
+      const v = x.unit === "%" && x.limit === 100 ? `${Math.round(x.used)}%` : x.used == null ? "–" : `${num(x.used)}${x.limit ? " / " + num(x.limit) : ""}${x.unit ? " " + x.unit : ""}`;
+      const lab = x.label || s.label;
+      const when = [x.note, x.reset && "resets " + x.reset.replace(/\s*\([^)]*\)\s*$/, "")].filter(Boolean).join(" · ");
+      body += `<div class="meter" title="${esc([lab, v, x.note, x.reset && "resets " + x.reset].filter(Boolean).join(" · "))}"><span class="ml">${esc(lab)}</span><span class="mv">${esc(v)}</span>${p != null ? `<span class="bar"><i class="${p >= 90 ? "full" : p >= 75 ? "hi" : ""}" style="width:${p.toFixed(1)}%"></i></span>` : ""}${when ? `<span class="rs">${esc(when)}</span>` : ""}</div>`;
+    }
+  }
+  const foot = err ? `<div class="rerr" title="${esc(err)}">${esc(err)}</div><div class="rf">${s.answered ? `last answered ${ago(s.answered)}` : "never answered"}</div>`
+    : d ? `<div class="rf">${d.estimate ? "estimate · " : ""}${s.kind === "machine" && d.load ? `load ${d.load[0]} · ${d.cpus || "?"} cores · ` : ""}checked ${ago(s.answered)}</div>`
+    : `<div class="rf">${s.running ? "checking…" : "waiting for the first check"}</div>`;
+  return `<div class="res ${s.kind === "machine" ? "" : "svc"} ${stale ? "stale" : ""}" title="${esc(tip)}"><div class="rt"><i class="dot ${state}"></i><b>${esc(s.label)}</b><span class="h">${esc(host)}</span></div>${body}${foot}</div>`;
+}
+function drawResources() {
+  const box = $("#resources"); if (!res) return;
+  const n = res.sources.length, bad = res.sources.filter(s => s.error).length;
+  box.innerHTML = `<div class="res-head">Resources <span class="muted">${n} source${n === 1 ? "" : "s"}${bad ? ` · ${bad} not answering` : ""}</span></div>
+    ${res.errors.length ? `<div class="errbox">${res.errors.map(esc).join("<br>")}</div>` : ""}
+    <div class="res-grid">${res.sources.map(resCard).join("")}</div>`;
+}
+async function loadResources() { try { res = await (await fetch("/api/resources")).json(); drawResources(); } catch {} }
+setInterval(() => { if (res) drawResources(); }, 15000);  // keeps "checked 20s ago" current between updates
 
 // A small markdown reader: paragraphs, line breaks, headings, lists, code, bold, links.
 function md(src) {
@@ -895,7 +968,7 @@ new ResizeObserver(() => { if (mode === "timeline" && tl.data) drawTimeline(); }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", paintTimeline);
 
 loadSessions().then(async () => {
-  setMode(mode); refresh(); connect();
+  setMode(mode); refresh(); connect(); loadResources();
   // The setup panel opens by itself when asked for (/team-kit:setup), or on a first visit while
   // there is no personal tweak folder yet.
   if (params.get("panel") === "setup") { const p = new URLSearchParams(location.search); p.delete("panel"); history.replaceState(null, "", "?" + p); return openSetup(); }

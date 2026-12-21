@@ -1059,6 +1059,13 @@ def res_sources(cwd):
     return list(srcs.values()), errors
 
 
+def res_cwd():
+    """The session's folder, looked up once (it never changes)."""
+    if RES.get("cwd") is None:
+        RES["cwd"] = session_cwd(DEFAULT) or ""
+    return RES["cwd"] or None
+
+
 RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None}
 
 
@@ -1090,7 +1097,7 @@ def res_loop():
     while True:
         if TABS["open"] > 0 or time.time() - RES["wanted"] < 120:
             try:
-                srcs, errors = res_sources(session_cwd(DEFAULT))
+                srcs, errors = res_sources(res_cwd())
             except Exception as err:
                 srcs, errors = [], [f"resources: {err}"]
             with RES["lock"]:
@@ -1108,6 +1115,14 @@ def res_loop():
 
 
 def res_start():
+    if not RES["sources"]:  # the list at once, so the first answer already names every source
+        try:
+            srcs, errors = res_sources(res_cwd())
+            with RES["lock"]:
+                if not RES["sources"]:
+                    RES["sources"], RES["errors"] = srcs, errors
+        except Exception:
+            pass
     with RES["lock"]:
         if RES["thread"] is None:
             RES["thread"] = threading.Thread(target=res_loop, daemon=True)
