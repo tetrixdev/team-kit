@@ -483,8 +483,8 @@ LOGS_LOCK = threading.Lock()
 
 
 def log_events(path):
-    """The log as compact events, read incrementally: ('a', t, message id, [calls]) for the model's
-    output, ('u', t, [tool result ids], said, [ids of failed results]) for what came back or was said to it."""
+    """The log as compact events, read incrementally: ('a', t, message id, [calls], stop reason) for the
+    model's output, ('u', t, [tool result ids], said, [ids of failed results]) for what came back or was said to it."""
     path = str(path)
     try:
         size = os.path.getsize(path)
@@ -535,7 +535,7 @@ def log_events(path):
                     elif b.get("type") == "text" and (b.get("text") or "").strip():
                         out = True
                 if out:  # a row with only thinking in it is part of the thinking
-                    c["events"].append(("a", t, m.get("id"), calls))
+                    c["events"].append(("a", t, m.get("id"), calls, m.get("stop_reason")))
             else:
                 results = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
                 said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
@@ -549,7 +549,8 @@ def log_events(path):
 def segments(events, end):
     """Time segments [start, end, kind, title, call id or None] from the events, up to `end` (None: the last event).
     Between an input and the model's next output it thinks; while a call is out it has that call's
-    kind (the call it waits on longest); after it ends its turn it is idle until something arrives."""
+    kind (the call it waits on longest); after it ends its turn it is idle until something arrives.
+    One reply is logged as several rows (its text, then each call): between them it is still writing."""
     out, pending, prev, prev_kind = [], {}, None, None
     result_at = {}
     for ev in events:
@@ -557,7 +558,7 @@ def segments(events, end):
             for rid in ev[2]:
                 result_at.setdefault(rid, ev[1])
 
-    def state(reply, said_to=False):
+    def state(reply, said_to=False, writing=False):
         # Words said to it right after a tool result, with no reply of its own in between, mean
         # its turn had ended there (a helper's final report call, an interrupt): it was idle.
         if said_to and prev_kind == "result" and not pending:
@@ -567,23 +568,25 @@ def segments(events, end):
             return c["kind"], c["title"], c["id"]
         # After a tool result or a call it is surely working; after words said to it only if a
         # reply follows (a local command such as /voice is said to no one).
-        if prev_kind in ("result", "out") or (prev_kind == "said-to" and reply):
+        # After its own words only if that same reply goes on.
+        if prev_kind in ("result", "out") or (prev_kind == "said-to" and reply) or writing:
             return "thinking", "", None
         return "idle", "", None
 
-    def push(t, reply, said_to=False):
+    def push(t, reply, said_to=False, writing=False):
         if prev is not None and t > prev:
-            k, title, cid = state(reply, said_to)
+            k, title, cid = state(reply, said_to, writing)
             if out and out[-1][2] == k and out[-1][3] == title and out[-1][4] == cid and out[-1][1] == prev:
                 out[-1][1] = t
             else:
                 out.append([prev, t, k, title, cid])
 
-    msg_id = None
+    msg_id = stop = None
     for ev in events:
         t = ev[1]
         if ev[0] == "a":
-            push(t, True)
+            push(t, True, writing=ev[2] is not None and ev[2] == msg_id)
+            stop = ev[4]
             if ev[2] != msg_id:
                 pending.clear()  # a new reply: calls still out were abandoned
                 msg_id = ev[2]
@@ -597,7 +600,8 @@ def segments(events, end):
             prev_kind = "result" if ev[2] else "said-to"
         prev = t
     if end is not None and prev is not None and end > prev:
-        push(end, True)  # still open at the end: what it is doing now
+        # still open at the end: what it is doing now (words of a reply that will end in a call: writing that call)
+        push(end, True, writing=prev_kind == "said" and stop == "tool_use")
     return out
 
 
