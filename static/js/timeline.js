@@ -257,8 +257,9 @@ function resLines() {
   // A letter per machine under the type's name; numbers when two names start alike.
   const ab = ms.map(m => (m.label.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase()), clash = new Set(ab).size < ab.length;
   ms.forEach((m, i) => m.ab = clash ? String(i + 1) : ab[i]);
-  const out = RES_TYPES.map(([k, label, short]) => ({ n: "type:" + k, label, k, short, cols: ms.filter(m => has(m, k) && m.measure[k] !== "budget").map(m => ({ n: m.n, k, name: m.label, ab: ms.length > 1 ? m.ab : "", pts: k === "CPU" && m.cpu || m.pts, gap: m.gap })) }));
+  const out = RES_TYPES.map(([k, label, short]) => ({ n: "type:" + k, label, k, short, cols: ms.filter(m => has(m, k) && m.measure[k] !== "budget").map(m => ({ n: m.n, k, name: m.label, ab: ms.length > 1 ? m.ab : "", pts: k === "CPU" && m.cpu || (k === "DiskIO" || k === "Net" ? m.pts.filter(p => p[1][k] != null) : m.pts), gap: m.gap })) }));
   for (const s of src) if (!s.machine) out.push({ n: s.n, label: s.label, cols: Object.keys(s.measure).filter(k => s.measure[k] === "load" && has(s, k)).map(k => ({ n: s.n, k, name: k, ab: "", pts: s.pts, gap: s.gap })) });
+  // (Disk and network: a server's first check has nothing to compare with yet; that point is skipped, not a hole.)
   tl.resg = out.filter(g => g.cols.length); tl.resm = ms.length > 1 ? ms : [];
 }
 // Seconds without a point before a source counts as not watched: well over its own check interval

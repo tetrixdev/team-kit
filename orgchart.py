@@ -1334,7 +1334,7 @@ class WinLoad:
         cls.proc = None
 
 
-ACT_LAST = {}  # hist_key of a machine -> its last counters and what they gave
+ACT_LAST = {}  # ssh target or "local" -> its last counters and what they gave
 
 
 def activity(a, b, longest):
@@ -1535,12 +1535,12 @@ def check_machine(src):
     if "@end" not in out:
         raise RuntimeError((err.strip() or out.strip() or f"exit {rc}")[-300:])
     data = parse_machine(out)
-    act, key = data.pop("act"), hist_key(src)
+    act, key = data.pop("act"), src.get("ssh") or "local"
     if not src.get("ssh") and WinLoad.here():
         act = WinLoad.latest()
     last, got = ACT_LAST.get(key) or (None, {})
     if not (act and last and act["clock"] == last["clock"]):  # the same sample again (another server asks Windows): the same answer
-        last, got = act, activity(last, act, 3 * res_every(src) + 60)
+        last, got = act, activity(last, act, 3 * res_every({"kind": "machine", **src}) + 60)
     ACT_LAST[key] = last, got
     data.update(got)
     return data
