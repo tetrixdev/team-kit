@@ -7,10 +7,13 @@ const procOf = id => use?.procs?.agents?.[id] || null;
 const MB = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 const cpuText = c => c >= 10 ? `${Math.round(c)}%` : `${c.toFixed(1)}%`;
 
+const isOther = id => id === "other" || id.startsWith("other:");  // "other:<group>": a service, an ssh machine, ...
 function useName(id) {
   if (id === "lead") return "Lead";
   if (id === "claude") return "Claude Code itself";
-  if (id === "other") return "other (not this team)";
+  if (id === "other") return "other (not this team)";  // samples from before the groups had names
+  if (id === "other:rest") return "rest (not this team)";
+  if (isOther(id)) return id.slice(6);
   const h = lastData?.helpers?.find(x => x.id === id);
   return h ? `${short(h.type)}${h.description ? ": " + h.description : ""}` : id;
 }
@@ -39,6 +42,26 @@ function byAgentTip() {
   return "\n\nBy agent (an estimate, matched by the command each one ran or its folder):\n" +
     rows.map(([id, p]) => `${cpuText(p.cpu).padStart(6)} CPU · ${MB(p.rss).padStart(7)} · ${useName(id)}${p.gpuProcs ? " · GPU" : ""}`).join("\n");
 }
+// Who has the graphics card open, from one sample ({id: [CPU %, MB, programs on the card, % of the
+// card where the driver tells it]}). Under WSL it only tells who, so then no share is shown.
+function gpuHolders(by) {
+  return Object.entries(by || {}).filter(([, v]) => v[2]).sort((a, b) => (b[1][3] || 0) - (a[1][3] || 0))
+    .map(([id, v]) => useName(id) + (v[3] != null ? ` (${Math.round(v[3])} %)` : ""));
+}
+const GPU_NOTE = known => known ? "% = its share of the card's time, from the driver" : "who has it open, not how much each uses";
+function gpuHoldersTip() {
+  const by = Object.fromEntries(Object.entries(use?.procs?.agents || {}).map(([id, a]) => [id, [a.cpu, 0, a.gpuProcs, a.gpuUse]]));
+  const who = gpuHolders(by); if (!who.length) return "";
+  return `\nHas the graphics card open: ${who.join(", ")}\n(${GPU_NOTE(Object.values(by).some(v => v[3] != null))})`;
+}
+// The same for the popup of the "This machine" strip, at the moment pointed at: watts and holders.
+function gpuAt(p, t) {
+  const who = gpuHolders(p?.[1]);
+  let w = null; for (const q of uh.watts) if (Math.abs(q[0] - t) < 120 && (!w || Math.abs(q[0] - t) < Math.abs(w[0] - t))) w = q;
+  if (!who.length && !w) return "";
+  return `<div class="sm" style="margin-top:4px">Graphics card${w ? `: drawing ${Math.round(w[1])} W` : ""}</div>` +
+    (who.length ? `<div style="font-size:12.5px">has the graphics card open: <b>${esc(who.join(", "))}</b></div><div class="muted" style="font-size:11.5px">${GPU_NOTE(Object.values(p[1]).some(v => v[3] != null))}</div>` : "");
+}
 async function loadUsage() { try { use = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
 function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint();
   if (typeof tl !== "undefined" && tl.lo !== null && Date.now() - (uh.at || 0) > 20000) {  // the bands and token lines follow the samples
@@ -50,8 +73,13 @@ function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== n
 // its lane's colour, Claude Code itself and other work in greys) and a thin token line in each
 // lane. Samples every 10 s from the server (kept a day there, and saved over restarts); Overview
 // asks for 1-minute averages. Tokens come per minute; Overview sums them per 15 minutes. ----
-const uh = { pts: [], lastT: 0, tok: {}, tokT: 0, cpus: 1, mem: 0, day: null };
-const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8" };
+const uh = { pts: [], lastT: 0, tok: {}, tokT: 0, cpus: 1, mem: 0, day: null, watts: [] };
+const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8", "other:rest": "#c3c3c8" };
+// The groups in "other" get muted tones, in order of first sight; kept while the page is open.
+const OTHER_N = 6;  // --ot0..5 in orgchart.css
+function greyOthers(ids) {
+  for (const id of ids) if (isOther(id) && !USE_GREY[id]) USE_GREY[id] = `var(--ot${(Object.keys(USE_GREY).length - 3) % OTHER_N})`;
+}
 async function loadUseHist(after, before) {
   if (uh.day !== tl.day) Object.assign(uh, { pts: [], lastT: 0, tok: {}, tokT: 0, day: tl.day });  // Normal and Overview use other steps
   const live = !before, step = tl.day ? 60 : 0;
@@ -60,6 +88,7 @@ async function loadUseHist(after, before) {
     const d = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
     if (d.cpus) { uh.cpus = d.cpus; uh.mem = d.memTotal || 0; }
     if (d.procHist?.length) {
+      for (const p of d.procHist) greyOthers(Object.keys(p[1]));
       const have = new Set(uh.pts.map(p => p[0]));
       uh.pts = uh.pts.concat(d.procHist.filter(p => !have.has(p[0]) && !(step && p[0] >= d.now - step))).sort((x, y) => x[0] - y[0]);  // an unfinished minute waits
       uh.lastT = Math.max(uh.lastT, ...uh.pts.slice(-1).map(p => p[0]));
@@ -73,6 +102,8 @@ async function loadUseHist(after, before) {
 // Called from resLines(): the "This machine" strip gets the CPU band under its lines, and a second
 // strip shows memory by agent.
 function useBands(out) {
+  uh.watts = (tl.res?.local?.points || []).filter(p => p[1]["GPU W"] != null).map(p => [p[0], p[1]["GPU W"]]);
+  for (const g of out) g.lines = g.lines.filter(l => l.k !== "GPU W");  // watts are no percentage: only in the popup
   if (!uh.pts.length) return;
   const local = out.find(g => g.n === "local");
   if (local) {  // its CPU line from the same 10 s samples as the band, so the two agree (the check reads 1 s every 30 s)
@@ -85,8 +116,8 @@ function useBands(out) {
 }
 function bandOrder() {  // lead, helpers in lane order, others, then Claude Code itself and other at the outside
   const ids = new Set(uh.pts.flatMap(p => Object.keys(p[1])));
-  const lane = id => id === "claude" ? 1e6 : id === "other" ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
-  return [...ids].sort((x, y) => lane(x) - lane(y));
+  const lane = id => id === "claude" ? 1e6 : id === "other:rest" || id === "other" ? 1e6 + 2 : isOther(id) ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
+  return [...ids].sort((x, y) => lane(x) - lane(y) || (x < y ? -1 : x > y ? 1 : 0));
 }
 // One colour per agent, everywhere on the page (the icon's shape says the role): --ag0..--ag8 in
 // orgchart.css, a light and a dark tone each. Given in start order from the timeline's list, which
@@ -176,7 +207,7 @@ function bandRows(kind, t, hot) {
   const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2] || r[0] === hot).sort((a, b) => b[2] - a[2]);
   const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
   return head + rows.map(([id, v, pc]) => fill("t-respop-row", { cls: id === hot ? "rrow hot" : "rrow", badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
-    value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("");
+    value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("") + (kind === "cpu" ? gpuAt(p, t) : "");
 }
 // A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
 // on one scale for the whole day across all lanes, so lanes compare.

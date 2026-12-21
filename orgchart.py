@@ -1007,7 +1007,7 @@ echo "@mem"; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null || { 
 echo "@disk"; df -Pk / 2>/dev/null | tail -1
 echo "@gpu"
 for n in nvidia-smi /usr/lib/wsl/lib/nvidia-smi; do
-  if command -v "$n" >/dev/null 2>&1; then t 8 "$n" --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>&1; break; fi
+  if command -v "$n" >/dev/null 2>&1; then t 8 "$n" --query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits 2>&1; break; fi
 done
 echo "@end"
 """
@@ -1015,7 +1015,7 @@ echo "@end"
 
 def parse_machine(out):
     """The machine check's output as numbers: cpu % (over one second), load, memory and disk in
-    bytes, and one entry per NVIDIA GPU (util %, memory in MiB)."""
+    bytes, and one entry per NVIDIA GPU (util %, memory in MiB, watts when the card tells)."""
     sec, cur = {}, None
     for line in out.splitlines():
         if line.startswith("@"):
@@ -1059,8 +1059,11 @@ def parse_machine(out):
         d["disk"] = {"total": int(disk[1]) * 1024, "used": int(disk[2]) * 1024, "free": int(disk[3]) * 1024, "mount": disk[5]}
     for line in sec.get("gpu") or []:
         p = [x.strip() for x in line.split(",")]
-        if len(p) == 4 and all(re.fullmatch(r"\d+(?:\.\d+)?", x) for x in p[1:]):
-            d["gpus"].append({"name": p[0], "util": float(p[1]), "memUsed": float(p[2]), "memTotal": float(p[3])})
+        if len(p) == 5 and all(re.fullmatch(r"\d+(?:\.\d+)?", x) for x in p[1:4]):
+            g = {"name": p[0], "util": float(p[1]), "memUsed": float(p[2]), "memTotal": float(p[3])}
+            if re.fullmatch(r"\d+(?:\.\d+)?", p[4]):  # "[N/A]" on cards that do not measure it
+                g["watts"] = float(p[4])
+            d["gpus"].append(g)
         elif line.strip():
             d["gpuError"] = line.strip()[:200]
     return d
@@ -1649,12 +1652,16 @@ HIST_SAVE = {"at": 0.0, "loaded": False}
 
 def hist_point(kind, data):
     """One history point of a source: percent per series (machine: CPU, busiest GPU, memory, disk;
-    a service or Claude usage: each meter that has a limit)."""
+    a service or Claude usage: each meter that has a limit). "GPU W" is the odd one out: watts of all
+    cards together, for the popup; the page draws no line for it."""
     pct = lambda u, l: round(100 * u / l, 1) if isinstance(u, (int, float)) and isinstance(l, (int, float)) and l > 0 else None
     if kind == "machine":
         out = {"CPU": data.get("cpu"), "GPU": max((g["util"] for g in data.get("gpus") or []), default=None),
                "Mem": pct((data.get("mem") or {}).get("used"), (data.get("mem") or {}).get("total")),
                "Disk": pct((data.get("disk") or {}).get("used"), (data.get("disk") or {}).get("total"))}
+        watts = [g["watts"] for g in data.get("gpus") or [] if g.get("watts") is not None]
+        if watts:
+            out["GPU W"] = round(sum(watts), 1)
     else:
         out = {str(m.get("label") or "")[:40]: pct(m.get("used"), m.get("limit")) for m in data.get("meters") or []}
     return {k: v for k, v in out.items() if v is not None}
@@ -1837,7 +1844,7 @@ def resources_view(hist=False, after=None, before=None):
 # only that agent works in (seen in its tool calls), (b) by its command line, when it carries the
 # text of one of the agent's Bash calls and started while that call ran (or its parent did),
 # (c) else to this session's Claude Code (the claude process and what it started that is no
-# agent's) or "other". (b) goes first: it is exact when it applies; (a) catches what was started
+# agent's) or "other:<group>" (see group_of). (b) goes first: it is exact when it applies; (a) catches what was started
 # detached between two samples. Linux only (/proc); elsewhere only the tokens.
 
 PROC_EVERY = 10
@@ -1971,8 +1978,178 @@ def read_procs():
     return out
 
 
+# ---- What "other" is: a name per group, from the systemd unit, the ssh connection or the user ----
+# Only these names leave the server, never a command line, an argument or a path.
+OTHER = "other:"  # an owner id "other:<name>"; samples from before the names carry one plain "other"
+OTHER_MAX = 4     # named groups per sample; what remains is "other:rest"
+GROUPS = {"procs": {}, "sessions": {}, "names": {}, "names_at": 0.0}
+SSH_UNKNOWN = "ssh (machine unknown)"
+
+
+def machine_name(addr):
+    """The machine behind an address, from Tailscale's own list; else the address or name as given."""
+    addr = re.sub(r"^::ffff:", "", addr.strip().strip("[]"))
+    if addr not in GROUPS["names"] and time.time() - GROUPS["names_at"] > 600 and shutil.which("tailscale"):
+        GROUPS["names_at"] = time.time()
+        try:
+            rc, out, _ = run_cmd(["tailscale", "status", "--json"], 3)
+            d = json.loads(out) if rc == 0 else {}
+            for p in [d.get("Self") or {}, *(d.get("Peer") or {}).values()]:
+                name = (p.get("DNSName") or "").split(".")[0] or p.get("HostName")
+                for ip in (p.get("TailscaleIPs") or []) if name else []:
+                    GROUPS["names"][ip] = name
+        except (RuntimeError, ValueError, AttributeError):
+            pass
+    return GROUPS["names"].get(addr) or addr[:60]
+
+
+def session_remote(n):
+    """The remote host of a login session (sshd tells logind), or "" for a local one."""
+    if n not in GROUPS["sessions"]:
+        host = ""
+        try:
+            rc, out, _ = run_cmd(["loginctl", "show-session", n, "-p", "RemoteHost", "--value"], 3)
+            host = out.strip() if rc == 0 else ""
+        except (RuntimeError, OSError):
+            pass
+        while len(GROUPS["sessions"]) > 500:
+            GROUPS["sessions"].pop(next(iter(GROUPS["sessions"])))
+        GROUPS["sessions"][n] = host
+    return GROUPS["sessions"][n]
+
+
+def proc_uid(pid):
+    try:
+        with open(f"/proc/{pid}/status") as fh:
+            return int(next(l for l in fh if l.startswith("Uid:")).split()[1])
+    except (OSError, StopIteration, ValueError, IndexError):
+        return None
+
+
+def user_programs(uid):
+    if uid is None:
+        return "programs of an unknown user"
+    if uid == os.getuid():
+        return "your other programs"
+    try:
+        import pwd
+        return f"{pwd.getpwuid(uid).pw_name}'s programs"
+    except (ImportError, KeyError):
+        return f"user {uid}'s programs"
+
+
+def unit_of(pid):
+    """The innermost systemd unit in a process's cgroup path (readable for other users' processes too)."""
+    try:
+        with open(f"/proc/{pid}/cgroup") as fh:
+            lines = [l.rstrip("\n").split(":", 2) for l in fh]
+    except OSError:
+        return ""
+    path = next((l[2] for l in lines if len(l) == 3 and (l[0] == "0" or l[1] == "name=systemd")), "")
+    units = [u for u in path.split("/") if u.endswith((".service", ".scope"))]
+    return re.sub(r"\\x([0-9a-f]{2})", lambda m: chr(int(m[1], 16)), units[-1]) if units else ""
+
+
+def group_of(p, by_pid):
+    """The name of the group a process that is no agent's belongs to."""
+    chain, q = [], p
+    while q is not None and q not in chain and len(chain) < 40:
+        chain.append(q)
+        q = by_pid.get(q["ppid"])
+    for a in chain:  # Tailscale's own ssh names the peer in the process it starts per connection
+        m = a["comm"] == "tailscaled" and " be-child " in a["cmd"] + " " and re.search(r"--remote-ip=(\S+)", a["cmd"])
+        if m:
+            return "ssh from " + machine_name(m[1])
+        up = GROUPS["procs"].get((a["pid"], round(a["start"], 2)))
+        if a is not p and up and up[0].startswith("ssh "):
+            return up[0]
+    unit = unit_of(p["pid"])
+    m = re.fullmatch(r"session-(\w+)\.scope", unit)
+    if m and session_remote(m[1]):
+        return "ssh from " + machine_name(session_remote(m[1]))
+    if unit == "tailscaled.service" and p["comm"] != "tailscaled":  # its ssh connection has ended
+        return SSH_UNKNOWN
+    if any(a["comm"].startswith("sshd") for a in chain[1:]) and not p["comm"].startswith("sshd"):
+        return SSH_UNKNOWN
+    uid = proc_uid(p["pid"])
+    if uid == os.getuid() and any(a["comm"] == "claude" for a in chain):
+        return "your other Claude sessions"
+    if unit.endswith(".service") and not unit.startswith("user@"):
+        return unit[:-len(".service")][:40] + " service"
+    if re.match(r"(docker|cri-containerd|crio|libpod)-", unit):
+        return "containers"
+    m = re.fullmatch(r"app-(?:[a-z]+-)?(.+?)-\d+\.scope", unit)
+    if m:
+        return m[1][:40]
+    if p["pid"] == 2 and not p["cmd"] or p["ppid"] == 2 and not p["cmd"]:
+        return "the system"
+    return user_programs(uid)
+
+
+def group_all(procs):
+    """{process key: group name}. A name is kept once the process is 15 s old: a login moves its
+    processes to their session just after they start. A process of a closed ssh connection keeps
+    the name it had while the connection was open."""
+    by_pid, now, known = {p["pid"]: p for p in procs.values()}, time.time(), GROUPS["procs"]
+    for key in [k for k in known if k not in procs]:
+        del known[key]
+    for key, p in sorted(procs.items(), key=lambda kv: kv[1]["start"]):  # parents first
+        old = known.get(key)
+        if old and (old[1] or old[0].startswith("ssh from ")):
+            continue
+        known[key] = (group_of(p, by_pid), now - p["start"] > 15)
+    return {k: v[0] for k, v in known.items()}
+
+
+def fold_other(agg, size, add):
+    """Keep the OTHER_MAX largest "other:" groups (size(v): share of the machine; a holder of the
+    graphics card counts first) and add the others up in "other:rest"."""
+    ids = sorted((w for w in agg if w.startswith(OTHER) and w != OTHER + "rest"), key=lambda w: size(agg[w]), reverse=True)
+    for i, w in enumerate(ids):
+        if i >= OTHER_MAX or size(agg[w]) < 0.002:  # under 0.2 % of the machine: not worth a row
+            rest = agg.pop(w)
+            agg[OTHER + "rest"] = add(agg[OTHER + "rest"], rest) if OTHER + "rest" in agg else rest
+
+
+def is_other(who):
+    return who == "other" or who.startswith(OTHER)
+
+
+PMON = {"off_until": 0.0}
+
+
+def parse_pmon(out):
+    """{pid: % of the card} from `nvidia-smi pmon -c 1 -s u`; rows without a figure are left out."""
+    col, got = {}, {}
+    for line in out.splitlines():
+        f = line.split()
+        if line.startswith("#"):
+            if "pid" in f:
+                col = {name: i for i, name in enumerate(f[1:])}
+        elif {"pid", "sm"} <= col.keys() and len(f) > max(col["pid"], col["sm"]) and f[col["pid"]].isdigit() and f[col["sm"]].isdigit():
+            pid = int(f[col["pid"]])
+            got[pid] = got.get(pid, 0) + int(f[col["sm"]])
+    return got
+
+
+def gpu_use(exe):
+    """Use per program where the driver tells it (native Linux; not under WSL). Asked again after
+    10 minutes when it had nothing to say."""
+    if time.time() < PMON["off_until"]:
+        return {}
+    try:
+        rc, out, _ = run_cmd([exe, "pmon", "-c", "1", "-s", "u"], 5)
+    except RuntimeError:
+        rc, out = 1, ""
+    got = parse_pmon(out) if rc == 0 else {}
+    if not got:
+        PMON["off_until"] = time.time() + 600
+    return got
+
+
 def gpu_procs():
-    """{pid: GPU memory in MiB or None} from nvidia-smi, or {} with no NVIDIA GPU."""
+    """{pid: (GPU memory in MiB or None, % of the card or None)} of the programs that have the card
+    open, from nvidia-smi, or {} with no NVIDIA GPU."""
     exe = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi" if os.path.exists("/usr/lib/wsl/lib/nvidia-smi") else None)
     if not exe:
         return {}
@@ -1985,7 +2162,8 @@ def gpu_procs():
         p = [x.strip() for x in line.split(",")]
         if len(p) == 2 and p[0].isdigit():
             got[int(p[0])] = float(p[1]) if re.fullmatch(r"\d+(?:\.\d+)?", p[1]) else None
-    return got
+    use = gpu_use(exe) if got else {}
+    return {pid: (mem, use.get(pid)) for pid, mem in got.items()}
 
 
 def shared_checkout():
@@ -2100,8 +2278,9 @@ def sample_use():
     prints = {aid: fold(p, Footprint) for aid, p in paths.items()}
     dirs = own_dirs(prints, session_cwd(sid))
     procs = read_procs()
+    now = time.time()  # when the ticks were read: the commands below take a while
     gpu = gpu_procs()
-    now = time.time()
+    groups = group_all(procs)
     with USE["lock"]:
         prev, owner = USE["prev"], USE["owner"]
         dt_ = now - prev.get("_t", now) if prev else 0
@@ -2116,11 +2295,13 @@ def sample_use():
                 owner_of(p, by_pid, prints, dirs, owner, mine_claude)
             for (pid, st), who in owner.items():
                 par = by_pid.get(by_pid[pid]["ppid"]) if pid in by_pid else None
-                if who not in ("claude", "other") and par and par["comm"] in ("claude", "node") and "claude" in par["cmd"]:
+                if who != "claude" and par and par["comm"] in ("claude", "node") and "claude" in par["cmd"]:
                     mine_claude.add(par["pid"])
         agg = {}
         for key, p in procs.items():
             who = owner_of(p, by_pid, prints, dirs, owner, mine_claude)
+            if who == "other":
+                who = OTHER + groups[key]
             a = agg.setdefault(who, {"cpu": 0.0, "rss": 0, "n": 0, "gpuMem": 0.0, "gpuProcs": 0, "top": []})
             old = prev.get(key)
             cpu = 100 * (p["ticks"] - old["ticks"]) / CLK / dt_ if old and dt_ > 0 else 0.0
@@ -2129,9 +2310,15 @@ def sample_use():
             a["n"] += 1
             if p["pid"] in gpu:
                 a["gpuProcs"] += 1
-                a["gpuMem"] += gpu[p["pid"]] or 0
-            if who not in ("claude", "other") and (cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu):
+                a["gpuMem"] += gpu[p["pid"]][0] or 0
+                if gpu[p["pid"]][1] is not None:
+                    a["gpuUse"] = a.get("gpuUse", 0) + gpu[p["pid"]][1]
+            if who != "claude" and not is_other(who) and (cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu):
                 a["top"].append([round(cpu, 1), p["rss"], redact(p["cmd"] or p["comm"])[:120]])  # command lines only of the team's own work
+        cores, mem = 100 * (os.cpu_count() or 1), mem_total() or 1
+        fold_other(agg, lambda a: a["cpu"] / cores + a["rss"] / mem + (10 if a["gpuProcs"] else 0),
+                   lambda a, b: {**{k: a[k] + b[k] for k in ("cpu", "rss", "n", "gpuMem", "gpuProcs")}, "top": [],
+                                 **({"gpuUse": a.get("gpuUse", 0) + b.get("gpuUse", 0)} if "gpuUse" in a or "gpuUse" in b else {})})
         for a in agg.values():
             a["cpu"] = round(a["cpu"], 1)
             a["top"] = sorted(a["top"], key=lambda x: (-x[0], -x[1]))[:5]
@@ -2141,7 +2328,7 @@ def sample_use():
         USE["owner"] = owner
         if dt_ > 0:  # the first sample has no CPU figures yet
             USE["now"] = {"t": now, "agents": agg, "gpuSeen": bool(gpu)}
-            USE["hist"].append([round(now, 1), {w: [a["cpu"], round(a["rss"] / 1e6), a["gpuProcs"]] for w, a in agg.items()}])
+            USE["hist"].append([round(now, 1), {w: [a["cpu"], round(a["rss"] / 1e6), a["gpuProcs"], *([a["gpuUse"]] if "gpuUse" in a else [])] for w, a in agg.items()}])
             del USE["hist"][:-USE_HIST_MAX]
             USE["seq"] += 1
 
@@ -2200,7 +2387,8 @@ def use_start():
 def usage_view(sid, hist=False, after=None, before=None, step=None):
     """Per agent: Claude tokens (all, last hour, and per-minute buckets [minute, all tokens, output]
     when hist) and, while the sampler runs, its processes now and (hist) the samples in [after,
-    before), averaged over `step` seconds when given; plus 'claude' and 'other'."""
+    before), averaged over `step` seconds when given; plus 'claude' and 'other:<group>' (older
+    samples: one 'other')."""
     paths = session_agents(sid)
     now = time.time()
     agents = {}
@@ -2230,17 +2418,23 @@ def usage_view(sid, hist=False, after=None, before=None, step=None):
 
 
 def avg_samples(pts, step):
-    """Process samples averaged per `step` seconds: [bin start, {who: [cpu, MB, GPU processes]}]."""
+    """Process samples averaged per `step` seconds: [bin start, {who: [cpu, MB, GPU processes, % of
+    the card where known]}]. The groups of "other" are folded again: each sample had its own largest."""
     bins = {}
     for t, by in pts:
         k = int(t // step * step)
         b = bins.setdefault(k, [0, {}])
         b[0] += 1
         for who, v in by.items():
-            acc = b[1].setdefault(who, [0.0, 0.0, 0.0])
-            for i in range(3):
-                acc[i] += v[i]
-    return [[k, {w: [round(a[0] / n, 1), round(a[1] / n), round(a[2] / n, 1)] for w, a in by.items()}] for k, (n, by) in sorted(bins.items())]
+            acc = b[1].setdefault(who, [0.0] * len(v))
+            acc += [0.0] * (len(v) - len(acc))
+            for i, x in enumerate(v):
+                acc[i] += x
+    cores, mb = 100 * (os.cpu_count() or 1), (mem_total() or 1e6) / 1e6
+    add = lambda a, b: [(a[i] if i < len(a) else 0) + (b[i] if i < len(b) else 0) for i in range(max(len(a), len(b)))]
+    for n, by in bins.values():
+        fold_other(by, lambda a: a[0] / n / cores + a[1] / n / mb + (10 if a[2] else 0), add)
+    return [[k, {w: [round(a[0] / n, 1), round(a[1] / n), *(round(x / n, 1) for x in a[2:])] for w, a in by.items()}] for k, (n, by) in sorted(bins.items())]
 
 
 def mem_total():

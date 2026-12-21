@@ -13,6 +13,8 @@
     --track: light-dark(#ecebe5, #211f1c);
     /* one per agent (agentInk in usage.js): at least 3:1 on their own tile, and apart from each other, the lead's orange and the person's blue */
     --ag0: light-dark(#007755, #11dd88); --ag1: light-dark(#cc2277, #ff2299); --ag2: light-dark(#886611, #ddbb11); --ag3: light-dark(#7722ff, #cc22ff); --ag4: light-dark(#334411, #bbcc88); --ag5: light-dark(#8855aa, #9977aa); --ag6: light-dark(#772233, #ffaabb); --ag7: light-dark(#117700, #55aa22); --ag8: light-dark(#660066, #ff88ee);
+    /* groups of other work on this machine: muted, clear of the agents' colours (ΔE76 >= 11 at the bands' 60 %) */
+    --ot0: light-dark(#285850, #306870); --ot1: light-dark(#a0b090, #90b098); --ot2: light-dark(#583840, #805850); --ot3: light-dark(#586078, #504860); --ot4: light-dark(#e8d8b8, #e0d8b8); --ot5: light-dark(#706848, #484828);
     /* type scale and shape */
     --fs-xs: 11px; --fs-s: 12px; --fs-m: 13.5px; --fs-l: 15px; --fs-xl: 18px;
     --r-s: 6px; --r-m: 10px; --r-l: 14px;

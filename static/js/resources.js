@@ -21,7 +21,7 @@ function resChip(s) {
     const m = d;
     if (m.cpu != null) body += mm("CPU", m.cpu, `${Math.round(m.cpu)}%`, `CPU ${m.cpu}% over 1 s · load ${m.load ? m.load.join(" ") : "?"} · ${m.cpus || "?"} cores`);
     if (m.mem) body += mm("Mem", pctOf(m.mem.used, m.mem.total), `${Math.round(pctOf(m.mem.used, m.mem.total))}%`, `Memory ${GB(m.mem.used)} of ${GB(m.mem.total)}`);
-    (m.gpus || []).forEach((g, i) => body += mm(m.gpus.length > 1 ? `GPU${i}` : "GPU", g.util, `${Math.round(g.util)}%`, `${g.name}: ${g.util}% busy, memory ${Math.round(g.memUsed)} of ${Math.round(g.memTotal)} MiB`));
+    (m.gpus || []).forEach((g, i) => body += mm(m.gpus.length > 1 ? `GPU${i}` : "GPU", g.util, `${Math.round(g.util)}%${g.watts != null ? ` · ${Math.round(g.watts)} W` : ""}`, `${g.name}: ${g.util}% busy${g.watts != null ? `, drawing ${Math.round(g.watts)} W (the % alone misleads: at a low clock speed a light load reads high)` : ""}, memory ${Math.round(g.memUsed)} of ${Math.round(g.memTotal)} MiB${s.name === "local" && !s.ssh ? gpuHoldersTip() : ""}`));
     if (m.disk) body += mm("Disk", pctOf(m.disk.used, m.disk.total), `${Math.round(pctOf(m.disk.used, m.disk.total))}%`, `Disk ${m.disk.mount}: ${GB(m.disk.used)} used of ${GB(m.disk.total)}, ${GB(m.disk.free)} free`);
   } else if (d) {
     for (const x of d.meters || []) {
