@@ -899,26 +899,29 @@ def project_tweak_dir(cwd):
     session's folder up to the git root. With no git root above (or only above the home folder):
     the session folder's own, no walking up. None there: <cwd>/.claude/team-kit.
     None when the session runs in the home folder itself (its folder is the personal one)."""
-    if not cwd:
-        return None
-    start = Path(cwd)
-    if start == HOME:
-        return None
-    chain, git, d = [], False, start
+    chain = project_chain(cwd)
+    for d in chain:
+        if (d / ".claude" / "team-kit").is_dir():
+            return d / ".claude" / "team-kit"
+    return chain[0] / ".claude" / "team-kit" if chain else None
+
+
+def project_chain(cwd):
+    """The folders a session's project files may be in, nearest first: from its folder up to the git root;
+    outside git only its folder. Empty for the home folder."""
+    if not cwd or Path(cwd) == HOME:
+        return []
+    chain, d = [], Path(cwd)
     for _ in range(64):
         if d == HOME:
             break
         chain.append(d)
         if (d / ".git").exists():
-            git = True
-            break
+            return chain
         if d.parent == d:
             break
         d = d.parent
-    for d in chain if git else chain[:1]:
-        if (d / ".claude" / "team-kit").is_dir():
-            return d / ".claude" / "team-kit"
-    return start / ".claude" / "team-kit"
+    return chain[:1]
 
 
 def tweak_dirs(sid):
@@ -1026,6 +1029,220 @@ def tweak_write(sid, body):
                 pass
         return {"ok": False, "error": f"could not write: {getattr(err, 'strerror', None) or err}"}
     return {"ok": True, "path": str(f), "size": len(data), "hash": digest(data)}
+
+
+# ---- Agent types: the lead, the plugin's roles, and the person's own agent files (README, "Agent types") ----
+# tweak_apply and agent_effective build what hooks/register.ts builds (parseTweak, readTweaks, splitTweaks and
+# its two hooks); tools/test-agents.py runs both on the same files and fails on any difference.
+
+AGENT_MAX = 64 * 1024  # the most of an own agent file that is shown or written
+JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def tweak_apply(f, label):
+    """One tweak file as the hook takes it: {label, text, replace, notes}, or None when missing or empty."""
+    try:
+        if not f.is_file():
+            return None
+        size = f.stat().st_size
+        with open(f, "rb") as fh:
+            raw = fh.read(TWEAK_MAX).decode("utf-8", "replace")
+    except OSError:
+        return None
+    if size > TWEAK_MAX:
+        raw = re.sub("\ufffd\\Z", "", raw[:max(raw.rfind("\n"), 0) or len(raw)])
+    text, replace, notes = raw.lstrip(JS_SPACE), False, []
+    fm = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|\Z)", text, re.S)
+    if fm:
+        head = re.sub("\r\n?|\u2028|\u2029", "\n", fm[1])
+        m = re.search(f"^[{JS_SPACE}]*mode[{JS_SPACE}]*:[{JS_SPACE}]*(.*?)[{JS_SPACE}]*$", head, re.I | re.M)
+        mode = re.sub(r"""^["']|["']\Z""", "", m[1] if m else "").strip(JS_SPACE).lower()
+        if mode == "replace":
+            replace = True
+        elif mode and mode not in ("add", "addition", "append"):
+            notes.append(f'{label}: "mode: {m[1]}" was not understood (use "replace", or leave mode out to add); it was added as an addition.')
+        text = text[fm.end():]
+    text = text.strip(JS_SPACE)
+    if not text:
+        return None
+    if size > TWEAK_MAX:
+        notes.append(f"{label} is {int(size / 1024 + 0.5)} KB; team-kit read only its first {TWEAK_MAX // 1024} KB and cut the rest.")
+    return {"label": label, "text": text, "replace": replace, "notes": notes}
+
+
+def agent_effective(role, original, dirs):
+    """What the lead, or a new helper of a team-kit role, gets: its instructions and what the tweak files make of
+    them. A role's own instructions always stay (a hook can't take them away); a replacement comes after them,
+    in the task, and says that it goes first."""
+    base, adds, notes = None, [], []
+    for scope, d in dirs.items():
+        label = "personal, ~/.claude/team-kit" if scope == "personal" else f"this project, {d}"
+        t = tweak_apply(d / f"{role}.md", f"{label}/{role}.md")
+        if t:
+            notes += t["notes"]
+            if t["replace"]:
+                base, adds = t, []
+            else:
+                adds.append(t)
+        if role in ("lead", "challenger") and (d / "explorer.md").exists():
+            notes.append(f"{label}/explorer.md is not read: the Explorer role was renamed to Challenger. Rename the file to challenger.md.")
+    added = "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in adds)
+    noted = "\n\n## Notes from team-kit about these files\n\nTell the person, they may not know:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
+    if role == "lead":
+        text = f"{base['text']}\n\n(These lead instructions come from {base['label']}, which replaces team-kit's own.)" if base else original
+        if adds:
+            text += f"\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n{added}"
+        return text + noted
+    if not (base or adds or notes):
+        return original
+    text = (original + "\n\n---\n\n# Standing instructions from this team\n\n"
+            f"These are not part of the task above. They are this team's standing instructions for the {role} role, "
+            "added by team-kit from the team's own files.")
+    if base:
+        text += (" The first set replaces your role's built-in instructions: where they differ, these take precedence.\n\n"
+                 f"## Your role's instructions (from {base['label']})\n\n{base['text']}")
+    elif adds:
+        text += " They add to your role's built-in instructions."
+    if adds:
+        text += f"\n\n## Additions from this team\n\n{added}"
+    return text + noted
+
+
+def agent_split(text):
+    """An agent file's parts: (head, body, fields). head: everything up to and with the closing ---; body: the
+    rest; fields: {key: (value, first line, line after)}, with the lines counted in head. None: no frontmatter."""
+    m = re.match("\ufeff?---[ \\t]*\\r?\\n(?:.*?\\n)??---[ \\t]*(?:\\r?\\n|\\Z)", text, re.S)
+    if not m:
+        return None
+    lines, fields, key = m[0].split("\n"), {}, None
+    end = next(i for i in range(len(lines) - 1, 0, -1) if lines[i].startswith("---"))
+    for i in range(1, end):
+        k = re.match(r"([A-Za-z_][\w-]*)[ \t]*:(?=\s|\Z)", lines[i])
+        if k:
+            key = k[1]
+            fields[key] = (lines[i][k.end():].strip(), i, i + 1)
+        elif key and re.match(r"[ \t]+\S|-[ \t]", lines[i]):  # more of the same value: a list, or a folded text
+            v, a, _ = fields[key]
+            fields[key] = (v + "\n" + lines[i].strip(), a, i + 1)
+        elif lines[i].strip():
+            key = None
+    return m[0], text[m.end():], {k: (agent_value(v), a, b) for k, (v, a, b) in fields.items()}
+
+
+def agent_value(v):
+    """The plain text of one simple YAML value: quoted, folded, or a list (joined with commas)."""
+    first, *more = v.split("\n")
+    if re.fullmatch(r"[|>][-+\d]*", first):
+        return ("\n" if first[0] == "|" else " ").join(more).strip()
+    if not first and more and all(x.startswith("-") for x in more):
+        return ", ".join(agent_value(x[1:].strip()) for x in more)
+    one = " ".join([first, *more]).strip()
+    if one[:1] == "[" and one[-1:] == "]":
+        return ", ".join(agent_value(x.strip()) for x in one[1:-1].split(",") if x.strip())
+    if len(one) > 1 and one[0] == one[-1] == '"':
+        try:
+            return str(json.loads(one))
+        except ValueError:
+            return one[1:-1]
+    if len(one) > 1 and one[0] == one[-1] == "'":
+        return one[1:-1].replace("''", "'")
+    return re.split(r"\s#", one, maxsplit=1)[0].strip()
+
+
+def agent_scopes(sid):
+    """Where own agent files are, nearest folder first: {scope: [folders]}. New ones go in the nearest that is there."""
+    out = {"personal": [HOME / ".claude" / "agents"]}
+    chain = [d / ".claude" / "agents" for d in project_chain(session_cwd(sid))]
+    if chain:
+        out["project"] = [d for d in chain if d.is_dir()] or chain[:1]
+    return out
+
+
+def agent_outside(d, scope):
+    """Why a project's agents folder is not used: it leads out of the project (a link in a copied project)."""
+    if scope == "project" and not d.resolve().is_relative_to(d.parent.parent.resolve()):
+        return "the project's agents folder is a link to a place outside the project"
+    return None
+
+
+def agent_file(f, scope):
+    """One own agent file, or None when it is not an agent (no name in its frontmatter)."""
+    try:
+        link = f.is_symlink()
+        if agent_outside(f.parent, scope) or (scope == "project" and link and not f.resolve().is_relative_to(f.parent.resolve())):
+            return None
+        if not f.is_file():
+            return None
+        with open(f, "rb") as fh:
+            raw = fh.read(AGENT_MAX + 1)
+    except (OSError, RuntimeError):
+        return None
+    text, why = raw.decode("utf-8", "replace"), None
+    if link:
+        why = "the file is a link; change the file it stands for"
+    elif len(raw) > AGENT_MAX:
+        why = f"the file is too big to change here (over {AGENT_MAX // 1024} KB)"
+    elif raw.decode("utf-8", "ignore").encode() != raw:
+        why = "the file is not UTF-8 text, so saving it here would damage some letters"
+    elif not os.access(f, os.W_OK):
+        why = "the file is read-only"
+    parts = agent_split(text)
+    if not parts or not parts[2].get("name", ("",))[0]:
+        return None
+    return {"file": f, "raw": raw, "parts": parts, "why": why, "name": parts[2]["name"][0]}
+
+
+def agent_files(sid, scope):
+    """The own agents of one scope: {name: agent_file}. Two of one name: the nearest folder's, first by file name."""
+    out = {}
+    for d in agent_scopes(sid).get(scope, []):
+        for f in sorted(d.glob("*.md")):
+            a = agent_file(f, scope)
+            if a:
+                out.setdefault(a["name"], a)
+    return out
+
+
+def home_short(p):
+    p, home = str(p), str(HOME)
+    return "~" + p[len(home):] if p == home or p.startswith(home + os.sep) else p
+
+
+def agent_view(a, source):
+    """An own or a plugin agent file as the page gets it."""
+    get = lambda k: a["parts"][2].get(k, ("",))[0]
+    body = a["parts"][1].strip()
+    return {"type": a["name"], "name": a["name"], "source": source, "description": get("description"), "model": get("model"),
+            "tools": get("tools"), "original": body, "effective": body, "tweaks": {"personal": None, "project": None},
+            "editable": not a["why"], "why": a["why"], "hash": digest(a["raw"]), "path": home_short(a["file"])}
+
+
+def agents_view(sid):
+    dirs, agents = tweak_dirs(sid), []
+    own = "team-kit's own file, which an update replaces; add to it or override it instead"
+    try:
+        raw = (HERE / "lead.md").read_bytes()
+        agents.append({"type": "lead", "name": "lead", "source": "lead", "description": "The main conversation with you", "model": "", "tools": "",
+                       "original": raw.decode("utf-8", "replace").replace("{{root}}", str(HERE)), "hash": digest(raw), "path": home_short(HERE / "lead.md")})
+    except OSError:
+        pass
+    for f in sorted((HERE / "agents").glob("*.md")):
+        a = agent_file(f, "plugin")
+        if a:
+            agents.append({**agent_view(a, "plugin"), "type": f"team-kit:{a['name']}"})
+    for a in agents:
+        a.update(editable=False, why=own, effective=agent_effective(a["name"], a["original"], dirs), tweaks={"personal": None, "project": None})
+        for scope, d in dirs.items():
+            f = d / f"{a['name']}.md"
+            t = tweak_read(f)
+            if t:
+                got = tweak_apply(f, "")
+                a["tweaks"][scope] = {**t, "mode": "replace" if got and got["replace"] else "add", "body": got["text"] if got else ""}
+    scopes = {}
+    for scope, ds in agent_scopes(sid).items():
+        scopes[scope] = {"dir": home_short(dirs[scope]) if scope in dirs else None, "agentsDir": home_short(ds[0]), "why": agent_outside(ds[0], scope)}
+        agents += [agent_view(a, scope) for _, a in sorted(agent_files(sid, scope).items())]
+    return {"agents": agents, "scopes": scopes, "max": AGENT_MAX, "tweakMax": TWEAK_MAX}
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -4192,6 +4409,10 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send(tweaks_view(q.get("id") or DEFAULT))
+        elif u.path == "/api/agents":
+            if not self.token_ok():
+                return self.send_error(403)
+            self.send(agents_view(q.get("id") or DEFAULT))
         elif re.fullmatch(r"/static/(orgchart\.css|js/[a-z]+\.js)", u.path) and (HERE / u.path[1:]).is_file():
             # The page's own stylesheet and scripts: only these names, only from static/ (no other path gets here).
             self.send((HERE / u.path[1:]).read_bytes(), "text/css" if u.path.endswith(".css") else "text/javascript")
