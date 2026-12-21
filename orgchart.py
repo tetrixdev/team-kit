@@ -1650,6 +1650,12 @@ def hist_load():
     for name, h in (saved if isinstance(saved, dict) else {}).items():
         if isinstance(h, dict) and isinstance(h.get("points"), list):
             pts = [p for p in h["points"] if isinstance(p, list) and len(p) == 2 and isinstance(p[0], (int, float)) and p[0] >= cut and isinstance(p[1], dict)]
+            if name.startswith("use:"):  # process samples per agent: only this session's, and into USE
+                if name == "use:" + str(DEFAULT):
+                    with USE["lock"]:
+                        have = {p[0] for p in USE["hist"]}
+                        USE["hist"] = sorted(USE["hist"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])[-USE_HIST_MAX:]
+                continue
             mine = RES["hist"].setdefault(name, {"label": h.get("label") or name, "kind": h.get("kind") or "", "points": []})
             have = {p[0] for p in mine["points"]}
             mine["points"] = sorted(mine["points"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])
@@ -1680,19 +1686,26 @@ def hist_save(force=False):
     except (OSError, ValueError):
         saved = {}
     cut = time.time() - HIST_DAYS * 86400
-    if not RES["lock"].acquire(timeout=2):  # stopping: never hang on a lock a check thread holds
-        return
-    try:
-        for name, h in RES["hist"].items():
-            old = saved.get(name) if isinstance(saved.get(name), dict) else {}
-            pts = {p[0]: p for p in old.get("points") or [] if isinstance(p, list) and len(p) == 2}
-            pts.update({p[0]: p for p in h["points"]})
-            saved[name] = {"label": h["label"], "kind": h["kind"], "points": sorted((p for t, p in pts.items() if isinstance(t, (int, float)) and t >= cut), key=lambda p: p[0])}
-        for name in list(saved):
-            if not saved[name].get("points"):
-                del saved[name]
-    finally:
-        RES["lock"].release()
+    items = []
+    if USE["lock"].acquire(timeout=2):  # this session's process samples per agent (see sample_use), saved beside them
+        try:
+            if DEFAULT and USE["hist"]:
+                items.append(("use:" + str(DEFAULT), {"label": "Processes per agent", "kind": "use", "points": list(USE["hist"])}))
+        finally:
+            USE["lock"].release()
+    if RES["lock"].acquire(timeout=2):  # stopping: never hang on a lock a check thread holds (the rest is still saved)
+        try:
+            items += [(name, dict(h, points=list(h["points"]))) for name, h in RES["hist"].items()]
+        finally:
+            RES["lock"].release()
+    for name, h in items:
+        old = saved.get(name) if isinstance(saved.get(name), dict) else {}
+        pts = {p[0]: p for p in old.get("points") or [] if isinstance(p, list) and len(p) == 2}
+        pts.update({p[0]: p for p in h["points"]})
+        saved[name] = {"label": h["label"], "kind": h["kind"], "points": sorted((p for t, p in pts.items() if isinstance(t, (int, float)) and t >= cut), key=lambda p: p[0])}
+    for name in list(saved):
+        if not isinstance(saved[name], dict) or not saved[name].get("points"):
+            del saved[name]
     try:
         write_json(HIST_FILE, saved)
     except OSError:
@@ -2104,6 +2117,10 @@ def sample_use():
 
 
 def use_loop():
+    try:
+        hist_load()  # the samples saved before a restart
+    except Exception:
+        pass
     while True:
         t0 = time.time()
         try:
@@ -2121,9 +2138,10 @@ def use_start():
             USE["thread"].start()
 
 
-def usage_view(sid, hist=False, after=None, before=None):
-    """Per agent: Claude tokens (all, last hour, and 5-minute buckets when hist) and, while the
-    sampler runs, its processes now; plus 'claude' and 'other'."""
+def usage_view(sid, hist=False, after=None, before=None, step=None):
+    """Per agent: Claude tokens (all, last hour, and per-minute buckets [minute, all tokens, output]
+    when hist) and, while the sampler runs, its processes now and (hist) the samples in [after,
+    before), averaged over `step` seconds when given; plus 'claude' and 'other'."""
     paths = session_agents(sid)
     now = time.time()
     agents = {}
@@ -2134,7 +2152,7 @@ def usage_view(sid, hist=False, after=None, before=None):
             lo, hi, b = after or 0, before or float("inf"), {}
             for u in fp["usage"]:
                 if lo <= u[0] < hi:
-                    k5 = int(u[0] // 300 * 300)
+                    k5 = int(u[0] // 60 * 60)
                     b.setdefault(k5, [k5, 0, 0])
                     b[k5][1] += u[1] + u[2] + u[3] + u[4]
                     b[k5][2] += u[4]
@@ -2146,8 +2164,36 @@ def usage_view(sid, hist=False, after=None, before=None):
                "note": "Tokens are exact, from the logs. Processes are an estimate: matched to an agent by working folder or by the command it ran."}
         if hist and cur is not None:
             lo, hi = after or 0, before or float("inf")
-            out["procHist"] = [h for h in USE["hist"] if lo <= h[0] < hi]
+            pts = [h for h in USE["hist"] if lo <= h[0] < hi]
+        if hist and cur is not None:
+            out["procHist"] = avg_samples(pts, step) if step and step > PROC_EVERY else pts
+            out["cpus"], out["memTotal"] = os.cpu_count() or 1, mem_total()
     return out
+
+
+def avg_samples(pts, step):
+    """Process samples averaged per `step` seconds: [bin start, {who: [cpu, MB, GPU processes]}]."""
+    bins = {}
+    for t, by in pts:
+        k = int(t // step * step)
+        b = bins.setdefault(k, [0, {}])
+        b[0] += 1
+        for who, v in by.items():
+            acc = b[1].setdefault(who, [0.0, 0.0, 0.0])
+            for i in range(3):
+                acc[i] += v[i]
+    return [[k, {w: [round(a[0] / n, 1), round(a[1] / n), round(a[2] / n, 1)] for w, a in by.items()}] for k, (n, by) in sorted(bins.items())]
+
+
+def mem_total():
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 # ---- Resources from the command line: the resources_scan and resources_edit tools run these ----
@@ -2496,7 +2542,7 @@ class H(BaseHTTPRequestHandler):
             self.send(resources_view(q.get("hist") == "1", num("after"), num("before")))
         elif u.path == "/api/usage":
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
-            self.send(usage_view(q.get("id") or DEFAULT, q.get("hist") == "1", num("after"), num("before")))
+            self.send(usage_view(q.get("id") or DEFAULT, q.get("hist") == "1", num("after"), num("before"), num("step")))
         elif u.path == "/api/icons":
             self.send(icons_view(q.get("id") or DEFAULT))
         elif u.path == "/api/icon":  # an image a person assigned in icons.json: looked up again here, never a path from the page

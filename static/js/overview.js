@@ -141,6 +141,7 @@ function strPop(ev, h) {
     (a.description ? `<div class="sm">${esc(a.description)}</div>` : "") +
     KORDER.filter(k => st.mix[k] >= 1).map(k => `<div class="mixrow"><i style="background:var(--k-${k})"></i><span>${KLABEL[k]}</span><b>${dur(st.mix[k])}</b><em>${Math.round(100 * st.mix[k] / tot)}%</em></div>`).join("") +
     `<div class="sm">${st.calls} tool call${st.calls === 1 ? "" : "s"}${st.fails ? `, <span class="bad">${st.fails} failed</span>` : ""}${st.longest ? ` · longest ${dur(st.longest[1] - st.longest[0])}: ${esc(String(st.longest[3] || "").slice(0, 90))}` : ""}</div>` +
+    (tokHour(a.id, st.t0) ? `<div class="sm">${tokHour(a.id, st.t0)}</div>` : "") +  // usage.js
     `<div class="hint">Click to see this stretch in Normal.</div>`;
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight; let x = ev.clientX + 16, y = ev.clientY + 14;

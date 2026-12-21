@@ -209,6 +209,7 @@ async function loadRes(after, before) {
       tl.resT = Math.max(tl.resT || 0, m.points[m.points.length - 1]?.[0] || 0);
     }
   } catch {}
+  await loadUseHist(after, before);
   resLines();
 }
 // Grouped like the Resources cards: one strip per source (a machine, Claude usage, each service),
@@ -221,6 +222,7 @@ function resLines() {
     let oi = 0;
     out.push({ n, label: m.label, lines: keys.map(k => ({ k, pts, name: k, ink: m.kind === "machine" && RES_INK[k] || RES_MORE[oi++ % RES_MORE.length] })) });
   }
+  useBands(out);
   tl.resg = out; tl.resl = out.flatMap(g => g.lines);
 }
 const RES_SW = 64, RES_MIN = 22, RES_GAP = 6;
@@ -413,6 +415,7 @@ function paint() {
     g.strokeStyle = line; g.lineWidth = 1; g.beginPath();
     for (const v of [0, 50, 100]) { const x = Math.round(X(v)) + 0.5; g.moveTo(x, off); g.lineTo(x, off + Hv); }
     g.stroke();
+    if (st.g.band) paintBand(g, st, X, t0, t1);  // usage.js: CPU or memory stacked by agent
     for (const l of st.g.lines) {
       g.strokeStyle = l.ink; g.lineWidth = 1.5; g.beginPath(); let on = false, prev = null;
       let j = 0, hiJ = l.pts.length; while (j < hiJ) { const m = (j + hiJ) >> 1; if (l.pts[m][0] < t0) j = m + 1; else hiJ = m; }
@@ -458,6 +461,7 @@ function paint() {
   for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? (hot(t) ? 1.5 : 1) : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (tl.day && !hot(t) ? 0 : t.right ? -AH : AH), t.y); g.stroke(); }
   g.globalAlpha = 1;
   // The bars (what each stretch was shows on hover, in the bar below).
+  paintTokens(g, G, off, Hv);  // usage.js: tokens per minute in each lane, behind the bars
   if (tl.day) paintStretches(g, G, off, Hv, vis, col, bx);
   for (const a of tl.day ? [] : tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;
@@ -538,7 +542,7 @@ function laneHeads(G, off, Hv) {
   const key = G.lw + "|" + G.sx + "|" + G.W + "|" + (tl.resg || []).map(g => g.label + g.lines.length).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
-    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${st.g.lines.map(l => l.name).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${[...st.g.lines.map(l => l.name), st.g.band && "shaded by agent"].filter(Boolean).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
     const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
@@ -587,7 +591,7 @@ function detail() {
   }
   box.innerHTML = `<div class="row1"><span class="sw" style="background:var(--k-${s[2]})"></span><b>${esc(nameOf(a))}${a.description ? ` <span class="muted" style="font-weight:400">· ${esc(a.description)}</span>` : ""} · ${esc(KLABEL[s[2]] || s[2])}</b>
     <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>
-    <div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
+    ${tokHour(a.id, s[0]) ? `<div class="muted" style="font-size:12px">${tokHour(a.id, s[0])}</div>` : ""}<div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
 }
 // The resources strip on hover: each line with its colour and value at that moment.
 function resPop(ev, t, grp) {
@@ -597,7 +601,7 @@ function resPop(ev, t, grp) {
     return fill("t-respop-row", { ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
   });
   const pop = $("#tlpop");
-  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || '<div class="muted">No resource checks at this time.</div>'}`;
+  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || (grp.band ? "" : '<div class="muted">No resource checks at this time.</div>')}${grp.band ? bandRows(grp.band, t) : ""}`;
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
   let x = ev.clientX - pw - 16, y = ev.clientY + 14;

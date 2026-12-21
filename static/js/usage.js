@@ -40,4 +40,123 @@ function byAgentTip() {
     rows.map(([id, p]) => `${cpuText(p.cpu).padStart(6)} CPU · ${MB(p.rss).padStart(7)} · ${useName(id)}${p.gpuProcs ? " · GPU" : ""}`).join("\n");
 }
 async function loadUsage() { try { use = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
-function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint(); }
+function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint();
+  if (typeof tl !== "undefined" && tl.lo !== null && Date.now() - (uh.at || 0) > 20000) {  // the bands and token lines follow the samples
+    uh.at = Date.now(); loadUseHist(tl.lo - 120).then(() => { resLines(); tl.headKey = ""; paint(); });
+  }
+}
+
+// ---- Usage over time, in the Timeline: CPU and memory of this machine stacked by agent (each in
+// its lane's colour, Claude Code itself and other work in greys) and a thin token line in each
+// lane. Samples every 10 s from the server (kept a day there, and saved over restarts); Overview
+// asks for 1-minute averages. Tokens come per minute; Overview sums them per 15 minutes. ----
+const uh = { pts: [], lastT: 0, tok: {}, tokT: 0, cpus: 1, mem: 0, day: null };
+const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8" };
+async function loadUseHist(after, before) {
+  if (uh.day !== tl.day) Object.assign(uh, { pts: [], lastT: 0, tok: {}, tokT: 0, day: tl.day });  // Normal and Overview use other steps
+  const live = !before, step = tl.day ? 60 : 0;
+  const a = live ? Math.min(uh.lastT ? uh.lastT + 0.01 : after, uh.tokT ? uh.tokT - 60 : after) : after;  // the last minute again: it grew
+  try {
+    const d = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
+    if (d.cpus) { uh.cpus = d.cpus; uh.mem = d.memTotal || 0; }
+    if (d.procHist?.length) {
+      const have = new Set(uh.pts.map(p => p[0]));
+      uh.pts = uh.pts.concat(d.procHist.filter(p => !have.has(p[0]) && !(step && p[0] >= d.now - step))).sort((x, y) => x[0] - y[0]);  // an unfinished minute waits
+      uh.lastT = Math.max(uh.lastT, ...uh.pts.slice(-1).map(p => p[0]));
+    }
+    for (const [id, v] of Object.entries(d.agents || {})) {
+      const m = uh.tok[id] ||= new Map();
+      for (const b of v.buckets || []) { m.set(b[0], b[1]); uh.tokT = Math.max(uh.tokT, b[0]); }
+    }
+  } catch {}
+}
+// Called from resLines(): the "This machine" strip gets the CPU band under its lines, and a second
+// strip shows memory by agent.
+function useBands(out) {
+  if (!uh.pts.length) return;
+  const local = out.find(g => g.n === "local");
+  if (local) {  // its CPU line from the same 10 s samples as the band, so the two agree (the check reads 1 s every 30 s)
+    local.band = "cpu";
+    const cpu = local.lines.find(l => l.k === "CPU");
+    if (cpu) cpu.pts = uh.pts.map(p => [p[0], { CPU: Object.values(p[1]).reduce((n, v) => n + v[0], 0) / uh.cpus }]);
+  }
+  out.splice(local ? out.indexOf(local) + 1 : 0, 0, { n: "use-mem", label: "Memory", band: "mem", lines: [] });
+  if (!local) out.unshift({ n: "use-cpu", label: "CPU", band: "cpu", lines: [] });
+}
+function bandOrder() {  // lead, helpers in lane order, others, then Claude Code itself and other at the outside
+  const ids = new Set(uh.pts.flatMap(p => Object.keys(p[1])));
+  const lane = id => id === "claude" ? 1e6 : id === "other" ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
+  return [...ids].sort((x, y) => lane(x) - lane(y));
+}
+const bandInk = id => USE_GREY[id] || inkOf(tl.by[id]?.type || useType(id) || id);
+function useType(id) { return id === "lead" ? "lead" : lastData?.helpers?.find(h => h.id === id)?.type; }
+const bandVal = (kind, v) => kind === "cpu" ? v[0] / uh.cpus : uh.mem ? v[1] * 1e6 / uh.mem * 100 : 0;  // % of the machine
+function paintBand(g, st, X, t0, t1) {
+  const kind = st.g.band, order = bandOrder(), gap = (tl.day ? 60 : 10) * 3.5;
+  let i = 0, hi = uh.pts.length; while (i < hi) { const m = (i + hi) >> 1; if (uh.pts[m][0] < t0) i = m + 1; else hi = m; }
+  const runs = []; let run = [];
+  for (i = Math.max(0, i - 1); i < uh.pts.length; i++) {
+    const p = uh.pts[i]; if (run.length && p[0] - run[run.length - 1].t > gap) { runs.push(run); run = []; }
+    let c = 0; const cum = [0]; for (const id of order) { c += p[1][id] ? bandVal(kind, p[1][id]) : 0; cum.push(Math.min(100, c)); }
+    run.push({ t: p[0], y: Y(p[0]), cum });
+    if (p[0] > t1) break;
+  }
+  runs.push(run);
+  g.save(); g.globalAlpha = 0.6;
+  order.forEach((id, k) => {
+    g.fillStyle = bandInk(id);
+    for (const r of runs) {
+      if (r.length < 2) continue;
+      g.beginPath(); r.forEach((q, j) => j ? g.lineTo(X(q.cum[k + 1]), q.y) : g.moveTo(X(q.cum[k + 1]), q.y));
+      for (let j = r.length - 1; j >= 0; j--) g.lineTo(X(r[j].cum[k]), r[j].y);
+      g.closePath(); g.fill();
+    }
+  });
+  g.restore();
+}
+// Hover rows for a band strip: each agent's share at that moment.
+function bandRows(kind, t) {
+  let lo = 0, hi = uh.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (uh.pts[m][0] < t) lo = m + 1; else hi = m; }
+  const p = [uh.pts[lo - 1], uh.pts[lo]].filter(p => p && Math.abs(p[0] - t) < (tl.day ? 90 : 25)).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+  if (!p) return '<div class="muted" style="font-size:12px">No process sample at this time.</div>';
+  const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2]).sort((a, b) => b[2] - a[2]);
+  const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
+  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { ink: bandInk(id), name: useName(id),
+    value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("");
+}
+// A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
+// on one scale for the whole day across all lanes, so lanes compare.
+function tokBins() {
+  const bin = tl.day ? 900 : 60, out = {};
+  for (const [id, m] of Object.entries(uh.tok)) { const b = out[id] = new Map(); for (const [t, v] of m) { const k = Math.floor(t / bin) * bin; b.set(k, (b.get(k) || 0) + v); } }
+  return { bin, out };
+}
+function paintTokens(g, G, off, Hv) {
+  if (!Object.keys(uh.tok).length) return;
+  const { bin, out } = tokBins(), dayMax = {}, dk = t => new Date(t * 1000).toDateString();
+  for (const b of Object.values(out)) for (const [t, v] of b) { const d = dk(t); dayMax[d] = Math.max(dayMax[d] || 0, v); }
+  const t0 = tAt(off - 40), t1 = tAt(off + Hv + 40);
+  g.save(); g.lineWidth = 1.2;
+  for (const a of tl.agents) {
+    const k = tl.lanes[a.id], b = out[a.id]; if (k == null || !b?.size) continue;
+    const x0 = G.lx(k) + 3, w = G.lw - 6; if (k && (x0 + w < G.lo || x0 > G.hi)) continue;
+    g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
+    const from = Math.floor(Math.max(a.first, tl.lo, t0) / bin) * bin, to = Math.min(endOf(a), t1);
+    const pts = [];
+    for (let t = from; t <= to; t += bin) pts.push([x0 + w * (b.get(t) || 0) / (dayMax[dk(t)] || 1), Y(t + bin / 2)]);
+    if (pts.length > 1) {
+      g.strokeStyle = g.fillStyle = inkOf(a.type); g.beginPath(); pts.forEach(([x, y], j) => j ? g.lineTo(x, y) : g.moveTo(x, y));
+      g.globalAlpha = 0.5; g.stroke();
+      g.lineTo(x0, pts[pts.length - 1][1]); g.lineTo(x0, pts[0][1]); g.closePath(); g.globalAlpha = 0.1; g.fill();  // a faint area from the lane's left edge
+    }
+    g.restore();
+  }
+  g.restore();
+}
+// "Tokens in that hour": for the hover of a bar or a stretch.
+function tokHour(id, t) {
+  const m = uh.tok[id]; if (!m) return "";
+  const d = new Date(t * 1000); d.setMinutes(0, 0, 0); const h0 = d / 1000;  // the clock hour
+  let n = 0; for (const [b, v] of m) if (b >= h0 && b < h0 + 3600) n += v;
+  return n ? `${k(n)} tokens in ${clock(h0)}–${clock(h0 + 3600)}` : "";
+}
