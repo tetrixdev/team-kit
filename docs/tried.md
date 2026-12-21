@@ -107,3 +107,20 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 | tool_result() finds the first `"tool_use_id":"X"` in the file | a `data-flow-records` row naming the same id comes first for 41 of 433 lead calls: popup says "no such call" | open, medium |
 | Waiting shell commands as run | misses `tail -n 5 -f`, `tail --follow`; `grep wait`, `cat wait.txt`, `grep 'sleep 5'` become run | open, low |
 | Idle after a tool result (e3afa49) | 70 real logs, old vs new: 22 stretches changed, every long one after SubagentHandback; others 0-6 s (reminders, a compaction, a typed message). Queued messages mid-work come as attachment rows plus a rejected call, so they don't trigger it | pass |
+
+## Bar popups: Breaker findings on 6ec3edf
+
+- Tool output by id took the first `"tool_use_id":"X"` in the log, but Claude Code's
+  `data-flow-records` rows list tool ids too, so some calls showed "no such call" and the start time
+  went missing. Now `log_row()` keeps searching until a `user` row with a real `tool_result` block
+  (and an `assistant` row with the `tool_use` block for the start). On the real session log all 348
+  lead calls now return output and a duration. Kept.
+- Waiting shell commands: the regex matched inside quotes and file names (`grep -c wait log`,
+  `cat wait.txt`) and missed `tail -n 5 -f`. Now `waits()` drops quoted text and splits at
+  `; & | newline ( ) { }` and backticks. It then looks only at the first word of each command,
+  after skipping do/then/sudo/VAR=x and `timeout N`. tail counts as waiting with -f/-F/--follow
+  anywhere. The Breaker's 39 cases all pass. Kept.
+- /api/written read the whole log every time (0.3 s on 22 MB). Now each log's own words are cached
+  by size and mtime: 0.3 s once, then 1.5 ms. A log that is still growing is read again after each
+  change. Reading only the new part would fix that, but it is not done yet.
+- JSON (and every other reply from `send`) now carries `X-Content-Type-Options: nosniff`. Kept.

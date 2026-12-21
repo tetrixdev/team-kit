@@ -350,7 +350,31 @@ TALK_TOOLS = {"Agent", "Task", "SendMessage", "SubagentHandback", "Workflow", "V
 READ_SHELL = re.compile(r"^(?:cd\s+[^;&|]+?\s*(?:&&|;)\s*)*(grep|rg|find|cat|ls|head|tail|sed\s+-n)\b")
 # A shell command that mostly waits (sleep N, wait, tail -f, a polling loop) is running, not reading,
 # even when it ends by reading a file: "sleep 100; cat out" is a long wait with a short read.
-WAIT_SHELL = re.compile(r"\bsleep\s+\d|\bwait\b|\btail\s+-\w*[fF]|\b(?:until|while)\b[^;]*;\s*do\b")
+# Quoted text is dropped first and only the first word of each command counts, so "grep 'sleep 5' notes"
+# and "cat wait.txt" stay reads.
+WAIT_WORDS = {"sleep", "wait", "watch", "inotifywait", "while", "until"}
+LEAD_WORDS = {"do", "then", "else", "!", "time", "nohup", "sudo", "exec"}
+
+
+def waits(cmd):
+    """Whether a shell command mostly waits: a command starting with sleep, wait, watch, a loop, or tail -f."""
+    cmd = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", " Q ", cmd)
+    for part in re.split(r"[;&|\n(){}`]+", cmd):
+        words = part.split()
+        while words and (words[0] in LEAD_WORDS or "=" in words[0] and not words[0].startswith("-")):
+            words = words[1:]
+        if words and words[0] == "timeout":  # timeout [-s SIG] N cmd ...
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                words = words[1:]
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] in WAIT_WORDS:
+            return True
+        if words[0] == "tail" and any(re.fullmatch(r"-[^-]*[fF]\w*|--follow(=\S*)?", w) for w in words[1:]):
+            return True
+    return False
 
 
 def call_kind(name, inp):
@@ -364,7 +388,7 @@ def call_kind(name, inp):
     if name in READ_TOOLS or name.startswith("ListMcpResources"):
         return "read"
     cmd = str((inp or {}).get("command") or "").lstrip() if name == "Bash" else ""
-    if cmd and READ_SHELL.match(cmd) and not WAIT_SHELL.search(cmd):
+    if cmd and READ_SHELL.match(cmd) and not waits(cmd):
         return "read"
     return "run"
 
@@ -521,30 +545,63 @@ def tool_result(sid, aid, use):
     if not path:
         return {"error": "no such agent"}
     data = path.read_bytes()
-    key, started, row = f'"tool_use_id":"{use}"'.encode(), None, None
-    i = data.find(f'"id":"{use}"'.encode())
-    if i >= 0:  # the call itself, for its start time
-        ln = data[data.rfind(b"\n", 0, i) + 1: data.find(b"\n", i) if data.find(b"\n", i) >= 0 else len(data)]
+    # Other rows name the id too (Claude Code's data-flow records list tool ids), so keep looking
+    # until the row that really is the call, and the one that really is its result.
+    call = log_row(data, f'"id":"{use}"', "assistant", "tool_use", "id", use)
+    started = ts(call[0].get("timestamp") or "") if call else None
+    found = log_row(data, f'"tool_use_id":"{use}"', "user", "tool_result", "tool_use_id", use)
+    if not found:
+        return {"pending": bool(call), "error": None if call else "no such call"}
+    row, b = found
+    c = b.get("content")
+    text = c if isinstance(c, str) else "\n".join(x.get("text", "") if x.get("type") == "text" else f"[{x.get('type')}]" for x in c or [] if isinstance(x, dict))
+    done = ts(row.get("timestamp") or "")
+    return {"text": cut_text(text), "chars": len(text), "isError": bool(b.get("is_error")),
+            "secs": round(done - started, 1) if done and started else None}
+
+
+def log_row(data, needle, kind, block, field, use):
+    """The first row of this type whose content has a block of this type with field == use, and that block."""
+    key, i = needle.encode(), 0
+    while (i := data.find(key, i)) >= 0:
+        end = data.find(b"\n", i)
+        end = len(data) if end < 0 else end
+        ln, i = data[data.rfind(b"\n", 0, i) + 1: end], end
         try:
-            started = ts(json.loads(ln).get("timestamp") or "")
+            row = json.loads(ln.decode("utf-8", "replace"))
         except ValueError:
-            pass
-    j = data.find(key)
-    if j < 0:
-        return {"pending": i >= 0, "error": None if i >= 0 else "no such call"}
-    ln = data[data.rfind(b"\n", 0, j) + 1: data.find(b"\n", j) if data.find(b"\n", j) >= 0 else len(data)]
+            continue
+        if not isinstance(row, dict) or row.get("type") != kind:
+            continue
+        for b in (row.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == block and b.get(field) == use:
+                return row, b
+    return None
+
+
+WRITTEN = {}  # log path -> (size, mtime, [(time, text)]): the agent's own words, read once per change of the log
+
+
+def written_rows(path):
     try:
-        row = json.loads(ln)
-    except ValueError:
-        return {"error": "unreadable"}
-    for b in (row.get("message") or {}).get("content") or []:
-        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == use:
-            c = b.get("content")
-            text = c if isinstance(c, str) else "\n".join(x.get("text", "") if x.get("type") == "text" else f"[{x.get('type')}]" for x in c or [] if isinstance(x, dict))
-            done = ts(row.get("timestamp") or "")
-            return {"text": cut_text(text), "chars": len(text), "isError": bool(b.get("is_error")),
-                    "secs": round(done - started, 1) if done and started else None}
-    return {"error": "no such call"}
+        st = path.stat()
+    except OSError:
+        return []
+    got = WRITTEN.get(str(path))
+    if got and got[:2] == (st.st_size, st.st_mtime_ns):
+        return got[2]
+    rows = []
+    for e in read_jsonl(str(path)):
+        t = ts(e.get("timestamp") or "") if e.get("type") == "assistant" else None
+        if t is None:
+            continue
+        for b in (e.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
+                rows.append((t, b["text"].strip()))
+    if len(WRITTEN) > 64:
+        WRITTEN.clear()
+    WRITTEN[str(path)] = (st.st_size, st.st_mtime_ns, rows)
+    return rows
 
 
 def written_text(sid, aid, t0, t1):
@@ -553,16 +610,7 @@ def written_text(sid, aid, t0, t1):
     path = agent_log(sid, aid)
     if not path:
         return {"error": "no such agent"}
-    out = []
-    for e in read_jsonl(str(path)):
-        if e.get("type") != "assistant":
-            continue
-        t = ts(e.get("timestamp") or "")
-        if t is None or t < t0 or t > t1 + 2:
-            continue
-        for b in (e.get("message") or {}).get("content") or []:
-            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
-                out.append(b["text"].strip())
+    out = [w for t, w in written_rows(path) if t0 <= t <= t1 + 2]
     text = "\n\n".join(out)
     return {"text": cut_text(text), "chars": len(text)}
 
@@ -1940,6 +1988,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(b)
 
