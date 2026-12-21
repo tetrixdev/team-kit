@@ -42,7 +42,7 @@ Build something slow that may take minutes for one answer but comes close to the
 For example: does it do what is asked, is it physically or logically possible, does it look or feel right. One total hides trades between them: faster by cheating looks like progress.
 
 ### 6. Run the loop
-Builder improves, breaker attacks, critic looks blind, the teacher shows what is possible, the explorer tries something completely different. The lead passes findings between them, checks claims and keeps the person informed. Repeat until the goal is reached or the layers show why it cannot be.
+Builder improves, breaker attacks, critic looks blind, the teacher shows what is possible, the challenger builds something completely different. The lead passes findings between them, checks claims and keeps the person informed. Repeat until the goal is reached or the layers show why it cannot be.
 
 ## The roles
 
@@ -54,20 +54,20 @@ Each role is its own helper with its own context. The point is that no one judge
 | **Builder** | makes the thing better, up to ~50 tries per idea, writes down what was tried and why it stayed or went | change a test, a goal or a limit; open the hidden tests |
 | **Breaker** | finds where it fails, forms a hypothesis, says what would disprove it, owns the tests | change the product; write a test for one single failure |
 | **Critic** | looks at the result beside the real thing without knowing which is which; names the first thing that gives it away | see scores or the key beforehand; fix anything |
-| **Explorer** | takes one radically different idea deep, beside the main line | be stopped because the first rounds score lower |
+| **Challenger** | builds one radically different approach deep, beside the main line, to beat it | be stopped because the first rounds score lower |
 | **Teacher** | slow, thorough solving: the best possible answer and which limit holds it back | share code with whatever checks its answers |
-| **Reference** | collects how the real world does it, with sources and licences; turns it into ranges | turn a guess or a generated example into a goal |
+| **Reference** | the researcher: collects how the real world does it, with sources and licences; turns it into ranges; answers open questions | turn a guess or a generated example into a goal |
 | **Speed** | makes the check faster with identical results | change what is measured |
 | **Flow watcher** (in a company: operations or process improvement) | finds the one thing that holds up the whole team right now and says it plainly: "the bottleneck is X, it costs us Y". Looks in this order: is this work needed at all, can the process be smarter, can the machines be divided better, and only then is more machine needed. Measures it every hour with `pace.py`, fixes what is harmless | make a change with impact without asking the person, through the Lead; loosen a check to go faster |
 
-Small project: Lead, Builder, Breaker and Critic are enough. Add Reference at the start, Speed when a check takes over a few seconds, Teacher when nobody knows the ceiling, Explorer when gains dry up.
+Small project: Lead, Builder, Breaker and Critic are enough. Add Reference at the start, Speed when a check takes over a few seconds, Teacher when nobody knows the ceiling, Challenger when gains dry up.
 
 ## Rules that made the difference
 
 ### Being ambitious
 - **Ask what the best possible is, then ask why we are not there.** A 5% gain is fine as a by-product and never the plan.
 - **Deep before dropping.** A radically new idea gets about 50 fast rounds before anyone judges it. *Learned:* the idea that won was worse than the old one for its first 20 rounds.
-- **Beware of a local high:** a place where every small change makes it worse although something much better exists. Sign: an hour of rounds with no gain. Then stop tuning and send the explorer, or remove a limit.
+- **Beware of a local high:** a place where every small change makes it worse although something much better exists. Sign: an hour of rounds with no gain. Then stop tuning and send the challenger, or remove a limit.
 - **No in-between solutions.** If the better final solution is known, build that.
 - **Nothing is sacred:** not the language, the method, the tests, nor what was built yesterday. Old work becomes a reference, not a foundation.
 - **Let the answer come out by itself.** Prefer real limits (what the material can bear) to rules about the outcome ("the first step always at 45 degrees"). The person's or the AI's own picture of the answer may be wrong.
