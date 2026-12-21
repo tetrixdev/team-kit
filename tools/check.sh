@@ -1,7 +1,11 @@
 #!/bin/bash
 # tools/check.sh [plugin-dir] [--page]   Fast checks of the plugin, in seconds. Exit 0 = all pass.
 #  1 orgchart.py compiles          2 every inline <script> in orgchart.html parses (node --check)
-#  3 claude plugin validate (manifests, agents, skills, hooks/register.ts types)
+#  3 claude plugin validate (manifests, agents, skills, hooks/register.ts types); fails on TS errors
+#    and on 'not type-checked' too (validate itself exits 0 on both). It runs on a copy without the
+#    gitignored .claude-plugin/types/ that plugin-authoring generates: its claude-code-mcp holds every
+#    connected MCP tool's input type, and with it TypeScript ran out of memory on register.ts after
+#    7-14 s and the type check was silently skipped. Started first, in the background.
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
 #  5 --page: screenshots of chart and timeline via tools/shot.mjs; fails on page errors or if
@@ -18,6 +22,13 @@ bad()  { printf '  FAIL  %s\n' "$1"; FAIL=1; }
 cleanup() { [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
 
+# 3 starts now, in the background (about 1.3 s), and is read after 2
+VRC=skip
+if command -v claude >/dev/null; then
+  mkdir "$W/p" && tar -C "$DIR" --exclude=./.git --exclude=./.claude-plugin/types -cf - . | tar -C "$W/p" -xf -
+  ( cd "$W" && timeout 120 claude plugin validate "$W/p" > "$W/validate.out" 2>&1; echo $? > "$W/validate.rc" ) & VAL=$!
+fi
+
 # 1
 if out=$(python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$DIR/orgchart.py" 2>&1); then ok "orgchart.py compiles"; else bad "orgchart.py: $out"; fi
 # 2
@@ -32,12 +43,12 @@ PY
 n=0; for f in "$W"/s*.*js; do [ -e "$f" ] || continue; n=$((n+1)); if out=$(timeout 20 node --check "$f" 2>&1); then :; else bad "orgchart.html script (line numbers = html lines): $(echo "$out" | head -5)"; fi; done
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "orgchart.html: $n script block(s) parse"
 # 3
-if command -v claude >/dev/null; then
-  out=$(cd "$W" && timeout 120 claude plugin validate "$DIR" 2>&1); rc=$?
-  if [ $rc = 0 ] && grep -q '✔ Validation passed' <<<"$out"; then ok "claude plugin validate"
+if [ -n "${VAL:-}" ]; then
+  wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")
+  if [ "$rc" = 0 ] && grep -q '✔ Validation passed' <<<"$out" && ! grep -qE 'error TS[0-9]+|not type-checked' <<<"$out"; then ok "claude plugin validate"
     # name each agent/skill/command file that has warnings (validate passes with them)
     awk '/^Validating (agent|skill|command)/{f=$NF} /^⚠ Found/{if(f)print "  warn  " f ": " $0} /^Validating/{if($0!~/agent|skill|command/)f=""}' <<<"$out"
-  else bad "claude plugin validate (rc $rc):"; grep -E '✘ Valid|error|TS[0-9]|❯' <<<"$out" | grep -v LICENSE | head -15 | sed 's/^/        /'; fi
+  else bad "claude plugin validate (rc $rc):"; grep -E '✘ Valid|error|TS[0-9]|not type-checked|❯' <<<"$out" | grep -v LICENSE | head -15 | sed 's/^/        /'; fi
 else echo "  skip  claude plugin validate (claude not on PATH)"; fi
 # 4
 FX=${TK_FIXTURE:-${TMPDIR:-/tmp}/team-kit-fixture}

@@ -23,4 +23,5 @@ Fixture for check.sh: `$TK_FIXTURE`, or made once at `${TMPDIR:-/tmp}/team-kit-f
 | DevTools protocol from WSL to Windows Edge (shot.mjs) | 1.6-2.5 s cold, full page drawn | yes |
 | `claude -p --model haiku` for live tests | 15.9 s vs 13.6 s default; altered the given brief once | no |
 | check.sh vs known-good and 6 broken copies | good passes; python syntax, JS syntax, TS type, endpoint crash, page render crash all fail; agent frontmatter removed passes (validate itself only warns) and is listed as `warn` | yes |
+| check.sh validate slow (8 s) after resources_edit | cause: gitignored `.claude-plugin/types/claude-code-mcp` (78 MCP tool types) made the type check run out of memory and be skipped; check.sh now validates a copy without `.claude-plugin/types`, fails on TS errors and on `not type-checked`, and runs validate alongside the other steps | yes |
 | tui.sh wait-until-idle instead of fixed sleeps | prompt answered in 2 s, /team-kit:setup first step in 28 s, vs 25-60 s fixed sleeps per step | yes |
