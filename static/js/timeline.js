@@ -568,7 +568,6 @@ function paint() {
   for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? (hot(t) ? 1.5 : 1) : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (tl.day && !hot(t) ? 0 : t.right ? -AH : AH), t.y); g.stroke(); }
   g.globalAlpha = 1;
   // The bars (what each stretch was shows on hover, in the bar below).
-  paintTokens(g, G, off, Hv);  // usage.js: tokens per minute in each lane, behind the bars
   if (tl.day) paintStretches(g, G, off, Hv, vis, col, bx);
   for (const a of tl.day ? [] : tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;

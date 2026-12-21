@@ -64,15 +64,14 @@ function gpuAt(p, t) {
 }
 async function loadUsage() { try { use = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
 function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint();
-  if (typeof tl !== "undefined" && tl.lo !== null && Date.now() - (uh.at || 0) > 20000) {  // the bands and token lines follow the samples
+  if (typeof tl !== "undefined" && tl.lo !== null && Date.now() - (uh.at || 0) > 20000) {  // the bands and the hover's tokens follow the samples
     uh.at = Date.now(); loadUseHist(tl.lo - 120).then(() => { resLines(); tl.headKey = ""; paint(); });
   }
 }
 
 // ---- Usage over time, in the Timeline: CPU and memory of this machine stacked by agent (each in
-// its lane's colour, Claude Code itself and other work in greys) and a thin token line in each
-// lane. Samples every 10 s from the server (kept a day there, and saved over restarts); Overview
-// asks for 1-minute averages. Tokens come per minute; Overview sums them per 15 minutes. ----
+// its lane's colour, Claude Code itself and other work in greys). Samples every 10 s from the server (kept a day there, and saved over restarts); Overview
+// asks for 1-minute averages. Tokens come per minute, for the hover (tokHour). ----
 const uh = { pts: [], lastT: 0, tok: {}, tokT: 0, cpus: 1, mem: 0, day: null, watts: [] };
 const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8", "other:rest": "#c3c3c8" };
 // The groups in "other" get muted tones, in order of first sight; kept while the page is open.
@@ -209,35 +208,6 @@ function bandRows(kind, t, hot) {
   const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
   return head + rows.map(([id, v, pc]) => fill("t-respop-row", { cls: id === hot ? "rrow hot" : "rrow", badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
     value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("") + (kind === "cpu" ? gpuAt(p, t) : "");
-}
-// A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
-// on one scale for the whole day across all lanes, so lanes compare.
-function tokBins() {
-  const bin = tl.day ? 900 : 60, out = {};
-  for (const [id, m] of Object.entries(uh.tok)) { const b = out[id] = new Map(); for (const [t, v] of m) { const k = Math.floor(t / bin) * bin; b.set(k, (b.get(k) || 0) + v); } }
-  return { bin, out };
-}
-function paintTokens(g, G, off, Hv) {
-  if (!Object.keys(uh.tok).length) return;
-  const { bin, out } = tokBins(), dayMax = {}, dk = t => new Date(t * 1000).toDateString();
-  for (const b of Object.values(out)) for (const [t, v] of b) { const d = dk(t); dayMax[d] = Math.max(dayMax[d] || 0, v); }
-  const t0 = tAt(off - 40), t1 = tAt(off + Hv + 40);
-  g.save(); g.lineWidth = 1.2;
-  for (const a of tl.agents) {
-    const k = tl.lanes[a.id], b = out[a.id]; if (k == null || !b?.size) continue;
-    const x0 = G.lx(k) + 3, w = G.lw - 6; if (k && (x0 + w < G.lo || x0 > G.hi)) continue;
-    g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
-    const from = Math.floor(Math.max(a.first, tl.lo, t0) / bin) * bin, to = Math.min(endOf(a), t1);
-    const pts = [];
-    for (let t = from; t <= to; t += bin) pts.push([x0 + w * (b.get(t) || 0) / (dayMax[dk(t)] || 1), Y(t + bin / 2)]);
-    if (pts.length > 1) {
-      g.strokeStyle = g.fillStyle = agentPx(a.id); g.beginPath(); pts.forEach(([x, y], j) => j ? g.lineTo(x, y) : g.moveTo(x, y));
-      g.globalAlpha = 0.5; g.stroke();
-      g.lineTo(x0, pts[pts.length - 1][1]); g.lineTo(x0, pts[0][1]); g.closePath(); g.globalAlpha = 0.1; g.fill();  // a faint area from the lane's left edge
-    }
-    g.restore();
-  }
-  g.restore();
 }
 // "Tokens in that hour": for the hover of a bar or a stretch.
 function tokHour(id, t) {
