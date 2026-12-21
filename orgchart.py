@@ -2001,10 +2001,21 @@ def write_json(path, data):
 PAGE = HERE / "orgchart.html"
 
 
+CSS = HERE / "static" / "orgchart.css"
+
+
 def version():
-    """Changes whenever the server's or the page's code changes; the page reloads itself on a new one."""
-    files = [Path(__file__), PAGE, *sorted((HERE / "static").rglob("*.*"))]  # static/: the page's CSS and scripts
+    """Changes whenever the server's or the page's code changes; the page reloads itself on a new one.
+    Not the stylesheet: css_version() has its own event, and the page swaps it in place."""
+    files = [Path(__file__), PAGE, *sorted(f for f in (HERE / "static").rglob("*.*") if f != CSS)]  # static/: the page's scripts
     return str(hash(tuple(f.stat().st_mtime_ns for f in files if f.exists())))
+
+
+def css_version():
+    try:
+        return str(CSS.stat().st_mtime_ns)
+    except OSError:
+        return ""
 DEFAULT = None
 PORT = None  # the port this server listens on, set at start
 TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events
@@ -2191,7 +2202,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver, res_seq = None, 0.0, None, None
+        last, beat, ver, cssv, res_seq = None, 0.0, None, None, None
         with TABS["lock"]:
             TABS["open"] += 1
         res_start()
@@ -2203,6 +2214,9 @@ class H(BaseHTTPRequestHandler):
                 if version() != ver:
                     ver = version()
                     self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
+                if css_version() != cssv:  # the stylesheet alone: the page swaps it, no reload
+                    cssv = css_version()
+                    self.wfile.write(f"event: css\ndata: {cssv}\n\n".encode()); self.wfile.flush()
                 now = stamp()
                 if now != last:
                     self.wfile.write(b"event: update\ndata: {}\n\n"); self.wfile.flush(); last = now; beat = time.time()

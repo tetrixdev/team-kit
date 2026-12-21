@@ -81,6 +81,21 @@ function connect() {
   live.addEventListener("resources", e => { try { res = JSON.parse(e.data); drawResources(); } catch {} });
   // New server or page code: load the new page (the server restarts itself on a change).
   live.addEventListener("hello", e => { if (window.codeVersion && window.codeVersion !== e.data) location.reload(); window.codeVersion = e.data; });
+  // New stylesheet only: swap it in place (scroll, open popups and the drawer stay), then let the
+  // canvas views repaint with the new colours. window.cssReady is false until the new one applies.
+  live.addEventListener("css", e => {
+    if (window.cssVersion && window.cssVersion !== e.data) {
+      const old = document.querySelector('link[rel="stylesheet"][href^="/static/orgchart.css"]');
+      if (old) {
+        const nu = old.cloneNode(); nu.href = `/static/orgchart.css?v=${encodeURIComponent(e.data)}`;
+        window.cssReady = false;
+        nu.onload = () => { old.remove(); window.cssReady = true; dispatchEvent(new Event("resize")); };
+        nu.onerror = () => { nu.remove(); window.cssReady = true; };
+        old.after(nu);
+      }
+    }
+    window.cssVersion = e.data;
+  });
   live.onopen = () => $("#live").classList.add("on");
   live.onerror = () => $("#live").classList.remove("on");  // EventSource reconnects by itself
 }

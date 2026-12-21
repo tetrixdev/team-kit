@@ -110,19 +110,24 @@ async function navigate(b, tab, url) {
   await b.send('Page.navigate', { url }, tab.s)
 }
 
-// The page server's code version, as its live connection says it ("event: hello"), or null.
+// The page server's code and stylesheet versions, as its live connection says them
+// ("event: hello", then "event: css" from servers that swap the stylesheet in place), or null.
 async function serverVersion(url) {
   try {
     const u = new URL(url), sid = u.searchParams.get('id')
     if (!sid || !/^https?:$/.test(u.protocol)) return null
     const ctl = new AbortController(); setTimeout(() => ctl.abort(), 1500)
     const r = await fetch(`${u.origin}/api/events?id=${encodeURIComponent(sid)}`, { signal: ctl.signal })
-    const rd = r.body.getReader(); let buf = ''
+    const rd = r.body.getReader(); let buf = '', helloAt = 0
     for (;;) {
-      const { value, done } = await rd.read(); if (done) break
-      buf += Buffer.from(value).toString()
-      const m = /event: hello\ndata: ([^\n]*)\n/.exec(buf)
-      if (m) { ctl.abort(); return m[1] }
+      const next = rd.read(), more = helloAt ? Promise.race([next, sleep(150).then(() => ({ timeout: true }))]) : next
+      const got = await more
+      const h = /event: hello\ndata: ([^\n]*)\n/.exec(buf), c = /event: css\ndata: ([^\n]*)\n/.exec(buf)
+      if (got.timeout || got.done) { ctl.abort(); return h ? { hello: h[1], css: c ? c[1] : null } : null }
+      buf += Buffer.from(got.value).toString()
+      const h2 = /event: hello\ndata: ([^\n]*)\n/.exec(buf), c2 = /event: css\ndata: ([^\n]*)\n/.exec(buf)
+      if (h2 && c2) { ctl.abort(); return { hello: h2[1], css: c2[1] } }
+      if (h2 && !helloAt) helloAt = Date.now()  // an older server sends no css event: wait a moment, then go on
     }
   } catch {}
   return null
@@ -178,7 +183,18 @@ async function daemon() {
     } else {
       const [sv, pv] = await Promise.all([serverVersion(o.url),
         b.send('Runtime.evaluate', { expression: 'String(window.codeVersion || "")', returnByValue: true }, tab.s).then(r => r.result.value).catch(() => '')])
-      if (!sv || sv !== pv) {  // new code, or no way to tell: a fresh tab, as a first shot (navigating a page that is reloading itself can hang)
+      let fresh = !sv || sv.hello !== pv
+      if (!fresh && sv.css) {  // a new stylesheet is swapped in place by the page: wait until it applies
+        const ok = `window.cssVersion === ${JSON.stringify(sv.css)} && window.cssReady !== false`
+        const until = Date.now() + 1500
+        for (;;) {
+          const r = await b.send('Runtime.evaluate', { expression: ok, returnByValue: true }, tab.s).catch(() => null)
+          if (r?.result?.value) break
+          if (Date.now() > until) { fresh = true; break }
+          await sleep(30)
+        }
+      }
+      if (fresh) {  // new code, or no way to tell: a fresh tab, as a first shot (navigating a page that is reloading itself can hang)
         tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {})
         tab = await openTab(b, W, H); tabs.set(key, tab); await navigate(b, tab, o.url)
       }
