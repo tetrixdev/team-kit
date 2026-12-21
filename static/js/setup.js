@@ -39,7 +39,7 @@ const QUESTIONS = [
     ["Commit yes, push only when I say", "- Helpers may commit; push only when I say so."],
     ["Commit and push on their own", "- Helpers may commit and push on their own."],
     ["Neither without asking me", "- Helpers do not commit or push without asking me first."]] },
-  { key: "lang", q: "Which language should the lead and helpers use with you?", opts: [
+  { key: "lang", own: "Language to use with me", q: "Which language should the lead and helpers use with you?", opts: [
     ["Same as I write in", "", "the usual behaviour"],
     ["English", "- Talk to me in English."]], otherLabel: "Another language:" },
   { key: "chart", own: "Opening the org chart at the start of a chat", q: "Open the org chart when a chat starts?", opts: [
@@ -47,16 +47,17 @@ const QUESTIONS = [
     ["Always", "- At the start of a chat, open the org chart with the show_in_chart tool ('close') without asking."],
     ["Never", "- Do not offer to open the org chart at the start of a chat; I will run /team-chart myself."]] },
 ];
-// A language gets a capital, so a hand-written "- Talk to me in short sentences." is not taken for one.
-const ownLine = (Q, t) => Q.own ? `- ${Q.own}: ${t}` : `- Talk to me in ${t[0].toUpperCase() + t.slice(1)}.`;
+const ownLine = (Q, t) => `- ${Q.own}: ${t}`;
+// Only a line that is exactly one this panel writes is an answer; any other line is the person's own and stays.
+// Older versions wrote a language as "- Talk to me in Dutch.": only names in capitals count, no sentence.
+const OLD_LANG = /^- Talk to me in ((?!\p{Ll})\p{L}[\p{L}\p{M}'’-]*(?: (?!\p{Ll})\p{L}[\p{L}\p{M}'’-]*)*)\.$/u;
 function ownText(Q, line) {
-  if (Q.own) return line.startsWith(`- ${Q.own}: `) ? line.slice(Q.own.length + 4).trim() : "";
-  const t = line.match(/^- Talk to me in (.+)\.$/)?.[1] || "";
-  return t && t[0] === t[0].toUpperCase() ? t : "";
+  const t = line.startsWith(ownLine(Q, "")) ? line.slice(ownLine(Q, "").length) : "";
+  return t && t === t.trim() ? t : Q.key === "lang" && line.match(OLD_LANG)?.[1] || "";
 }
-const isAnswer = (Q, line) => { const l = line.trimEnd(); return !!l && (Q.opts.some(o => o[1] === l) || !!ownText(Q, l)); };
+const isAnswer = (Q, line) => { const l = line.replace(/\r?\n$/, ""); return !!l && (Q.opts.some(o => o[1] === l) || !!ownText(Q, l)); };
 // The answer a file holds: its line, "" for none. More than one (added by hand or by an older version): the last.
-const savedLine = (Q, text) => (text || "").split(/\r?\n/).filter(l => isAnswer(Q, l)).pop()?.trimEnd() || "";
+const savedLine = (Q, text) => (text || "").split(/\r?\n/).filter(l => isAnswer(Q, l)).pop() || "";
 const answerLabel = (Q, line) => Q.opts.find(o => o[1] === line)?.[0] || ownText(Q, line);
 
 // One answer changed in the file's text: its line is replaced where it stands (or taken out, or added at
@@ -107,13 +108,14 @@ function drawSetupPreview() {
   if (!tweaks) { $("#setuppreview").innerHTML = `<div class="errbox">${esc(setupState.loadError || "loading…")}</div>`; $("#setupsave").disabled = true; return; }
   const path = tweaks.scopes[setupState.scope].dir + "/lead.md", file = setupFile(), { text, gone, come, changed } = setupText();
   const size = bytes(text), over = size > tweaks.max, empty = !text.trim();
-  $("#setuppreview").innerHTML = (file && isReplace(file.text) ? `<div class="warnbox">This file starts with <code>mode: replace</code>: its lines are used instead of the plugin's own lead instructions.</div>` : "") + (!changed
+  $("#setuppreview").innerHTML = (file?.why ? `<div class="errbox">Can't save here: ${esc(file.why)}. <span class="path">${esc(path)}</span></div>` : "")
+    + (file?.link ? `<div class="muted" style="font-size:12.5px"><span class="path">${esc(path)}</span> is a link: saving changes <span class="path">${esc(file.link)}</span>.</div>` : "") + (file && isReplace(file.text) ? `<div class="warnbox">This file starts with <code>mode: replace</code>: its lines are used instead of the plugin's own lead instructions.</div>` : "") + (!changed
     ? `<div class="muted" style="font-size:12.5px">${file ? `Saved in <span class="path">${esc(path)}</span>. Nothing changed.` : "Every answer is the plugin's default: nothing is saved here yet."}</div>`
     : `<div style="font-size:13px">Save changes only this in <span class="path">${esc(path)}</span>${file ? "; the rest of the file stays as it is" : ""}:</div>
        <div class="preview">${esc([...gone.map(l => "Removed: " + l), ...come.map(l => "Added:   " + l)].join("\n"))}</div>
        ${over ? `<div class="errbox">Too big: the file would be ${KB(size)}, the most is ${KB(tweaks.max)}.</div>` : ""}
-       <details style="font-size:12.5px"><summary>The whole file after saving</summary>${empty ? `<div class="muted">Nothing is left in it, so the file is removed.</div>` : `<div class="preview">${esc(text)}</div>`}</details>`);
-  $("#setupsave").disabled = !changed || over;
+       <details style="font-size:12.5px"><summary>The whole file after saving</summary>${empty ? `<div class="muted">Nothing is left in it${file?.link ? "" : ", so the file is removed"}.</div>` : `<div class="preview">${esc(text)}</div>`}</details>`);
+  $("#setupsave").disabled = !changed || over || !!file?.why;
 }
 
 async function openSetup() {
@@ -151,11 +153,11 @@ $("#setup").addEventListener("input", e => {
   drawSetupPreview();
 });
 $("#setupsave").onclick = async () => {
-  const { text, changed } = setupText(), scope = setupState.scope, base = setupFile(scope)?.hash || "";
+  const { text, changed } = setupText(), scope = setupState.scope, { hash: base = "", link } = setupFile(scope) || {};
   if (!changed) return;
   $("#setupsave").disabled = true;
   let a;
-  try { a = await saveTweak({ scope, name: "lead", base, ...(text.trim() ? { action: "write", text } : { action: "delete" }) }); } catch { a = { ok: false, error: "can't reach the server" }; }
+  try { a = await saveTweak({ scope, name: "lead", base, ...(text.trim() || link ? { action: "write", text } : { action: "delete" }) }); } catch { a = { ok: false, error: "can't reach the server" }; }
   setupState.status = a.ok ? `<span style="color:var(--work)">Saved. It applies to new sessions.</span>`
     : `<span class="bad">Not saved: ${a.conflict ? "the file was changed elsewhere meanwhile. Your change is now shown against its new text: look, and save again." : esc(a.error)}</span>`;
   if (a.ok) delete setupState.picks[scope];
@@ -176,7 +178,8 @@ async function drawAdditions(role, box) {
       if (!S) return `<div class="scope muted" style="font-size:12.5px"><b>${SCOPE_NAME[sc]}</b>: this session runs in your home folder, so there is no project folder.</div>`;
       const f = S.files[name], t = f ? f.text : "";
       return `<div class="scope" data-scope="${sc}" data-name="${esc(name)}" data-hash="${f ? esc(f.hash) : ""}">
-        <div style="font-size:13px"><b>${SCOPE_NAME[sc]}</b> <span class="path">${esc(S.dir)}/${esc(name)}.md</span>${f ? "" : ' <span class="muted">(no file yet)</span>'}</div>
+        <div style="font-size:13px"><b>${SCOPE_NAME[sc]}</b> <span class="path">${esc(S.dir)}/${esc(name)}.md</span>${f ? "" : ' <span class="muted">(no file yet)</span>'}${f?.link ? ` <span class="muted">(a link to ${esc(f.link)})</span>` : ""}</div>${f?.why ? `
+        <div class="errbox">Can't save here: ${esc(f.why)}.</div>` : ""}
         <textarea spellcheck="false" aria-label="${SCOPE_NAME[sc]}: ${esc(name)}.md">${esc(t)}</textarea>
         <label><input type="checkbox" class="repl" ${isReplace(t) ? "checked" : ""}> <code>mode: replace</code>: use this text instead of the plugin's</label>
         <div class="warnbox repl-warn" ${isReplace(t) ? "" : "hidden"}>With replace, ${name === "lead" ? "the lead" : "this role"} no longer gets the plugin's updates: compare it with the plugin's text now and then.</div>

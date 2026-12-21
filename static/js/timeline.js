@@ -350,7 +350,10 @@ function laneGeo() {
   const at = [{ x: 0, w: lw, c: lw / 2, b: bw }]; let x = 0, slim = [];
   for (let k = 1; k < tl.nl; k++) {
     const f = tl.day ? 1 : tl.wt?.get(tl.keys[k]) ?? 0, L = { x, w: f * lw, c: x + f * lw / 2, b: SLIM + (bw - SLIM) * f };
-    if (f) slim = []; else if (tl.need.has(tl.keys[k])) { slim.push(L); slim.forEach((s, i) => s.c = Math.max(4, x + (i - (slim.length - 1) / 2) * Math.min(SLIM + 2, (lw - bw - SLIM) / slim.length))); }  // side by side in the gap
+    if (f) slim = []; else if (tl.need.has(tl.keys[k])) {   // side by side in the gap, each in a place of its own (left of the first column the gap is half as wide)
+      slim.push(L); const n = slim.length, half = (lw - bw) / 2, l = x ? x - half : 0, step = Math.min(SLIM + 2, (x + half - l) / n), c0 = Math.max(l + step / 2, x - (n - 1) / 2 * step);
+      slim.forEach((s, i) => { s.c = c0 + i * step; s.b = Math.max(1, Math.min(SLIM, step - 2)); });
+    }
     at.push(L); x += f * lw;
   }
   const range = Math.max(0, Math.ceil(x - (hi - lo) - 0.5)), sx = tl.sx = Math.max(0, Math.min(tl.sx, range)), left = k => k ? lo - sx : x0;
@@ -897,7 +900,7 @@ function hitTest(ev) {
   if (st) return { type: "res", id: st.g.n, t0: tAt(Math.floor(y)), t: tAt(Math.floor(y) + 1), g: st.g, col: (st.cols.find(c => x < G.rx + c.x + c.w + 1) || st.cols[st.cols.length - 1]).c, left: r.left + G.rx };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const ks = tl.keys.map((_, k) => k), on = (k, l, w) => x >= l && x < l + w;
-  const k = x < G.split ? 0 : ks.find(k => k && tl.need.has(tl.keys[k]) && G.lwk(k) < 1 && on(k, G.bx(k) - 1, G.bwk(k) + 2)) ?? ks.find(k => k && on(k, G.lx(k), G.lwk(k))); if (k == null) return null;
+  const k = x < G.split ? 0 : ks.filter(k => k && tl.need.has(tl.keys[k]) && G.lwk(k) < 1 && on(k, G.bx(k) - 1, G.bwk(k) + 2)).sort((a, b) => Math.abs(G.bx(a) + G.bwk(a) / 2 - x) - Math.abs(G.bx(b) + G.bwk(b) / 2 - x))[0] ?? ks.find(k => k && on(k, G.lx(k), G.lwk(k))); if (k == null) return null;
   const t = tAt(y), slack = 2 / (tl.S);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
   if (tl.day) return strHit(a, t, slack);

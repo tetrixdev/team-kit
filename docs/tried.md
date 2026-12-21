@@ -336,3 +336,11 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - Width: columns, then gaps, then name widths shrink until all strips fit 210 px at 1270 px.
   - Checked: the Linux reader on this machine's own `/sys`; the whole way from sample to popup with a fake Windows (70 % busy, 150 and 320 MB/s, 336 and 16 Mbit/s went in and came out); strips of 170 px with one machine and at most 210 px with up to 5 machines and 2 services at 1270 px. A server's first check has no counter to compare with; that empty point blanked its neighbours too, so it is skipped now. A direct write of zeros does not load the Windows disk (3 GB at 3.7 GB/s showed as 2 MB/s there): use random data to test.
   - Not checked: a real disk or network load against a second source, a machine over ssh.
+- **Settings never damages the person's own file** (Breaker's findings on 1777b96; `tools/test-settings.mjs` covers all of this, 100 of 298 checks failed before)
+  - A file that is not UTF-8, is read-only, can't be read or is over 80 KB is refused with the reason, in the panel and by the server. Went: carrying the odd bytes through the page as lone surrogates (the text box and the preview can't show them). The version check now hashes the file's bytes, not the decoded text.
+  - Saving keeps owner, mode and access list, and writes through a link to its target (still a temporary file beside the target, then a rename). Taking the last answer out of a linked file empties the target; Delete under "Your additions" removes only the link.
+  - An answer is only a line that is exactly one Settings writes. A language in the person's own words is now `- Language to use with me: ...` like the other questions; the older `- Talk to me in Dutch.` still counts when it is only capitalised names.
+  - Half an emoji in a text is refused with a message; it crashed the save.
+  - Helpers waiting for a column: left of the first column the gap is half as wide, and the clamp put two on one place; the gap is now divided among them, and hover takes the nearest.
+  - A budget past its reset is unknown until a check started after the reset answers; that check starts within a second, and Claude's 5-minute cache does not count across a reset.
+  - Not covered: a hard-linked file gets a new inode; "Your additions" still turns CRLF into LF (the browser's text box does that).

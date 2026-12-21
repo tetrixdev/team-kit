@@ -929,22 +929,40 @@ def tweak_dirs(sid):
     return out
 
 
-def digest(text):
-    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16] if text is not None else ""
+def tweak_read(f):
+    """One tweak file as it stands: None when there is none, else its text, a hash of its bytes, link (the
+    file it stands for, when it is a link) and why: the reason it can't be changed safely from the page, or None."""
+    if not os.path.exists(f):
+        return None
+    link = str(f.resolve()) if f.is_symlink() else None
+    try:
+        if not f.is_file():
+            raise OSError(0, "not a plain file")
+        with open(f, "rb") as fh:
+            raw = fh.read(4 * TWEAK_MAX + 1)
+        size = f.stat().st_size
+    except OSError as err:
+        return {"text": "", "size": 0, "hash": "unread", "link": link, "why": f"the file can't be read ({err.strerror})"}
+    why, text = None, raw.decode("utf-8", "replace")
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        why = "the file is not UTF-8 text, so saving it here would damage some letters. Save it as UTF-8 in your editor first"
+    if len(raw) > 4 * TWEAK_MAX:
+        why = f"the file is too big to change here (over {4 * TWEAK_MAX // 1024} KB)"
+    elif not os.access(f, os.W_OK):
+        why = "the file is read-only"
+    return {"text": text, "size": size, "hash": digest(raw), "link": link, "why": why}
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def tweaks_view(sid):
     names, scopes = tweak_names(), {}
     for scope, d in tweak_dirs(sid).items():
-        files = {}
-        for n in names:
-            f = d / f"{n}.md"
-            if f.is_file():
-                try:
-                    t = f.read_bytes()[: 4 * TWEAK_MAX].decode("utf-8", "replace")
-                except OSError:
-                    continue
-                files[n] = {"text": t, "size": f.stat().st_size, "hash": digest(t)}
+        files = {n: t for n in names if (t := tweak_read(d / f"{n}.md"))}
         scopes[scope] = {"dir": str(d), "exists": d.is_dir(), "files": files}
     return {"scopes": scopes, "names": names, "max": TWEAK_MAX, "cwd": session_cwd(sid)}
 
@@ -959,18 +977,17 @@ def tweak_write(sid, body):
     if name not in tweak_names():
         return {"ok": False, "error": "unknown name: use lead or a team-kit role"}
     f = d / f"{name}.md"
-    try:
-        old = f.read_bytes()[: 4 * TWEAK_MAX].decode("utf-8", "replace") if f.is_file() else None
-    except OSError:
-        old = None
+    old = tweak_read(f)
     # The page must say which version it saw (base: the file's hash; "" or null when there was
     # no file). A file changed since then, or a write that names no version over an existing
     # file, is refused: nothing is overwritten unseen.
     base = body.get("base") or ""
-    if not isinstance(base, str) or (f.exists() and (old is None or base != digest(old))) or (not f.exists() and base):
+    if base != (old["hash"] if old else ""):
         return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True}
+    if old and old["why"]:
+        return {"ok": False, "error": old["why"]}
     if action == "delete":
-        if f.is_file():
+        if old:
             f.unlink()
         return {"ok": True, "path": str(f), "deleted": True}
     if action != "write":
@@ -978,24 +995,37 @@ def tweak_write(sid, body):
     text = body.get("text")
     if not isinstance(text, str):
         return {"ok": False, "error": "text must be a string"}
-    data = text.encode("utf-8")
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:
+        return {"ok": False, "error": "the text holds half an emoji, which can't be stored: take it out and save again"}
     if len(data) > TWEAK_MAX:
         return {"ok": False, "error": f"too big: {len(data)} bytes, the most is {TWEAK_MAX} (20 KB)"}
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=d)
+    tmp = None
     try:
+        d.mkdir(parents=True, exist_ok=True)
+        to = f.resolve()  # a link stays a link: the file it stands for gets the text
+        fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=to.parent)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-        mask = os.umask(0); os.umask(mask)
-        os.chmod(tmp, 0o666 & ~mask)  # a plain file, as an editor would make it (mkstemp makes it private)
-        os.replace(tmp, f)
-    except OSError as err:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return {"ok": False, "error": f"could not write: {err.strerror}"}
-    return {"ok": True, "path": str(f), "size": len(data), "hash": digest(text)}
+        if old:  # the same owner, mode and access list as before
+            was, new = to.stat(), os.stat(tmp)
+            if (was.st_uid, was.st_gid) != (new.st_uid, new.st_gid):
+                os.chown(tmp, was.st_uid, was.st_gid)
+            shutil.copystat(to, tmp)
+            os.utime(tmp)
+        else:
+            mask = os.umask(0); os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)  # a plain file, as an editor would make it (mkstemp makes it private)
+        os.replace(tmp, to)
+    except (OSError, RuntimeError) as err:  # RuntimeError: a link that leads to itself
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return {"ok": False, "error": f"could not write: {getattr(err, 'strerror', None) or err}"}
+    return {"ok": True, "path": str(f), "size": len(data), "hash": digest(data)}
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -1592,6 +1622,11 @@ def reset_at(text, now):
         return None
 
 
+def has_reset(meters, since, now):
+    """Whether a budget reset between a check and now: what that check said no longer counts."""
+    return any(since < (m.get("resetAt") or 0) <= now for m in meters or [])
+
+
 def period_secs(v, reset=None):
     """A budget's period in seconds: a number, "week", "monthly", "5h", "30 days"; None when it is not
     one. A month is the calendar month before the reset, when that is known."""
@@ -1743,7 +1778,8 @@ def check_claude(src):
     cache = work / "last.json"
     try:  # a recent answer, also from an earlier server: /usage runs at most every 5 minutes
         c = json.loads(cache.read_text())
-        if isinstance(c, dict) and isinstance(c.get("at"), (int, float)) and 0 <= time.time() - c["at"] < CLAUDE_EVERY and c.get("meters"):
+        if isinstance(c, dict) and isinstance(c.get("at"), (int, float)) and 0 <= time.time() - c["at"] < CLAUDE_EVERY and c.get("meters") \
+                and not has_reset([{"resetAt": reset_at(m.get("reset"), c["at"])} for m in c["meters"]], c["at"], time.time()):
             return c
     except (OSError, ValueError):
         pass
@@ -2421,9 +2457,10 @@ def res_loop():
             now = time.time()
             for s in srcs:
                 st = RES["state"].get(s["name"], {})
-                if s.get("blocked") or st.get("running") or now - st.get("checked", 0) < res_every(s):
+                if s.get("blocked") or st.get("running") or (
+                        now - st.get("checked", 0) < res_every(s) and not has_reset((st.get("data") or {}).get("meters"), st.get("started", now), now)):
                     continue
-                res_publish(s["name"], running=True)
+                res_publish(s["name"], running=True, started=now)
                 threading.Thread(target=res_run, args=(s,), daemon=True).start()
         time.sleep(1)
 

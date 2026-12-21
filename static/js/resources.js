@@ -49,17 +49,18 @@ const budSpan = s => s >= 2 * 86400 ? `${(s / 86400).toFixed(1)} days` : s >= 54
 // ahead: more than 5 points over the time passed; over: nearly full, or so far ahead that it runs
 // out before half of the period. Without a known period only the level counts.
 function budOf(x, now) {
-  const p = x.limit > 0 && x.used != null ? Math.max(0, x.used / x.limit * 100) : null, left = x.resetAt ? x.resetAt - now : null;
+  const left = x.resetAt ? x.resetAt - now : null, old = left != null && left <= 0;  // old: from before the reset, so it says nothing now
+  const p = !old && x.limit > 0 && x.used != null ? Math.max(0, x.used / x.limit * 100) : null;
   const gone = x.period && left != null && left > 0 && left <= x.period ? (1 - left / x.period) * 100 : null;
   const over = gone == null || p == null ? 0 : p - gone, state = p == null ? "none" : p >= 90 || (over > 15 && gone / p < .5) ? "over" : (gone == null ? p >= 75 : over > 5) ? "ahead" : "ok";
   let pace = "";
-  if (left != null && left <= 0) pace = "It has reset since the last check.";
+  if (old) pace = "It has reset; the new number is not in yet.";
   else if (p >= 100) pace = "Used up" + (left ? " until the reset." : ".");
   else if (gone != null && p > 0) {
     const passed = x.period - left, out = now + passed * (100 - p) / p;
     pace = out < x.resetAt ? `At this pace it runs out around ${budWhen(out)}, about ${budSpan(x.resetAt - out)} before the reset.` : `At this pace about ${Math.round(p / gone * 100)}% is used at the reset.`;
   }
-  return { x, p, gone, left, state, pace };
+  return { x, p, gone, left, old, state, pace };
 }
 // The rings to draw, outside first: the longest period, then as the source lists them. With more than
 // fit, the most pressing ones; the hover lists all.
@@ -84,8 +85,8 @@ function budSvg(rings, trouble) {
 function budInfo(s) {
   const now = Date.now() / 1000, { all, drawn } = budRings(s, now), place = [[], [""], ["outer ring", "inner ring"], ["outer ring", "middle ring", "inner ring"]][drawn.length];
   const rows = all.map(b => {
-    const x = b.x, name = x.label || s.label, i = drawn.indexOf(b), v = b.p == null ? (x.used == null ? "unknown" : `${num(x.used)}${x.unit ? " " + x.unit : ""}, limit unknown`) : `${Math.round(b.p)}% used`;
-    const facts = [i < 0 ? "not drawn" : place[i], x.unit !== "%" && x.limit > 0 && x.used != null && `${num(x.used)} of ${num(x.limit)}${x.unit ? " " + x.unit : ""}`, b.gone != null && `${Math.round(b.gone)}% of its time has passed`, x.note].filter(Boolean).join(" · ");
+    const x = b.x, name = x.label || s.label, i = drawn.indexOf(b), v = b.p == null ? (b.old || x.used == null ? "unknown" : `${num(x.used)}${x.unit ? " " + x.unit : ""}, limit unknown`) : `${Math.round(b.p)}% used`;
+    const facts = [i < 0 ? "not drawn" : place[i], !b.old && x.unit !== "%" && x.limit > 0 && x.used != null && `${num(x.used)} of ${num(x.limit)}${x.unit ? " " + x.unit : ""}`, b.gone != null && `${Math.round(b.gone)}% of its time has passed`, x.note].filter(Boolean).join(" · ");
     const reset = b.left > 0 ? `Resets ${budWhen(x.resetAt)}, in ${budSpan(b.left)}.` : x.reset && !x.resetAt ? `Resets ${x.reset}.` : "";
     return { state: b.state, name: name[0].toUpperCase() + name.slice(1), v, facts, more: [reset, b.pace].filter(Boolean).join(" ") };
   });
