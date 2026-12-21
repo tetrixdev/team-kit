@@ -8,7 +8,28 @@ A lead and eight helper roles for Claude Code, as a plugin.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
 - `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): the lead, a column per role with each running helper under it, and every conversation a click away. `/team-chart stop` ends it. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
 
-Edit `lead.md` to change the lead; new conversations pick it up.
+## Tweaking the prompts
+
+Change the lead or a role without editing the plugin, so plugin updates never overwrite your changes. Put plain Markdown files in either or both folders:
+
+- `~/.claude/team-kit/`: personal, for every project.
+- `<project>/.claude/team-kit/`: for one project (the folder the session started in); it applies after the personal one.
+
+File names: `lead.md` for the lead, and `<role>.md` for a role: `builder.md`, `breaker.md`, `critic.md`, `explorer.md`, `teacher.md`, `reference.md`, `speed.md`, `flow-watcher.md`. The files are read fresh each time: the lead's on every request, a role's each time a helper of that role starts. No restart needed.
+
+**Addition (the default).** Your text is added after the plugin's own, under "Additions from this team", labelled personal or project. You keep getting the plugin's improvements to the role.
+
+**Replace.** Start the file with
+
+```
+---
+mode: replace
+---
+```
+
+and your text is used instead of the plugin's. A replaced lead or role no longer gets the plugin's updates: compare it with the plugin's `lead.md` or `agents/<role>.md` now and then. If both folders have a file, a project replace wins over a personal one; additions after a replace are still added.
+
+How it reaches the model: the lead's text is in the main session's system prompt. A helper's role prompt is its agent definition (`agents/<role>.md`), which a hook cannot swap; so the team's text is added to the helper's task, after it, marked as standing instructions from the team and not part of the task. With `mode: replace` it says these take precedence over the role's built-in instructions where they differ.
 
 ## Install
 
