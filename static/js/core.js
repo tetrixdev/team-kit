@@ -24,10 +24,16 @@ function pinBoxes() {
   els.forEach((e, i) => { if (pos[i] === "sticky") e.style.position = "static"; });
   const loose = els.map(e => e.getBoundingClientRect()), body = document.body.getBoundingClientRect();
   els.forEach((e, i) => { e.style.position = keep[i]; });
-  const pins = new Map();
+  const pins = new Map(), late = [];
   els.forEach((e, i) => {
     const r = at[i], key = String(i);
     if (pos[i] === "sticky") {
+      // Stuck by its bottom edge (the legend under a long timeline): in the copy, which shifts the
+      // page back by its scroll, it lands far outside whether or not it sticks now. So it is hidden
+      // there and drawn on its own afterwards, at its place in the window.
+      if (getComputedStyle(e).bottom !== "auto") {
+        late.push(e); pins.set(key, { visibility: "hidden" }); e.setAttribute("data-shot-pin", key); return;
+      }
       if (Math.abs(r.top - loose[i].top) < 0.5 && Math.abs(r.left - loose[i].left) < 0.5) return;
       pins.set(key, { position: "relative", top: `${r.top - loose[i].top}px`, left: `${r.left - loose[i].left}px`, bottom: "auto", right: "auto" });
     } else {
@@ -36,6 +42,7 @@ function pinBoxes() {
     }
     e.setAttribute("data-shot-pin", key);
   });
+  pins.late = late;
   return pins;
 }
 async function takeShot(seq, session) {
@@ -57,6 +64,13 @@ async function takeShot(seq, session) {
     const g = out.getContext("2d");
     g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
     g.drawImage(drawn, 0, 0);
+    // Second pass: each far-stuck sticky box drawn alone, put where the window shows it.
+    for (const e of pins.late || []) {
+      const r = e.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const one = await ms.domToCanvas(e, { scale: s, backgroundColor: bg });
+      g.drawImage(one, Math.round(r.left * s), Math.round(r.top * s), Math.round(r.width * s), Math.round(r.height * s));
+    }
     const png = out.toDataURL("image/png");
     await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ seq, session, png, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
