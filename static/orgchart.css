@@ -8,7 +8,7 @@
     /* text */
     --ink: light-dark(#1f1e1b, #ecebe6); --muted: light-dark(#6b6862, #a39f96); --faint: light-dark(#9a968d, #75716a);
     /* meaning: the person (warm), the call (green), the lead (blue), states */
-    --accent: light-dark(#c4623a, #e07a4f); --call: light-dark(#1f8f5f, #3fbf86); --lead: #5b8def;
+    --accent: light-dark(#c4623a, #e07a4f); --call: light-dark(#1f8f5f, #3fbf86); --call-pill: light-dark(#1a7a51, #3fbf86); --call-ink: light-dark(#fff, #0f1a14); --accent-ink: light-dark(#ad5330, #e07a4f); --lead: #5b8def;
     --work: light-dark(#2f8f5a, #48b97a); --idle: light-dark(#c08a2a, #d9a441); --done: light-dark(#8a8780, #7d7a73); --bad: light-dark(#c2362b, #ef6b5f);
     --track: light-dark(#ecebe5, #211f1c);
     /* type scale and shape */
@@ -40,7 +40,7 @@
   .idle .dot, .dot.idle { background: var(--idle); }
   .done .dot, .dot.done { background: var(--done); }
   @keyframes pulse { 50% { opacity: .35; } }
-  #call { display: none; align-items: center; gap: 7px; font: inherit; font-size: var(--fs-s); font-weight: 600; height: 30px; color: #fff; background: var(--call); border-radius: 999px; padding: 0 13px; cursor: pointer; border: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--call) 20%, transparent); }
+  #call { display: none; align-items: center; gap: 7px; font: inherit; font-size: var(--fs-s); font-weight: 600; height: 30px; color: var(--call-ink); background: var(--call-pill); border-radius: 999px; padding: 0 13px; cursor: pointer; border: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--call) 20%, transparent); }
   #call:hover { filter: brightness(1.06); }
   #call.open { display: inline-flex; }
   #call .dot { background: #fff; animation: pulse 1.6s ease-in-out infinite; }
@@ -84,7 +84,7 @@
   .md code { font-family: var(--mono); font-size: 12px; background: color-mix(in srgb, var(--line) 45%, transparent); padding: 0 4px; border-radius: 4px; }
   .md pre { background: color-mix(in srgb, var(--line) 35%, transparent); padding: 8px 10px; border-radius: 6px; overflow-x: auto; margin: .3em 0 .7em; }
   .md pre code { background: none; padding: 0; }
-  .md a { color: var(--accent); }
+  .md a { color: var(--accent-ink); }
   .md .tbl { overflow-x: auto; margin: .3em 0 .7em; max-width: 100%; }
   .md table { border-collapse: collapse; font-size: .95em; }
   .md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
@@ -109,7 +109,7 @@
   .call pre { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 11.5px; max-height: 260px; overflow: auto; }
   .call .err { color: var(--bad); }
   .tag { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
-  .link { all: unset; cursor: pointer; color: var(--accent); font-size: 11.5px; }
+  .link { all: unset; cursor: pointer; color: var(--accent-ink); font-size: 11.5px; }
   .err { padding: 40px; text-align: center; }
   #sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
   .wins button { font: inherit; font-size: var(--fs-s); color: var(--muted); background: transparent; border: 0; border-radius: 6px; padding: 4px 11px; cursor: pointer; }

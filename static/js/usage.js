@@ -88,7 +88,18 @@ function bandOrder() {  // lead, helpers in lane order, others, then Claude Code
   const lane = id => id === "claude" ? 1e6 : id === "other" ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
   return [...ids].sort((x, y) => lane(x) - lane(y));
 }
-const bandInk = id => USE_GREY[id] || inkOf(tl.by[id]?.type || useType(id) || id);
+const bandType = id => tl.by[id]?.type || useType(id) || id;
+// Each agent its own shade of its role's colour: the k-th agent of a role steps lighter, darker, lighter...
+function shade(hex, k) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m || !k) return hex;
+  const t = (k % 2 ? 1 : -1) * Math.min(0.6, 0.22 * Math.ceil(k / 2)), to = t > 0 ? 255 : 0, n = parseInt(m[1], 16);
+  return "#" + [16, 8, 0].map(b => Math.round(((n >> b) & 255) + (to - ((n >> b) & 255)) * Math.abs(t)).toString(16).padStart(2, "0")).join("");
+}
+const bandInk = id => {
+  if (USE_GREY[id]) return USE_GREY[id];
+  const ty = bandType(id), k = bandOrder().filter(x => !USE_GREY[x] && bandType(x) === ty).indexOf(id);
+  return shade(inkOf(ty), Math.max(0, k));
+};
 function useType(id) { return id === "lead" ? "lead" : lastData?.helpers?.find(h => h.id === id)?.type; }
 const bandVal = (kind, v) => kind === "cpu" ? v[0] / uh.cpus : uh.mem ? v[1] * 1e6 / uh.mem * 100 : 0;  // % of the machine
 function paintBand(g, st, X, t0, t1) {
