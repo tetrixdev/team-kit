@@ -3,6 +3,9 @@
 // node tools/shot.mjs <url> <out.png> [--size 1270x1100] [--wait CSS] [--eval JS] [--expect JS] [--quiet 400] [--timeout 30] [--full] [--keep]
 // --scheme dark|light: the prefers-color-scheme the page sees (default light).
 // --expect JS: evaluated after drawing; its value is printed, and a false/0/empty value exits 3.
+// --js FILE: a probe, evaluated in the page after it settled (an async IIFE may await); its value
+//   is printed as JSON on the next line (an exception: {"error"}, exit 3). Do loops (hover sweeps,
+//   many readings) inside it: one round trip instead of one per step. With out '-' no picture.
 //
 // Why: `msedge --headless --screenshot --virtual-time-budget=N` never finishes on a page with an
 // open EventSource (the org chart's /api/events), so it runs until `timeout` kills the WSL side
@@ -19,7 +22,7 @@
 // after --eval (that may have changed the page). Page errors are those since the tab's last load,
 // as a fresh load would report. The daemon quits after 30 minutes without a request.
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, writeFileSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
 import { fileURLToPath } from 'node:url'
 
@@ -153,16 +156,24 @@ async function take(b, tab, o) {
     }
     await settle()
   }
-  let expect = '', code = 0
+  let expect = '', code = 0, result
+  if (o.js) {  // a probe: may change the page, so the tab is not reused after it
+    tab.dirty = true
+    const r = await b.send('Runtime.evaluate', { expression: o.js, awaitPromise: true, returnByValue: true }, s)
+    result = r.exceptionDetails ? { error: r.exceptionDetails.exception?.description || r.exceptionDetails.text } : r.result.value
+    if (r.exceptionDetails) code = 3
+  }
   if (o.expect) {
     const r = await b.send('Runtime.evaluate', { expression: o.expect, awaitPromise: true, returnByValue: true }, s)
     const v = r.exceptionDetails ? undefined : r.result.value
     expect = ` expect=${JSON.stringify(v)}`
     if (!v) code = 3
   }
-  const shot = await b.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!o.full }, s)
-  writeFileSync(o.out, Buffer.from(shot.data, 'base64'))
-  return { expect, code, errors: [...tab.errors] }
+  if (!o.out.endsWith('/-')) {  // out '-': no picture (a probe only)
+    const shot = await b.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!o.full }, s)
+    writeFileSync(o.out, Buffer.from(shot.data, 'base64'))
+  }
+  return { expect, code, result, errors: [...tab.errors] }
 }
 
 function line(o, r, ms) {
@@ -208,7 +219,7 @@ async function daemon() {
   // is dropped and the shot is taken once more in a fresh tab.
   const runOnce = run
   const runRetry = async (o) => {
-    const each = Math.min(10000, Math.max(3000, (Number(o.timeout || 30) - 1) * 500))
+    const each = o.js ? (Number(o.timeout || 30) - 1) * 1000 : Math.min(10000, Math.max(3000, (Number(o.timeout || 30) - 1) * 500))  // a probe may run long
     const attempt = () => Promise.race([runOnce(o), sleep(each).then(() => { throw new Error('attempt timed out') })])
     try { return await attempt() } catch (e) {
       const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`, tab = tabs.get(key)
@@ -255,7 +266,7 @@ async function viaDaemon(o) {
 if (opt.daemon) { await daemon() } else {
   if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--scheme dark] [--full] [--keep]'); process.exit(2) }
   const [url, outArg] = pos
-  const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout, scheme: opt.scheme }
+  const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, js: opt.js ? readFileSync(opt.js, 'utf8') : undefined, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout, scheme: opt.scheme }
   setTimeout(() => die(`gave up after ${opt.timeout}s`), opt.timeout * 1000).unref()
   let r
   if (opt.keep) {
@@ -264,6 +275,7 @@ if (opt.daemon) { await daemon() } else {
     r = a
     for (const e of r.errors) console.error('page error: ' + e)
     console.log(`${a.line.replace(/ in [0-9.]+s/, ` in ${((Date.now() - t0) / 1000).toFixed(1)}s`)}`)
+    if (opt.js) console.log(JSON.stringify(a.result ?? null))
   } else {
     const [W, H] = o.size.split('x').map(Number)
     const b = await browser().catch(e => die(e.message))
@@ -275,6 +287,7 @@ if (opt.daemon) { await daemon() } else {
     b.ws.close()
     for (const e of r.errors) console.error('page error: ' + e)
     console.log(line(o, r, Date.now() - t0))
+    if (opt.js) console.log(JSON.stringify(r.result ?? null))
   }
   process.exit(r.code || 0)
 }
