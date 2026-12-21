@@ -44,7 +44,7 @@ $("#tlzoom").onclick = e => { const b = e.target.closest("[data-zoom]"); if (b &
 function setDay(on, t) {
   const p = new URLSearchParams(location.search); on ? p.set("zoom", "day") : p.delete("zoom"); history.replaceState(null, "", "?" + p);
   const tRef = t ?? (tl.day ? null : tAt(refY()));
-  tl.day = on; tl.chatUser = 0; $("#tlpop").classList.remove("show", "seg", "pinned");
+  tl.day = on; tl.chatUser = 0; dropHold(); $("#tlpop").classList.remove("show", "seg", "pinned");
   if (on) { tl.pinned = true; layout(); ensureDay(); return; }
   tl.pinned = t == null; layout(); if (tRef != null && t != null) scrollToY(Y(tRef));
 }
@@ -132,7 +132,7 @@ async function loadEarlier() {
     // An hour back, or further when nothing happened in that hour (to just before the last thing that did).
     const tRef = tAt(refY());
     await fetchBefore(Math.ceil(Math.max(CHUNK, tl.prev ? tl.lo - tl.prev + 600 : 0)));
-    layout(); scrollToY(Y(tRef));  // the scroll position stays on the same moment
+    layout(); if (!tl.hold) scrollToY(Y(tRef));  // the scroll position stays on the same moment
   } catch {}
   tl.early = false; edgeText();
   if (tl.again) { tl.again = false; loadTimeline(); }
@@ -340,7 +340,7 @@ function layout() {
   placeLanes(G); $("#tledge").style.top = Math.max(8, tl.top - HDR - 28) + "px";
   drawChat();
   tl.headKey = "";
-  if (wasPinned) scrollTo(0, document.documentElement.scrollHeight);
+  if (!applyHold() && (wasPinned || tl.pinned)) scrollTo(0, document.documentElement.scrollHeight);
   sync(); paint();
 }
 
@@ -404,7 +404,7 @@ function measureChat(items = tl.items || []) {
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i]; if (!it) continue;
     const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: it.kind === "agentmsg" ? agentInk(it.m.from) : S[speaker(it)]?.ink || "var(--muted)" });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null, ink: it.kind === "agentmsg" ? agentInk(it.m.from) : S[speaker(it)]?.ink || "var(--muted)", key: it.m?.id || it.key || `${it.kind}|${it.t}|${(it.text || "").slice(0, 60)}` });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -436,18 +436,49 @@ function pAt(C) {
   }
   return null;  // past the last message: the bars are free
 }
-// The chat's rows changed height without a redraw: measure them again, recouple (a pinned page stays
-// pinned, otherwise the bars keep their moment and the chat follows) and repaint the links.
+// Opening or closing something in the chat, or scrolling it, holds a row: it stays where it is on
+// screen, whatever is redrawn or grows below it, and the bars go to the moment at the chat's bottom.
+// It has to be held, not computed back from the bars: where messages come fast, one pixel of bars is
+// many of chat. Let go when the bars are scrolled; at the bottom of the chat the page is pinned again.
+const chatPad = px => { $("#tlchatin").style.paddingBottom = px > 0 ? px + "px" : ""; };
+const chatEnd = () => $("#tlchatin").offsetHeight - (parseFloat($("#tlchatin").style.paddingBottom) || 0);  // where the rows end
+function holdRow(c) { if (c) { tl.hold = { key: c.key, top: c.top - $("#tlchat").scrollTop, y: scrollY }; tl.pinned = false; } }
+function dropHold() { tl.hold = null; chatPad(0); }
+function applyHold() {
+  const h = tl.hold; if (!h) return false;
+  const c = tl.msg || tl.day ? null : tl.cels.find(c => c.key === h.key), chat = $("#tlchat"); if (!c) { dropHold(); return false; }
+  const want = Math.max(0, c.top - h.top), short = want + chat.clientHeight - chatEnd();
+  if (Math.abs(short) <= 1 || (h.end && short < 0)) { dropHold(); tl.pinned = true; return false; }  // at the bottom (again)
+  // Closed so much that the rows end above the chat's bottom: room below, until new rows have filled it.
+  h.end = short > 0; chatPad(short); chat.scrollTop = want; tl.chatSet = chat.scrollTop;
+  barsToChat();
+  return true;
+}
+function barsToChat() {  // the bars to the moment at the chat's bottom
+  const chat = $("#tlchat"), p = pAt(chat.scrollTop + chat.clientHeight);
+  p == null ? scrollTo(0, document.documentElement.scrollHeight) : scrollToY(p);
+  if (tl.hold) tl.hold.y = scrollY; tl.pinned = false;
+}
+function pinChat() { dropHold(); tl.pinned = true; scrollTo(0, document.documentElement.scrollHeight); sync(); paint(); }
+// Before the row changes: a click (or Enter) on anything that opens in the chat.
+const holdClicked = el => holdRow((tl.cels || []).find(c => c.el === el.closest("#tlchat .ci")));
+document.addEventListener("click", e => { const s = e.target.closest("#tlchat summary"); if (s) holdClicked(s); }, true);
+// Down, with the bars already at the end but the chat held above its own: to the bottom of both.
+const atPageEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+addEventListener("wheel", e => { if (tl.hold && e.deltaY > 0 && !e.shiftKey && !e.target.closest?.("#tlchat, .open") && atPageEnd()) pinChat(); }, { passive: true });
+addEventListener("keydown", e => { if (tl.hold && e.key === "End" && e.target === document.body) pinChat(); });
+// The chat's rows changed height without a redraw: measure them again, keep a held row in place (else
+// a pinned page pinned, else the bars their moment and the chat follows) and repaint the links.
 // Called from the ResizeObserver (after layout, before the frame is drawn) and from a details toggle.
 function chatReflowed() {
   if (tl.lo === null || tl.msg || tl.day) return;
   measureChat();
-  if (tl.pinned) scrollTo(0, document.documentElement.scrollHeight);
+  if (!applyHold() && tl.pinned) scrollTo(0, document.documentElement.scrollHeight);
   sync(); paint();
 }
 new ResizeObserver(chatReflowed).observe($("#tlchatin"));
 function sync() {
-  if (tl.msg || !tl.cmap.length) return;
+  if (tl.msg || !tl.cmap.length || tl.hold) return;
   const chat = $("#tlchat"), want = Math.max(0, cAt(refY()) - chat.clientHeight);
   if (Math.abs(chat.scrollTop - want) >= 0.5) chat.scrollTop = want;
   tl.chatSet = chat.scrollTop;
@@ -457,21 +488,25 @@ $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat:
   // Only the person's own scrolling of the chat moves the bars, not a chat that reflowed (resize, new rows).
   if (tl.msg || Math.abs(chat.scrollTop - tl.chatSet) < 1.5) return;
   if (performance.now() - (tl.chatUser || 0) > 1200) return sync();
-  const p = pAt(chat.scrollTop + chat.clientHeight); if (p == null) return;
-  tl.chatSet = chat.scrollTop; scrollToY(p);
+  const short = chat.scrollTop + chat.clientHeight - chatEnd();
+  if (Math.abs(short) <= 1.5) return pinChat();
+  chatPad(short); tl.chatSet = chat.scrollTop;
+  holdRow(tl.cels.find(c => c.top + c.h > chat.scrollTop)); if (tl.hold) tl.hold.end = short > 0;
+  barsToChat();
 });
 for (const ev of ["wheel", "pointerdown", "touchmove", "keydown"]) $("#tlchat").addEventListener(ev, () => tl.chatUser = performance.now(), { passive: true });
 let raf = 0;
 addEventListener("scroll", () => {
   tl.scrolled = performance.now();
-  tl.pinned = innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
+  if (tl.hold && Math.abs(scrollY - tl.hold.y) >= 1.5) dropHold();  // the bars were scrolled: the chat follows them again
+  tl.pinned = !tl.hold && innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); paint(); if ($("#tlcols").getBoundingClientRect().top > -900) loadEarlier(); });
 }, { passive: true });
 // A resize keeps the time at the bottom line (paint remembers it while the window size is unchanged).
 addEventListener("resize", () => {
   if (tl.lo === null) return;
   const t = tl.tRef, pinned = tl.pinned; tl.ih = -1;
-  layout(); if (!pinned && t != null) scrollToY(Y(t));
+  layout(); if (!pinned && !tl.hold && t != null) scrollToY(Y(t));
   tl.ih = innerHeight; tl.iw = innerWidth; paint();
 });
 
@@ -788,7 +823,7 @@ document.addEventListener("click", e => { if (!e.target.closest("#tlpop") && !e.
 // Choose what the chat column shows (timeline view): an agent's chat, the call, or one message.
 async function tlShow(src, msg) {
   const tRef = tAt(refY());
-  tl.msg = msg || null; if (src) tl.src = src;
+  dropHold(); tl.msg = msg || null; if (src) tl.src = src;
   if (!tl.msg && tl.lo !== null && !tl.conv[tl.src]) { try { tl.conv[tl.src] = (await convQ(tl.src, tl.lo)).items || []; } catch { tl.conv[tl.src] = []; } }
   if (tl.lo === null) { drawChat(); return; }
   const pinned = tl.pinned; layout(); if (!pinned) scrollToY(Y(tRef));

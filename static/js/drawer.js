@@ -104,10 +104,11 @@ document.addEventListener("click", e => {
   const tg = e.target.closest("[data-toggle]");
   if (!tg) return;
   const k = tg.dataset.toggle;
+  holdClicked(tg);
   opened.has(k) ? opened.delete(k) : opened.add(k);
   e.stopPropagation();
   if (e.target.closest("#drawer")) return drawConversation(false);
-  const t = tAt(refY()), pin = tl.pinned; layout(); if (!pin) scrollToY(Y(t));
+  layout();  // the clicked row stays where it is (holdRow)
 }, true);
 
 // A <details> opened or closed (toggle does not bubble, so caught on the way down): remembered for
