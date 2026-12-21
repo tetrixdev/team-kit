@@ -8,6 +8,26 @@ A lead and eight helper roles for Claude Code, as a plugin.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
 - `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): the lead, a column per role with each running helper under it, and every conversation a click away. It keeps running across plugin reloads (`/reload-plugins`) and stops when the session ends, on `/team-chart stop`, or after 12 hours without activity in the session. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
 
+## Resources
+
+The org chart page shows the team's resources above the chart: a card per machine (CPU, memory, GPU, disk) and per outside service (used of its limit, and when it resets). Built in, with nothing to set up: this machine, and your Claude usage (read from Claude Code's own `/usage`, every 5 minutes; it costs no tokens). The page server checks every source about every 30 seconds, only while a page is open, each in the background with its own timeout. A source that stops answering keeps its card, with the error and when it last answered.
+
+More sources are one list, kept per starting folder: `<project>/.claude/team-kit/resources.json` (the session's folder, or its git root inside a git project). A new session in the same folder shows the same resources. Commit the file to share it with your team, or put it in `.gitignore` to keep it to yourself. A personal `~/.claude/team-kit/resources.json` is read as well, for every project (the project's entry wins when both have the same name).
+
+```json
+{"sources": [
+  {"name": "build-box", "ssh": "user@build-box", "added_by": "flow-watcher", "added_at": "2026-12-21T10:00:00Z"},
+  {"name": "API credits", "command": "python3 tools/credits.py", "every": 300, "added_by": "lead"},
+  {"name": "local", "disabled": true}
+]}
+```
+
+- **A machine** (`ssh`): one `ssh -o BatchMode=yes -o ConnectTimeout=5` call per check, running a short `sh` script (`/proc`, `df`, `nvidia-smi` when there is one, also WSL's); nothing is installed there. Linux, with a lighter check for macOS.
+- **A service** (`command`): a shell command that prints JSON `{"used": 12.5, "limit": 50, "unit": "USD", "reset": "Jan 1", "note": "..."}`, a list of those, or `{"items": [...]}`. With `ssh` as well, it runs on that machine.
+- `{"name": "local" or "claude", "disabled": true}` hides a built-in card. `every` sets the seconds between checks (at least 10).
+
+You don't need to write the file by hand. The Flow watcher (or the lead) runs `resources_scan`. It finds machines through Tailscale, `~/.ssh/config`, `ssh user@host` in your shell history and the local network, and tests each with a password-free ssh login. Then it asks you which ones to add, and adds them with `resources_edit`. Commands that come from a project file run only after you approved them on this computer (`resources_edit` records that in `~/.cache/team-kit/approved.json`), so opening a cloned project never runs its commands. The data is also at `/api/resources` on the page server.
+
 ## First time
 
 Run `/team-kit:setup`, or press **Setup** in the org chart page (`/team-chart`). The page's Setup panel explains the lead and the eight roles (each links to its full instructions), asks a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart), and shows the exact `lead.md` text and path it would write, for all your projects or only this project. It writes nothing until you press Save; an existing file is shown first, with the choice to add to its end, replace it, or leave it. The panel opens by itself on your first visit while `~/.claude/team-kit/` does not exist; until that folder exists, a new interactive session also shows a short "New to team-kit?" hint (in at most three sessions).
