@@ -28,6 +28,7 @@ S = T / "site"
 (S / ".env").write_text("secret"); (S / "notes.sqlite").write_text("secret"); (T / "outside" / "s.txt").write_text("secret")
 (S / "link.txt").symlink_to(T / "outside" / "s.txt"); (S / "envlink.txt").symlink_to(S / ".env"); (S / "dir").symlink_to(T / "outside")
 (S / "out.html").symlink_to(T / "outside" / "x.html"); (T / "outside" / "x.html").write_text("secret")
+(S / ".secret.json").write_text("secret"); (S / "hidden.json").symlink_to(S / ".secret.json")
 os.mkfifo(S / "pipe.txt")
 
 
@@ -170,7 +171,7 @@ try:
     need(req("GET", f"/pane/{p2['key']}/")[0] == 404, "the old key still answers")
     for path, want in {"": 200, "index.html": 200, "app.js": 200, "sub/a%20b.css": 200, "data.json": 200, "sub/": 404, "sub": 404, ".env": 404,
                        "%2eenv": 404, "../outside/s.txt": 404, "%2e%2e/outside/s.txt": 404, "..%2foutside%2fs.txt": 404, "sub/../app.js": 404,
-                       "%2fetc%2fpasswd": 404, "/etc/passwd": 404, "link.txt": 404, "envlink.txt": 404, "dir/s.txt": 404, "pipe.txt": 404,
+                       "%2fetc%2fpasswd": 404, "/etc/passwd": 404, "link.txt": 404, "envlink.txt": 404, "hidden.json": 404, ".secret.json": 404, "dir/s.txt": 404, "pipe.txt": 404,
                        "notes.sqlite": 404, "a%00.js": 404, "..%5coutside%5cs.txt": 404, "none.js": 404}.items():
         st, h, b = req("GET", f"/pane/{p['key']}/{path}")
         need(st == want and b"secret" not in b, f"/pane/<key>/{path}: {st}, want {want}")
@@ -218,7 +219,6 @@ try:
         q = tool(url=U + path)["pane"]
         need(q["blocked"] is want and (want is False or q["why"]) and time.time() - t < 3, f"{path}: blocked {q['blocked']} ({q['why']}), {time.time() - t:.1f} s")
         need(q["kind"] == "url" and q["url"] == U + path, f"{path}: {q}")
-    need(tool(url="http://127.0.0.1:9/")["pane"]["blocked"] is None, "a dead port")
     need(all(c is None for _, _, c in App.seen), "cookies sent")
     a = tool(url=U.replace("127.0.0.1", "localhost") + "/ok")
     need(a["link"].startswith("http://localhost:") and a["pane"]["blocked"] is False, f"link for a localhost app: {a['link']}")

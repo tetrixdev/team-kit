@@ -519,6 +519,7 @@ export const register: Register = (on) => {
         'no access to the org chart page, and fetch() of a file next to it fails (put data in the page or in a .js file). ' +
         "action: 'show' (default), 'minimise', 'restore', 'reload' or 'close'; without url, file or html, an action, width or title applies to what is " +
         'already shown. width: percent of the space beside the chat, 20-100; 100 takes the place of the timeline. ' +
+        'With under 1000 px beside the chat the window always takes the place of the timeline, whatever the width. chart_screenshot can not draw what is inside the window. ' +
         'Without arguments it changes nothing and tells what is shown now, including what the person changed by hand.',
       inputSchema: {
         type: 'object',

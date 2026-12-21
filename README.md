@@ -8,7 +8,19 @@ A lead and eight helper roles for Claude Code, as a plugin.
 - No fixed waits: a Bash command that starts with `sleep` of 10 s or more (`sleep 100; cat out`, `sleep 60 && ...`) is refused with a hint to run the job in the background and wait for its completion notice, or to wait on a condition or use Monitor (a `tool.call` hook). Sleeps inside a condition loop and `sleep N &` still run. One session lost 2194 s of helper time to such waits.
 - `docs/way-of-working.md`: the why, the steps and the lessons.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
-- `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): a timeline with a column per agent (the lead first, then each helper), time running down, what each one was doing, the messages between them, and the chat beside it. **Overview** shows the whole day on one screen: stretches of work, how busy the team was, and a "Today" column with what you said, helpers starting and finishing, failures and long waits. Click a column's logo for that role's instructions; `show_in_chart` opens any agent's conversation in a drawer. It keeps running across plugin reloads (`/reload-plugins`) and stops when the session ends, on `/team-chart stop`, or after 12 hours without activity in the session. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
+- `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): a timeline with a column per agent (the lead first, then each helper), time running down, what each one was doing, the messages between them, and the chat beside it. **Overview** shows the whole day on one screen: stretches of work, how busy the team was, and a "Today" column with what you said, helpers starting and finishing, failures and long waits. Click a column's logo for that role's instructions; `show_in_chart` opens any agent's conversation in a drawer and switches between the timeline and Overview. It keeps running across plugin reloads (`/reload-plugins`) and stops when the session ends, on `/team-chart stop`, or after 12 hours without activity in the session. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
+
+## The side window
+
+Claude can show you something beside the chat and the timeline: just say so ("show me the app", "make a mock-up and show it", "make it wider", "hide it"). The `show_page` tool takes one of:
+
+- `url`: a web page, for example the app being worked on. Its login works when you open the org chart page under the same host name as the app: for the browser, `localhost` and `127.0.0.1` are two sites (the tool gives the right link). Many public sites refuse to be shown inside another page; the tool reads that from their headers and says so.
+- `file`: an `.html` file. The scripts, styles, images and fonts next to it load too, and the window reloads when one of them is saved.
+- `html`: a whole document or a piece of HTML.
+
+`action` (`show`, `minimise`, `restore`, `reload`, `close`) and `width` (20-100 percent of the space beside the chat; 100 takes the timeline's place, as it always does with under 1000 px beside the chat) change what is shown; with no arguments the tool says what is shown, also after you changed it by hand. What is shown survives a restart of the page server (`~/.cache/team-kit/panes/`, one file per session, dropped after 30 days).
+
+HTML from a file or from Claude runs sandboxed in an origin of its own: it can run scripts and load from the web, but it can't read the org chart page, its API or your cookies. Only web files (HTML, CSS, scripts, images, fonts, media, JSON, text) from the shown file's own folder are served, under a random address; never hidden files or links that lead out of it. The page can't `fetch()` those files either: put data in the page or in a `.js` file.
 
 ## Resources
 
