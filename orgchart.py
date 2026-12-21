@@ -765,7 +765,7 @@ RES_FILE = "resources.json"
 APPROVED = HOME / ".cache" / "team-kit" / "approved.json"
 MACHINE_EVERY, SERVICE_EVERY, CLAUDE_EVERY = 30, 60, 300  # seconds between checks
 MACHINE_TIMEOUT, SERVICE_TIMEOUT, CLAUDE_TIMEOUT = 20, 20, 60
-SSH_TARGET = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9][A-Za-z0-9._-]*$")  # no leading '-': never an ssh option
+SSH_TARGET = re.compile(r"^(?:[A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # no leading '-' (user or host): never an ssh option
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
 
 # The standard machine check: plain POSIX sh, run locally or as `ssh <target> sh -s`.
@@ -872,7 +872,7 @@ def meters_of(obj):
     for it in items:
         if not isinstance(it, dict):
             continue
-        num = lambda k: float(it[k]) if isinstance(it.get(k), (int, float)) and not isinstance(it.get(k), bool) else None
+        num = lambda k: float(it[k]) if isinstance(it.get(k), (int, float)) and not isinstance(it.get(k), bool) and abs(it[k]) < float("inf") else None  # NaN/Infinity would make the answer invalid JSON for the page
         out.append({"label": str(it.get("label") or it.get("name") or "")[:80], "used": num("used"), "limit": num("limit"),
                     "unit": str(it.get("unit") or "")[:20], "reset": str(it.get("reset") or it.get("resets") or "")[:80],
                     "note": str(it.get("note") or "")[:200]})
