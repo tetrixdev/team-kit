@@ -478,13 +478,16 @@ def call_kind(name, inp):
     return "run"
 
 
+# A slash command as logged: its tags (also its output and the caveat before it), or as typed ("/voice call"; not a path);
+# and the bookkeeping row Claude Code adds before a message or notification ("tools used before summary")
+QUIET_ROW = re.compile(r"\s*(?:<(?:command-(?:name|message)|local-command-\w+)>|<system-reminder>\s*<tools-used-before-summary>|/[a-z][\w:-]*(?:\s|$))")
 LOGS = {}  # path -> what was read of it so far; the logs only grow, so each read picks up where the last stopped
 LOGS_LOCK = threading.Lock()
 
 
 def log_events(path):
     """The log as compact events, read incrementally: ('a', t, message id, [calls], stop reason) for the
-    model's output, ('u', t, [tool result ids], said, [ids of failed results], task notification?) for what came back or was said to it."""
+    model's output, ('u', t, [tool result ids], said, [ids of failed results], no message?) for what came back or was said to it."""
     path = str(path)
     try:
         size = os.path.getsize(path)
@@ -541,7 +544,9 @@ def log_events(path):
                 said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
                 if results or said:
                     errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and b.get("is_error")]
-                    note = not results and (e.get("origin") or {}).get("kind") == "task-notification"
+                    # rows that start no work by themselves: a task notification, a slash command, the summary after a compaction
+                    note = not results and ((e.get("origin") or {}).get("kind") == "task-notification" or bool(e.get("isCompactSummary"))
+                                            or any(QUIET_ROW.match(b.get("text") or "") for b in blocks if b.get("type") == "text"))
                     c["events"].append(("u", t, results, said, errs, note))
         c["events"].sort(key=lambda ev: ev[1])
         return c["events"]
@@ -598,15 +603,16 @@ def segments(events, end):
             push(t, False, not ev[2])
             for rid in ev[2]:
                 pending.pop(rid, None)
-            # A task notification after its turn had ended is often never answered: noticed, not yet at work.
-            if ev[5] and (prev_kind == "noticed" or prev_kind == "said" and stop != "tool_use"):
+            # A task notification, local command or summary after its turn had ended (or before its first) is
+            # often never answered: noticed, not yet at work.
+            if ev[5] and (prev_kind in (None, "noticed") or prev_kind == "said" and stop != "tool_use"):
                 prev_kind = "noticed"
             else:
                 prev_kind = "result" if ev[2] else "said-to"
         prev = t
     if end is not None and prev is not None and end > prev:
         # still open at the end: what it is doing now (words of a reply that will end in a call: writing that call)
-        # A message said to it will be answered; a notification counts only once something of its own follows.
+        # A message said to it will be answered; such a row counts only once something of its own follows.
         push(end, prev_kind != "noticed", writing=prev_kind == "said" and stop == "tool_use")
     return out
 
