@@ -371,7 +371,7 @@ type Candidate = {
 }
 
 // The fields of a resources_edit call that go to orgchart.py.
-const EDIT_FIELDS = ['action', 'name', 'ssh', 'command', 'local', 'disabled', 'label', 'note', 'every', 'scope', 'added_by'] as const
+const EDIT_FIELDS = ['action', 'name', 'ssh', 'command', 'local', 'disabled', 'label', 'note', 'every', 'scope', 'added_by', 'measure'] as const
 
 function candidateLine(c: Candidate): string {
   const where = [c.via.join(', '), c.os].filter(Boolean).join('; ')
@@ -546,7 +546,10 @@ export const register: Register = (on) => {
         'Looks for machines the team might use: Tailscale peers, ~/.ssh/config hosts, ssh user@host targets in the ' +
         'shell history and local-network neighbours with port 22 open. Tests each with a BatchMode ssh login (no ' +
         'password prompts) and says which user worked. Adds nothing: show the person the machines that answer, ' +
-        'ask which to add, then add each with resources_edit. Takes up to a minute.',
+        'ask which to add, then add each with resources_edit. Takes up to a minute. A machine is a load (CPU, memory ' +
+        'and graphics card go up and down; its disk space is a budget, handled by itself), so it needs no measure; a ' +
+        'paid service or quota is not found by this scan: add it with resources_edit and say there whether it is a ' +
+        'load or a budget.',
       inputSchema: { type: 'object', properties: {} },
       isDeferred: false,
       isReadOnly: true,
@@ -563,6 +566,15 @@ export const register: Register = (on) => {
         "service (command: a shell command that prints JSON {\"used\", \"limit\", \"unit\", \"reset\", \"note\"}, " +
         'or a list of those, or {"items": [...]}; with ssh it runs on that machine), or disabled: true to hide a ' +
         "built-in ('local' = this machine, 'claude' = Claude usage). Adding a name that exists replaces it. " +
+        'Two types of resource, set with measure for a service. load: goes up and down under a cap, and is drawn ' +
+        "over time because it shows a bottleneck (CPU, disk reads and writes, a service's concurrent requests). " +
+        'budget: only fills from 0 to 100% and then you are done until it resets or is topped up, and is drawn as a small ' +
+        "circle at the page's top right (Claude's weekly usage, credits, a monthly quota, disk space used). To tell them " +
+        'apart: can it drop again by itself when work stops? load. Does it only fill until a reset or a top-up? budget. ' +
+        'Without measure, a service whose JSON has a reset is a budget, any other a load, so give it for credits ' +
+        'without a reset date. The JSON may carry "measure" itself, per item (it wins), and for a budget "period" ' +
+        '("day", "week", "month", "5h" or seconds): with a reset such as "2027-01-01" or "Jan 1, 9am" the circle then ' +
+        'also shows how much of the period has passed and when it runs out at this pace. ' +
         "approve: an ssh machine or command that is already in the project file (from a teammate, say) is not checked " +
         'until it is approved once on this computer; approve it with its name and exactly its command and/or ssh as in the file (so the person sees what they approve), only after the person agreed. Entries added here are approved.',
       inputSchema: {
@@ -572,6 +584,10 @@ export const register: Register = (on) => {
           name: { type: 'string', description: 'Short name shown on the card, e.g. build-box or OpenAI credits' },
           ssh: { type: 'string', description: "Machine: 'user@host' (a plain host name, no options)" },
           command: { type: 'string', description: 'Service: shell command that prints the usage JSON' },
+          measure: {
+            type: 'string', enum: ['load', 'budget'],
+            description: 'Service only. load: can drop again by itself when work stops (concurrent requests). budget: only fills until a reset or a top-up (credits, a monthly quota)',
+          },
           local: { type: 'boolean', description: 'This machine (it is already built in as local)' },
           disabled: { type: 'boolean', description: 'Hide a built-in source of this name' },
           label: { type: 'string' }, note: { type: 'string', description: 'What it is for' },

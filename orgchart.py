@@ -1007,7 +1007,8 @@ def tweak_write(sid, body):
 # prints JSON {"used", "limit", "unit", "note", "reset"}, or a list of those, or {"items": [...]}).
 # Every source and meter is a "load" (goes up and down under a cap: CPU, a service's concurrency; the
 # strips over time) or a "budget" (only fills until a reset or a top-up: Claude usage, credits, a
-# monthly quota; the circles in the header). A service says so with "measure", on the entry or in its
+# monthly quota; the circles in the header). A machine is a load, except its disk space, a budget
+# without a circle: its header pill shows it. A service says so with "measure", on the entry or in its
 # JSON (the JSON wins); without it, a meter with a reset is a budget. "period" ("week", "5h", seconds)
 # is how long a budget's window lasts, for the mark on its ring. See measured().
 # Built in, with no entry: this machine ("local") and Claude's own usage ("claude"); an entry
@@ -1344,7 +1345,7 @@ def measured(src, data, now):
     """The check's answer with every meter told apart: measure (load or budget) and, for a budget, the
     moment it resets and how long its period is, when known."""
     if src["kind"] == "machine":
-        return {**data, "measure": "load"}
+        return {**data, "measure": "load", "measures": series_measures("machine", data)}
     at = data.get("at") if isinstance(data.get("at"), (int, float)) else now
     meters = []
     for m in data.get("meters") or []:
@@ -1364,7 +1365,8 @@ def measured(src, data, now):
 def series_measures(kind, data):
     """measure per series of hist_point(): what the page draws over time and what it does not."""
     if kind == "machine":
-        return {k: "load" for k in ("CPU", "GPU", "Mem", "Disk", "GPU W")}
+        # Disk is the space used: it only fills until someone clears it. Its reads and writes would be a load.
+        return {**{k: "load" for k in ("CPU", "GPU", "Mem", "GPU W")}, "Disk": "budget"}
     return {str(m.get("label") or "")[:40]: m["measure"] for m in data.get("meters") or []}
 
 
@@ -1960,7 +1962,7 @@ def resources_view(hist=False, after=None, before=None):
                 pts = [p for p in h["points"] if lo <= p[0] < hi] if h else []
                 if pts and not s.get("blocked"):
                     keys = {k for p in pts for k in p[1]}  # a series whose measure is not known yet is left out
-                    known = {k: source_measure(s, None, None) for k in keys} if s["kind"] != "service" else h.get("measure") or {}
+                    known = series_measures("machine", {}) if s["kind"] == "machine" else {k: "budget" for k in keys} if s["kind"] == "claude" else h.get("measure") or {}
                     out[s["name"]] = {"label": s["label"], "kind": h["kind"], "measure": {k: known[k] for k in keys if k in known}, "points": pts}
             return {"hist": out}
         out = []

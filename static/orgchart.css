@@ -320,6 +320,25 @@
   body.tlday #tlcols { cursor: zoom-in; }
   .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
   .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }
+  /* Budgets: a circle per source at the top right, a ring per limit; details on hover or focus */
+  #hbud { display: flex; align-items: center; gap: 6px; flex: none; } #hbud:empty { display: none; }
+  @media (max-width: 1100px) { header #sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } header .spacer { display: none; } }
+  @media (max-width: 999px) { header select { order: 2; margin-right: calc(100% - 280px); } }  /* a row of its own for the session list, so the circles stay at the top right */
+  .bud { position: relative; width: 32px; height: 32px; border-radius: 50%; cursor: help; }
+  .bud:hover { background: var(--sunk); }
+  .bud svg { display: block; width: 100%; height: 100%; fill: none; }
+  .bud .t { stroke: color-mix(in srgb, var(--line-2) 75%, transparent); } .bud .none .t { stroke: var(--muted); stroke-dasharray: 2 2.4; }
+  .bud .ok .f { stroke: var(--work); } .bud .ahead .f { stroke: var(--idle); } .bud .over .f { stroke: var(--bad); }
+  .bud .h { stroke: var(--bg); stroke-width: 3.4; } .bud .m { stroke: var(--ink); stroke-width: 1.6; }
+  .bud.stale svg { opacity: .45; }
+  .bud .q { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%; font: 700 10px/14px system-ui, sans-serif; text-align: center; color: var(--card); background: var(--muted); }
+  .bud .q.bad { background: var(--bad); }
+  #budpop { position: fixed; z-index: 40; width: 330px; max-width: calc(100vw - 16px); padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-2); box-shadow: var(--shadow-2); font-size: var(--fs-s); pointer-events: none; overflow-wrap: anywhere; }
+  #budpop[hidden] { display: none; }
+  #budpop p { margin: 0; } #budpop .ft { margin-top: 8px; font-size: var(--fs-xs); color: var(--muted); } #budpop .ft.err { color: var(--bad); }
+  #budpop .r { margin-top: 8px; padding-left: 9px; border-left: 3px solid var(--line-2); }
+  #budpop .r.ok { border-color: var(--work); } #budpop .r.ahead { border-color: var(--idle); } #budpop .r.over { border-color: var(--bad); }
+  #budpop .r p:first-child { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; } #budpop .r b { white-space: nowrap; }
   /* Resources: a compact strip in the header, a group per machine or service; details on hover */
   #hres { order: 9; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--fs-xs); min-width: 0; }
   #hres:empty { display: none; }
