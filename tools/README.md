@@ -7,6 +7,8 @@
 | `python3 tools/fa_vendor.py <package-dir>` | Refresh `vendor/fontawesome/` (three fonts, licence, the icon name list) from an unpacked official `@fortawesome/fontawesome-free` npm package (`npm pack`, check its integrity, `tar -xzf`). | under 1 s |
 | `tools/tui.sh start/send/wait/stop <name> ...` | Drive an interactive `claude` in tmux; `wait` returns as soon as claude is idle instead of a fixed `sleep 40`. | the answer's own time |
 
+The page's files (`orgchart.html`, `static/orgchart.css`, `static/js/*.js`) are described in `CLAUDE.md`; check.sh parses every script there and all of them together.
+
 Fixture for check.sh: `$TK_FIXTURE`, or made once at `${TMPDIR:-/tmp}/team-kit-fixture` from your local session with the most helpers. It never leaves your machine; delete it to refresh.
 
 ## Notes
