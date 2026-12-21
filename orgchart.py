@@ -447,7 +447,11 @@ def segments(events, end):
             for rid in ev[2]:
                 result_at.setdefault(rid, ev[1])
 
-    def state(reply):
+    def state(reply, said_to=False):
+        # Words said to it right after a tool result, with no reply of its own in between, mean
+        # its turn had ended there (a helper's final report call, an interrupt): it was idle.
+        if said_to and prev_kind == "result" and not pending:
+            return "idle", "", None
         if pending:
             c = max(pending.values(), key=lambda c: result_at.get(c["id"], float("inf")))
             return c["kind"], c["title"], c["id"]
@@ -457,9 +461,9 @@ def segments(events, end):
             return "thinking", "", None
         return "idle", "", None
 
-    def push(t, reply):
+    def push(t, reply, said_to=False):
         if prev is not None and t > prev:
-            k, title, cid = state(reply)
+            k, title, cid = state(reply, said_to)
             if out and out[-1][2] == k and out[-1][3] == title and out[-1][4] == cid and out[-1][1] == prev:
                 out[-1][1] = t
             else:
@@ -477,7 +481,7 @@ def segments(events, end):
                 pending[c["id"]] = c
             prev_kind = "out" if ev[3] else "said"
         else:
-            push(t, False)
+            push(t, False, not ev[2])
             for rid in ev[2]:
                 pending.pop(rid, None)
             prev_kind = "result" if ev[2] else "said-to"
