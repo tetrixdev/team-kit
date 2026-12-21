@@ -113,7 +113,7 @@
   #timeline { max-width: 1400px; margin: 0 auto; }
   /* Timeline (vertical): agents are columns, time runs down, newest at the bottom. One page scroll;
      the chat on the right has its own natural layout and is coupled to the bars at the bottom line. */
-  :root { --chatw: 360px; --tld: 50px; }
+  :root { --chatw: clamp(240px, 30vw, 360px); --tld: 50px; }
   html.tlv { overflow-anchor: none; }
   body.timeline aside { z-index: 20; }  /* role instructions open over the sticky rows */
   body.timeline main { padding-top: 0; padding-bottom: 0; }
@@ -125,7 +125,12 @@
   .tl-row1 .kicker { letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .tl-row2, #tlwrap { display: grid; grid-template-columns: minmax(0, 1fr) var(--chatw); column-gap: 14px; }
   .tl-row2 { margin-top: 5px; }
-  #tllanes { position: relative; height: 38px; min-width: 0; }
+  #tllanes { position: relative; height: 38px; min-width: 0; overflow: hidden; }
+  #tlhs { height: 11px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; position: relative; }
+  #tlhs[hidden] { display: none; }
+  #tlhs > div { height: 1px; }
+  .lmore { position: absolute; top: 7px; z-index: 2; font: inherit; font-size: 11.5px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; cursor: pointer; box-shadow: 0 1px 6px rgba(0,0,0,.08); }
+  .lmore:hover { border-color: var(--accent); }
   #tllanes .gut { position: absolute; left: 0; bottom: 2px; font-size: 10.5px; color: var(--muted); }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
   .lh { top: 0; height: 38px; padding-right: 6px; }
@@ -248,7 +253,7 @@
 <section id="timeline" aria-label="Timeline">
   <div id="tlhead">
     <div class="tl-row1"><span class="kicker" id="tlkick"></span><div class="wins" role="group" aria-label="Zoom" id="tlzoom"></div></div>
-    <div class="tl-row2"><div id="tllanes"></div><div class="tl-chathead"><div class="txt"><b id="tlctitle"></b><span class="muted" id="tlcsub"></span></div><button class="hbtn" type="button" id="tlback" hidden></button></div></div>
+    <div class="tl-row2"><div style="min-width:0"><div id="tllanes"></div><div id="tlhs" hidden title="More lanes: scroll sideways (or Shift + wheel over the columns)"><div></div></div></div><div class="tl-chathead"><div class="txt"><b id="tlctitle"></b><span class="muted" id="tlcsub"></span></div><button class="hbtn" type="button" id="tlback" hidden></button></div></div>
   </div>
   <div id="tlwrap">
     <div id="tlcols"><div class="tl-stick"><canvas id="tlcanvas" aria-label="Timeline: one column per agent, time runs down; hover for details"></canvas></div><div class="tl-edge" id="tledge"></div><div id="tllabels"></div></div>
@@ -803,10 +808,10 @@ const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", 
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [[20, "Compact"], [40, "Normal"], [80, "Roomy"]];  // px per minute
-const HDR = 40, TOP = 52, BOT = 14, GUT = 46, LOADW = 30, BW = 14, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, LOADW = 30, BW = 14, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: +(params.get("zoom") || 40), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
-  early: false, hover: null, lanes: {}, nl: 1, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
+  early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 let mode = params.get("view") === "timeline" ? "timeline" : "chart";
 const pad2 = n => String(n).padStart(2, "0");
 const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
@@ -911,13 +916,15 @@ function buildScale() {
   const folds = []; let reach = tl.lo;
   for (const [a, b] of busy) { if (a - reach > QUIET) folds.push([reach + 30, a - 30]); reach = Math.max(reach, b); }
   tl.folds = folds.filter(([a, b]) => b > a && a >= tl.lo);
-  const bp = [[tl.lo, TOP]];
+  // At the session's start, room above it so the bottom line (and the chat) can reach the very start.
+  tl.top = tl.lo <= tl.first + 0.5 ? Math.max(TOP, innerHeight - (parseFloat(cssVar("--tlt")) || 140) - ($("#tldetail").offsetHeight || 50)) : TOP;
+  const bp = [[tl.lo, tl.top]];
   for (const [a, b] of tl.folds) { const ya = bp[bp.length - 1][1] + (a - bp[bp.length - 1][0]) * S; bp.push([a, ya], [b, ya + FOLD]); }
   const l = bp[bp.length - 1]; bp.push([tl.end, l[1] + (tl.end - l[0]) * S]);
   tl.bp = bp;
 }
 function Y(t) {
-  const bp = tl.bp; if (!bp.length) return TOP;
+  const bp = tl.bp; if (!bp.length) return tl.top;
   if (t <= bp[0][0]) return bp[0][1] - (bp[0][0] - t) * tl.ppm / 60;
   let lo = 0, hi = bp.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bp[m][0] <= t) lo = m; else hi = m; }
@@ -945,10 +952,29 @@ function buildLanes() {
   tl.lanes = lanes; tl.nl = ends.length;
 }
 const loadW = () => tl.load && Object.values(tl.load).some(m => m.points.some(p => p[0] >= tl.lo && p[0] <= tl.end)) ? LOADW : 0;
+// Lanes keep a readable width; when they do not all fit, the helpers' lanes scroll sideways
+// (scrollbar under the lane headers, or Shift + wheel) while the lead's column stays on the left.
 function laneGeo() {
-  const W = $("#tlcols").clientWidth || 800, x0 = GUT + loadW(), lw = Math.max(24, Math.min(260, (W - x0) / tl.nl));
-  return { W, x0, lw, lx: k => x0 + k * lw };
+  const W = $("#tlcols").clientWidth || 800, x0 = GUT + loadW(), avail = W - x0;
+  const lw = Math.max(Math.min(260, avail / tl.nl), Math.min(MINLW, avail / 2));
+  const range = Math.max(0, Math.ceil(tl.nl * lw - avail)), sx = tl.sx = Math.max(0, Math.min(tl.sx, range)), split = x0 + lw;
+  return { W, x0, lw, split, range, sx, lx: k => k ? x0 + k * lw - sx : x0 };
 }
+function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
+  for (const el of document.querySelectorAll("#tllabels .sh")) {
+    const k = +el.dataset.k, left = G.lx(k) + 1, cut = k ? Math.max(0, G.split - left) : 0;
+    el.style.left = left + "px"; el.style.width = (G.lw - 6) + "px";
+    el.style.clipPath = cut ? `inset(0 0 0 ${cut}px)` : ""; el.style.visibility = cut >= G.lw - 6 ? "hidden" : "";
+  }
+  const hs = $("#tlhs"); hs.hidden = !G.range;
+  if (G.range) { hs.style.marginLeft = G.split + "px"; hs.firstElementChild.style.width = (G.W - G.split + G.range) + "px"; if (Math.abs(hs.scrollLeft - G.sx) > 1) hs.scrollLeft = G.sx; }
+}
+$("#tlhs").addEventListener("scroll", () => { if (Math.abs(tl.sx - $("#tlhs").scrollLeft) < 1) return; tl.sx = $("#tlhs").scrollLeft; tl.headKey = ""; placeLanes(laneGeo()); paint(); });
+for (const el of [$("#tlcols"), $("#tllanes")]) el.addEventListener("wheel", e => {
+  const dx = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
+  if (!dx || $("#tlhs").hidden) return;
+  e.preventDefault(); $("#tlhs").scrollLeft += dx;
+}, { passive: false });
 
 // ---- Layout: heights, headers, chat ----
 const refY = () => innerHeight - $("#tldetail").offsetHeight - $("#tlcols").getBoundingClientRect().top;  // the bottom line, in column coordinates
@@ -970,9 +996,10 @@ function layout() {
   $("#tllabels").innerHTML = tl.agents.map(a => {
     const k = tl.lanes[a.id], ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const top = a.first == null ? -1 : Y(a.first) - HDR + 3, hide = k == null || top < 0;
-    return `<div class="sh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="${hide ? "display:none;" : ""}left:${G.lx(k || 0) + 1}px;top:${top}px;width:${G.lw - 6}px;height:${HDR - 7}px">
+    return `<div class="sh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" data-k="${k || 0}" style="${hide ? "display:none;" : ""}top:${top}px;height:${HDR - 7}px">
       <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
       <span class="txt"><span class="nm">${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("");
+  placeLanes(G); $("#tledge").style.top = Math.max(8, tl.top - HDR - 28) + "px";
   drawChat();
   tl.headKey = "";
   if (wasPinned) scrollTo(0, document.documentElement.scrollHeight);
@@ -991,8 +1018,14 @@ function drawChat() {
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + items.map((it, i) => `<div class="ci" data-i="${i}">${itemHtml(it)}</div>`).join("");
-  let P = -Infinity;
-  tl.cmap = [...box.querySelectorAll(".ci")].map(el => { const it = items[+el.dataset.i]; P = Math.max(P, Y(it.t)); return { P, B: el.offsetTop + el.offsetHeight }; });
+  // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
+  // shows them together instead of jumping a whole message for a pixel of bar movement.
+  let P = -Infinity, prev = -Infinity; tl.cmap = [];
+  for (const el of box.querySelectorAll(".ci")) {
+    const it = items[+el.dataset.i], B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
+    prev = P; P = Math.max(P, Y(it.t));
+    if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
+  }
 }
 // Bar position p (column coordinates of the bottom line) -> chat position C (content y at the chat's bottom).
 // Between two messages the chat stands still, and moves 1:1 with the bars only over the last stretch
@@ -1052,7 +1085,7 @@ function paint() {
   // Clock in the gutter: about one label per 70 px.
   const S = tl.ppm / 60, step = 60 * ([1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "right"; g.textBaseline = "middle";
-  for (let t = Math.ceil(tTop / step) * step; t <= tBot; t += step) {
+  for (let t = Math.ceil(Math.max(tTop, tl.lo) / step) * step; t <= tBot; t += step) {
     if (tl.folds.some(([a, b]) => t > a && t < b)) continue;
     const y = Math.round(Y(t)) + 0.5;
     g.fillStyle = muted; g.fillText(clock(t), GUT - 8, y);
@@ -1097,7 +1130,9 @@ function paint() {
   for (const m of tl.msgs.values()) {
     const a = tl.lanes[m.from], b = tl.lanes[m.to]; if (a == null || b == null || a === b) continue;
     const y = Math.round(Y(m.t)) + 0.5, right = b > a; if (!vis(y, y)) continue;
-    tl.geo.push({ m, y, x1: bx(a) + (right ? BW : 0), x2: bx(b) + (right ? 0 : BW), right, color: inkOf(tl.by[m.from]?.type) });
+    const cx = (k, x) => k ? Math.max(G.split, Math.min(G.W - 2, x)) : x;  // a lane scrolled out of view: to the edge
+    const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 6) continue;
+    tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
   }
   const alpha = t => hm && t.m.id !== hm ? 0.15 : 1;
   for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 2 : 1.4; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -4 : 4), t.y); g.stroke(); }
@@ -1108,10 +1143,12 @@ function paint() {
     const k = tl.lanes[a.id]; if (k == null) continue;
     const y0 = Y(Math.max(a.first, tl.lo)), y1 = Y(endOf(a)); if (!vis(y0, y1)) continue;
     const x = bx(k), tx = x + BW + 6, tw = G.lw - BW - 16;
+    if (k && (x + G.lw < G.split || x > G.W)) continue;
+    g.save(); if (k) { g.beginPath(); g.rect(G.split, off, G.W - G.split, Hv); g.clip(); }
     g.save(); g.beginPath(); g.roundRect(x, y0, BW, Math.max(2, y1 - y0), 4); g.fillStyle = track; g.fill(); g.clip();
     for (const s of a.segs || []) { const s0 = Y(s[0]), s1 = Y(s[1]); if (!vis(s0, s1)) continue; const h = s1 - s0; g.fillStyle = col[s[2]] || col.run; g.fillRect(x, s0, BW, h > 3 ? h - 1 : Math.max(h, 0.6)); }
     g.restore();
-    if (tw < 30) continue;
+    if (tw < 30) { g.restore(); continue; }
     g.fillStyle = muted;
     for (const s of a.segs || []) {
       if (s[2] === "idle" || !s[3]) continue;
@@ -1119,6 +1156,7 @@ function paint() {
       const ty = Math.min(Math.max(s0, off + 2) + 11, s1 - 3);
       g.save(); g.beginPath(); g.rect(tx, s0, tw, s1 - s0); g.clip(); g.fillText(fit(g, s[3], tw), tx, ty); g.restore();
     }
+    g.restore();
   }
   if (tl.hover?.type === "seg") {
     const a = tl.by[tl.hover.agent], s = a?.segs[tl.hover.index], k = tl.lanes[tl.hover.agent];
@@ -1150,15 +1188,23 @@ function laneHeads(G, off, Hv) {
     const score = s <= tRef && e >= tRef ? 2 : e >= tTop && s <= tRef ? 1 : 0;
     if (score && (!cur || score > cur.score || (score === cur.score && s > cur.a.first))) who[k] = { a, score };
   }
-  const key = G.lw + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
+  const key = G.lw + "|" + G.sx + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut">${LOADW && loadW() ? "time · CPU" : "time"}</span>` + Array.from({ length: tl.nl }, (_, k) => {
-    const w = who[k]; if (!w) return `<div class="lh none" style="left:${G.lx(k)}px;width:${G.lw}px"><span class="ds" style="font-size:11px">free</span></div>`;
+    const x = G.lx(k), cut = k ? Math.max(0, G.split - x) : 0; if (cut >= G.lw || x > G.W) return "";
+    const clip = cut ? `;clip-path:inset(0 0 0 ${cut}px)` : "";
+    const w = who[k]; if (!w) return `<div class="lh none" style="left:${x}px;width:${G.lw}px${clip}"><span class="ds" style="font-size:11px">free</span></div>`;
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    return `<div class="lh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${G.lx(k)}px;width:${G.lw}px">
+    return `<div class="lh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
       <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
-      <span class="txt"><span class="nm"><i class="dot ${a.status}" style="display:inline-block;margin-right:4px;vertical-align:middle"></i>${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("");
+      <span class="txt"><span class="nm"><i class="dot ${a.status}" style="display:inline-block;margin-right:4px;vertical-align:middle"></i>${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("") + (() => {
+    if (!G.range) return "";  // lanes out of view: a button on each side that has more
+    const left = Math.round(G.sx / G.lw), right = Math.round((G.range - G.sx) / G.lw);
+    return (G.sx > 1 ? `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split + 4}px" title="Scroll the lanes left">← ${left || 1} more</button>` : "") +
+      (G.range - G.sx > 1 ? `<button type="button" class="lmore" data-lanes="1" style="right:4px" title="Scroll the lanes right (or Shift + wheel over the columns)">${right || 1} more →</button>` : "");
+  })();
 }
+$("#tllanes").addEventListener("click", e => { const b = e.target.closest("[data-lanes]"); if (!b) return; const G = laneGeo(); $("#tlhs").scrollLeft += +b.dataset.lanes * Math.max(G.lw, G.W - G.split - G.lw); });
 
 function hitTest(ev) {
   if (tl.lo === null) return null;
@@ -1169,7 +1215,8 @@ function hitTest(ev) {
     if (x >= lo && x <= hi && dy < bd) { best = t; bd = dy; }
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
-  const k = Math.floor((x - G.x0) / G.lw); if (k < 0 || k >= tl.nl) return null;
+  if (x < G.x0 || x > G.W) return null;
+  const k = x < G.split ? 0 : Math.floor((x + G.sx - G.x0) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.ppm / 60);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
   const segs = a.segs || []; let lo = 0, hi = segs.length - 1, i = -1;
