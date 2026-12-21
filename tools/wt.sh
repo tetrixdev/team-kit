@@ -11,7 +11,7 @@
 #   tools/wt.sh rm <name>           stop its server, remove the worktree and the branch (if landed)
 #   tools/wt.sh ls                  worktrees, branches, servers
 set -u
-ROOT=$(cd "$(git -C "$(dirname "$0")" rev-parse --git-common-dir)/.." && pwd)   # the shared folder
+ROOT=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the shared folder
 WTROOT=${TK_WT_ROOT:-$(dirname "$ROOT")/team-kit-wt}
 cmd=${1:-ls}; name=${2:-}
 die() { echo "wt: $*" >&2; exit 1; }
