@@ -43,7 +43,7 @@ serve)
 land)
   need; [ -d "$D" ] || die "no worktree $D"
   [ -z "$(git -C "$D" status --porcelain --untracked-files=no)" ] || die "commit first (uncommitted changes in $D)"
-  exec 9> "$(git -C "$ROOT" rev-parse --git-common-dir)/team-kit-land.lock"
+  exec 9> "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/team-kit-land.lock"
   flock -w 120 9 || die "another landing holds the lock for 2 min"
   t0=$(date +%s%N)
   git -C "$D" fetch -q origin || die "fetch failed"
