@@ -164,7 +164,9 @@
   #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld)); overflow-y: auto; padding: 0 6px; scrollbar-width: thin; overscroll-behavior: contain; }
   #tlchat .msg.user { border-left: 3px solid var(--accent); }
   #tlchat .ci { padding: 3px 6px; margin: 0 -6px; border-radius: 9px; }
-  #tlchat .ci.cur { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
+  /* The highlight of the message at the bottom line: one box that moves, so no message restyles while scrolling. */
+  #tlchatin { position: relative; }
+  #tlcur { position: absolute; left: -6px; right: -6px; top: 0; pointer-events: none; border-radius: 9px; display: none; background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
   .tl-detail { position: sticky; bottom: 0; z-index: 12; height: var(--tld); background: var(--card); border-top: 1px solid var(--line); padding: 6px 14px; overflow: hidden; }
   .tl-detail .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; font-size: 12.5px; }
   .tl-detail .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
@@ -1249,7 +1251,12 @@ function chatLinks(g, G, off, leadL) {
   const vis = []; for (let i = lo; i < cels.length && cels[i].top < st + vh; i++) vis.push(i);
   let cur = tl.chatHover != null && vis.includes(tl.chatHover) ? tl.chatHover : -1;
   if (cur < 0) for (const i of vis) if (cels[i].top + cels[i].h <= st + vh + 2) cur = i;
-  if (cur !== tl.cur) { cels[tl.cur]?.el.classList.remove("cur"); cels[cur]?.el.classList.add("cur"); tl.cur = cur; }
+  if (cur !== tl.cur) {
+    let hl = $("#tlcur"); if (!hl) { hl = document.createElement("div"); hl.id = "tlcur"; $("#tlchatin").prepend(hl); }
+    const c = cels[cur]; hl.style.display = c ? "block" : "none";
+    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; }
+    tl.cur = cur;
+  }
   const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
   const head = (x, y, d, sz) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - d * sz, y - sz * 0.45); g.lineTo(x - d * sz, y + sz * 0.45); g.closePath(); g.fill(); };
   for (const i of vis) {

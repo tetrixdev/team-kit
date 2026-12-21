@@ -875,6 +875,15 @@ def kill_children():
         kill_group(pid)
 
 
+def stopping():
+    """What the server does on every way out: end its commands, keep the resource history."""
+    kill_children()
+    try:
+        hist_save(force=True)
+    except Exception:
+        pass
+
+
 def run_cmd(argv, timeout, stdin=None, cwd=None):
     """(exit code, stdout, stderr) of a command in its own process group. On timeout the whole group
     is killed (a hung ssh, and what a script started). At most OUT_MAX of each stream is kept;
@@ -1226,10 +1235,23 @@ def hist_load():
             mine["points"] = sorted(mine["points"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])
 
 
-def hist_save():
+def hist_key(src):
+    """What a source measures, so its history is found again by any project that measures the same
+    thing and never mixed with a same-named source of another project: the machine (ssh target),
+    Claude usage, or the command and the folder it runs in."""
+    if src.get("kind") == "claude":
+        return "claude"
+    if src.get("kind") == "machine":
+        return "ssh:" + src["ssh"] if src.get("ssh") else "local"
+    if src.get("command"):
+        return "cmd:" + hashlib.sha1(f'{src.get("cwd") or ""}\0{src["command"]}'.encode()).hexdigest()[:16]
+    return "name:" + src["name"]
+
+
+def hist_save(force=False):
     """Merge this server's history into the file (other servers may have written theirs), at most
-    every 5 minutes; points older than HIST_DAYS are dropped."""
-    if time.time() - HIST_SAVE["at"] < 300:
+    every 5 minutes, and at once when the server stops (force); points older than HIST_DAYS are dropped."""
+    if not force and time.time() - HIST_SAVE["at"] < 300:
         return
     HIST_SAVE["at"] = time.time()
     try:
@@ -1238,7 +1260,9 @@ def hist_save():
     except (OSError, ValueError):
         saved = {}
     cut = time.time() - HIST_DAYS * 86400
-    with RES["lock"]:
+    if not RES["lock"].acquire(timeout=2):  # stopping: never hang on a lock a check thread holds
+        return
+    try:
         for name, h in RES["hist"].items():
             old = saved.get(name) if isinstance(saved.get(name), dict) else {}
             pts = {p[0]: p for p in old.get("points") or [] if isinstance(p, list) and len(p) == 2}
@@ -1247,6 +1271,8 @@ def hist_save():
         for name in list(saved):
             if not saved[name].get("points"):
                 del saved[name]
+    finally:
+        RES["lock"].release()
     try:
         write_json(HIST_FILE, saved)
     except OSError:
@@ -1268,7 +1294,7 @@ def res_run(src):
         if pt:  # history for the timeline's resources column
             with RES["lock"]:
                 hist_load()
-                h = RES["hist"].setdefault(name, {"label": src["label"], "kind": kind, "points": []})
+                h = RES["hist"].setdefault(hist_key(src), {"label": src["label"], "kind": kind, "points": []})
                 h["label"], h["kind"] = src["label"], kind
                 if not h["points"] or now - h["points"][-1][0] >= 5:
                     h["points"].append([round(now, 1), pt])
@@ -1333,10 +1359,11 @@ def resources_view(hist=False, after=None, before=None):
             hist_load()
             lo, hi = after or 0, before or float("inf")
             out = {}
-            for name, h in RES["hist"].items():
-                pts = [p for p in h["points"] if lo <= p[0] < hi]
-                if pts:
-                    out[name] = {"label": h["label"], "kind": h["kind"], "points": pts}
+            for s in RES["sources"]:  # only this session's sources, under their names here
+                h = RES["hist"].get(hist_key(s))
+                pts = [p for p in h["points"] if lo <= p[0] < hi] if h else []
+                if pts and not s.get("blocked"):
+                    out[s["name"]] = {"label": s["label"], "kind": h["kind"], "points": pts}
             return {"hist": out}
         out = []
         for s in RES["sources"]:
@@ -1772,7 +1799,7 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send({"ok": True})
-            threading.Timer(0.2, lambda: (kill_children(), os._exit(0))).start()
+            threading.Timer(0.2, lambda: (stopping(), os._exit(0))).start()
             return
         if u.path == "/api/snap":
             return self.snap()
@@ -1817,10 +1844,10 @@ if __name__ == "__main__":
     if "--port" in args:
         i = args.index("--port"); port = int(args[i + 1]); del args[i:i + 2]
     import signal, atexit
-    atexit.register(kill_children)
+    atexit.register(stopping)
 
     def on_signal(sig, frame):  # checks run in their own process groups: end them with the server
-        kill_children()
+        stopping()
         os._exit(128 + sig)
     for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", signal.SIGTERM)):
         signal.signal(sig, on_signal)
@@ -1858,7 +1885,7 @@ if __name__ == "__main__":
             files = ([Path(s["path"])] + list((folder / "subagents").glob("agent-*.jsonl"))) if s else []
             newest = max((f.stat().st_mtime for f in files if f.exists()), default=0)
             if time.time() - newest > hours * 3600:
-                kill_children()
+                stopping()
                 os._exit(0)
 
     threading.Thread(target=quit_when_still, daemon=True).start()
@@ -1879,7 +1906,7 @@ if __name__ == "__main__":
                 print(f"orgchart.py changed but does not compile ({err}); keeping the running version", flush=True)
                 continue
             srv.socket.close()
-            kill_children()
+            stopping()
             os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)])
 
     threading.Thread(target=restart_on_change, daemon=True).start()
