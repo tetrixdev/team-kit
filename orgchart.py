@@ -484,7 +484,7 @@ LOGS_LOCK = threading.Lock()
 
 def log_events(path):
     """The log as compact events, read incrementally: ('a', t, message id, [calls]) for the model's
-    output, ('u', t, [tool result ids], said) for what came back or was said to it."""
+    output, ('u', t, [tool result ids], said, [ids of failed results]) for what came back or was said to it."""
     path = str(path)
     try:
         size = os.path.getsize(path)
@@ -540,7 +540,8 @@ def log_events(path):
                 results = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
                 said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
                 if results or said:
-                    c["events"].append(("u", t, results, said))
+                    errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and b.get("is_error")]
+                    c["events"].append(("u", t, results, said, errs))
         c["events"].sort(key=lambda ev: ev[1])
         return c["events"]
 
@@ -796,7 +797,8 @@ def timeline(sid, window, before=None):
             "first": evs[0][1] if evs else None, "last": recent, "status": status, "done": done,
             "busy": busy, "thinking": think,
             "longest": {"secs": longest[1] - longest[0], "title": longest[3], "kind": longest[2]} if longest else None,
-            "segs": segs, "active": busy > 0 or any(m["from"] == aid or m["to"] == aid for m in messages),
+            "segs": segs, "errs": [[ev[1], i] for ev in evs if ev[0] == "u" and start <= ev[1] <= end for i in (ev[4] if len(ev) > 4 else [])],
+            "active": busy > 0 or any(m["from"] == aid or m["to"] == aid for m in messages),
         })
     # Tree order: the lead, then each helper under whoever started it, in order of starting.
     kids = {}

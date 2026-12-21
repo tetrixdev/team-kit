@@ -250,11 +250,25 @@
   .res.stale .meter { opacity: .5; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   /* Timeline overview: the whole day on one screen; the chat is a marker per thing the person said */
-  #tlchat .dm { position: absolute; left: 0; right: 0; height: 14px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; }
-  #tlchat .dm i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-  #tlchat .dm.voice i { opacity: .5; }
-  #tlchat .dm span { overflow: hidden; text-overflow: ellipsis; }
-  #tlchat .dm:hover { color: var(--ink); }
+  #tlchat .dm { position: absolute; left: 0; right: 0; height: 16px; display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; }
+  #tlchat .dm .g { flex: none; width: 14px; text-align: center; font-style: normal; font-size: 10px; }
+  #tlchat .dm .tile { flex: none; }
+  #tlchat .dm span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #tlchat .dm b { flex: none; font-size: 10px; font-weight: 600; color: var(--muted); background: var(--track); border-radius: 6px; padding: 0 4px; }
+  #tlchat .dm.you { color: var(--ink); } #tlchat .dm.you .g, #tlchat .dm.call .g { color: var(--accent); }
+  #tlchat .dm.fail .g { color: #d6453d; } #tlchat .dm.done .g, #tlchat .dm.report .g { color: var(--k-thinking); }
+  #tlchat .dm:hover { color: var(--ink); background: var(--track); border-radius: 4px; }
+  #tlpop .evrow { margin: 4px 0; font-size: 12.5px; } #tlpop .evrow .t { font-variant-numeric: tabular-nums; color: var(--muted); } #tlpop .evrow .g { font-style: normal; }
+  #tlpop .evrow.fail .g { color: #d6453d; } #tlpop .bad { color: #d6453d; }
+  #tlpop .mixrow { display: flex; align-items: center; gap: 7px; font-size: 12.5px; } #tlpop .mixrow i { width: 10px; height: 10px; border-radius: 3px; } #tlpop .mixrow span { flex: 1; } #tlpop .mixrow em { color: var(--muted); font-style: normal; width: 34px; text-align: right; }
+  /* Overview lane headers: logo, a cap in the agent's colour, a bar of thinking / tools / idle, tokens */
+  body.tlday #tllanes { height: 64px; }
+  body.tlday .lh { height: 62px; flex-direction: column; justify-content: flex-start; gap: 2px; padding-top: 3px; }
+  body.tlday .lh .cap { width: calc(100% - 4px); height: 3px; border-radius: 2px; background: var(--agent); flex: none; }
+  body.tlday .lh .tb { display: flex; width: calc(100% - 4px); height: 5px; border-radius: 2px; overflow: hidden; flex: none; }
+  body.tlday .lh .tk { font-size: 9px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  body.tlday .lh.lead { background: color-mix(in srgb, var(--agent) 14%, transparent); border-radius: 6px; }
+  body.tlday .lh.lead::after { content: "LEAD"; font-size: 8px; font-weight: 700; letter-spacing: .05em; color: var(--agent); }
   body.tlday #tlcols { cursor: zoom-in; }
   .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
   .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }

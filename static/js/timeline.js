@@ -41,13 +41,22 @@ $("#tlzoom").onclick = e => { const b = e.target.closest("[data-zoom]"); if (b &
 function setDay(on, t) {
   const p = new URLSearchParams(location.search); on ? p.set("zoom", "day") : p.delete("zoom"); history.replaceState(null, "", "?" + p);
   const tRef = t ?? (tl.day ? null : tAt(refY()));
-  tl.day = on; $("#tlpop").classList.remove("show", "seg", "pinned");
+  tl.day = on; tl.chatUser = 0; $("#tlpop").classList.remove("show", "seg", "pinned");
   if (on) { tl.pinned = true; layout(); ensureDay(); return; }
   tl.pinned = t == null; layout(); if (tRef != null && t != null) scrollToY(Y(tRef));
 }
 function dayStart() {
   const d = new Date(); d.setHours(0, 0, 0, 0); let s = d / 1000;
-  for (const a of tl.agents) if (a.first != null && a.first < s && endOf(a) >= s) s = Math.min(s, a.first);
+  // Earlier only for work that runs across midnight (a stretch with gaps under 3 min), from that stretch's start.
+  const mid = s;
+  for (const a of tl.agents) {
+    let t0 = null, t1 = -Infinity;
+    for (const g of a.segs || []) {
+      if (g[2] === "idle") continue; if (g[0] > mid + GAPJOIN) break;
+      if (g[0] - t1 > GAPJOIN) t0 = g[0]; t1 = Math.max(t1, g[1]);
+      if (t0 < mid && t1 > mid) s = Math.min(s, t0);
+    }
+  }
   return Math.max(s, tl.first ?? s);
 }
 async function ensureDay() {  // load back to the day's start (once; live updates add the rest)
@@ -140,6 +149,7 @@ function buildScale() {
   const from = tl.day ? (tl.d0 = dayStart()) : tl.lo, quiet = tl.day ? DQUIET : QUIET, folds = []; let reach = from;
   for (const [a, b] of busy) { if (b < from) continue; if (a - reach > quiet) folds.push([reach + 30, a - 30]); reach = Math.max(reach, b); }
   tl.folds = folds.filter(([a, b]) => b > a && a >= from);
+  if (tl.day) tl.folds = tl.folds.reduce((m, f) => { const l = m[m.length - 1]; if (l && f[0] - l[1] < 900) l[1] = f[1]; else m.push([...f]); return m; }, []);  // two folds a short burst apart: one band
   if (tl.day) {  // one screen: the day's start at the top, now at the bottom
     const pageTop = $("#tlcols").getBoundingClientRect().top + scrollY, folded = tl.folds.reduce((n, [a, b]) => n + b - a, 0);
     const room = Math.max(120, innerHeight - ($("#tldetail").offsetHeight || 50) - pageTop - DTOP - BOT - 2);
@@ -147,13 +157,7 @@ function buildScale() {
     const bp = [[from, DTOP]];
     for (const [a, b] of tl.folds) { const l = bp[bp.length - 1], ya = l[1] + (a - l[0]) * tl.S; bp.push([a, ya], [b, ya + DFOLD]); }
     const l = bp[bp.length - 1]; bp.push([tl.end, l[1] + (tl.end - l[0]) * tl.S]); tl.bp = bp;
-    // Per hour (local clock): the agents' busy time in it, summed over agents.
-    const tz = new Date().getTimezoneOffset() * 60, h0 = Math.floor((from - tz) / 3600) * 3600 + tz, hours = new Map();
-    for (const a of tl.agents) for (const s of a.segs || []) {
-      if (s[2] === "idle" || s[1] < from) continue;
-      for (let h = Math.floor((s[0] - h0) / 3600) * 3600 + h0; h < s[1]; h += 3600) hours.set(h, (hours.get(h) || 0) + Math.min(s[1], h + 3600) - Math.max(s[0], h, from));
-    }
-    tl.hours = hours;
+    dayModel(from);
     return;
   }
   const S = tl.S = tl.ppm / 60;
@@ -305,7 +309,7 @@ function drawChat() {
     : src === "lead" ? "main conversation" : src === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "what was said aloud") : `${short(h?.type || "")} · ${h?.status || ""}`;
   const back = $("#tlback"); back.hidden = auto && !tl.msg; back.textContent = lastData?.call?.open ? "Back to the call" : "Back to the lead";
   if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; tl.cels = []; return; }
-  if (tl.day) return dayChat(box);
+  if (tl.day) return dayStory(box);
   box.style.height = "";
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
@@ -322,36 +326,8 @@ function drawChat() {
 }
 // What the person said: typed, or aloud on a call. Rows Claude Code writes in the person's place
 // after a compaction (the summary, its notice about others' content) are not the person's words.
-const NOT_SAID = /^\s*(<artifact-content-authored-by-others|<system-reminder|This session is being continued from a previous conversation)/;
+const NOT_SAID = /^\s*(<artifact-content-authored-by-others|<system-reminder|This session is being continued from a previous conversation|Base directory for this skill|\[Request interrupted by user)/;
 const personSaid = it => (it.kind === "user" && !NOT_SAID.test(it.text || "")) || (it.kind === "voice" && /^user/i.test(it.who));
-// Overview: a small marker per thing the person said, at its moment; the text on hover.
-function dayChat(box) {
-  tl.cmap = []; tl.cels = []; box.style.paddingTop = "0";
-  const said = (tl.conv[tl.src === "call" ? "call" : "lead"] || []).filter(it => it.t && personSaid(it));  // the person talks to the lead or on the call
-  box.innerHTML = said.length ? "" : `<p class="muted">Nothing said today.</p>`;
-  const dy = $("#tlcols").getBoundingClientRect().top - box.getBoundingClientRect().top;
-  box.style.height = ($("#tlcols").offsetHeight - dy) + "px"; $("#tlchat").scrollTop = 0;
-  tl.daySaid = said;
-  // Text beside a marker only where it has room (no label within 14 px above it); dots always.
-  let free = -Infinity;
-  box.insertAdjacentHTML("beforeend", said.map((it, i) => {
-    const y = Math.round(Y(it.t) + dy - 7), room = y >= free && (i + 1 >= said.length || Y(said[i + 1].t) + dy - 7 - y >= 13 || i + 1 === said.length); if (room) free = y + 14;
-    return `<div class="dm${it.kind === "voice" ? " voice" : ""}" data-d="${i}" style="top:${y}px"><i></i>${room ? `<span>${esc(String(it.text || "").replace(/\s+/g, " ").slice(0, 120))}</span>` : ""}</div>`; }).join(""));
-}
-$("#tlchat").addEventListener("mousemove", e => {
-  const el = tl.day && e.target.closest(".dm"), pop = $("#tlpop"); if (!tl.day) return;
-  const di = el ? +el.dataset.d : null; if (di !== tl.dayHover) { tl.dayHover = di; paint(); }
-  if (!el) { pop.classList.remove("show"); return; }
-  const it = tl.daySaid[+el.dataset.d]; if (!it) return;
-  pop.classList.remove("seg", "pinned");
-  pop.innerHTML = `<div class="ph">${it.kind === "voice" ? "Said on the call" : "You"} <span class="t">· ${clock(it.t, true)}</span></div><div class="md">${md(it.text)}</div>`;
-  pop.classList.add("show");
-  const pw = pop.offsetWidth, ph = pop.offsetHeight; let x = e.clientX + 16, y = e.clientY + 14;
-  if (x + pw > innerWidth - 8) x = e.clientX - pw - 16; if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
-  pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
-});
-$("#tlchat").addEventListener("mouseleave", () => { if (tl.day) { $("#tlpop").classList.remove("show"); tl.dayHover = null; paint(); } });
-$("#tlchat").addEventListener("click", e => { const el = tl.day && e.target.closest(".dm"); if (el) setDay(false, tl.daySaid[+el.dataset.d].t); });
 // Bar position p (column coordinates of the bottom line) -> chat position C (content y at the chat's bottom).
 // Between two messages the chat stands still, and moves 1:1 with the bars only over the last stretch
 // that it needs to bring the next message in; where messages come faster than that, it moves faster.
@@ -417,12 +393,7 @@ function paint() {
   const col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
   const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
   const tTop = tAt(off), tBot = tAt(off + Hv);
-  // Overview: per hour a bar in the time column, as long as the agents' busy time in it (the busiest hour full).
-  if (tl.day && tl.hours) {
-    const mx = Math.max(1, ...tl.hours.values()); g.fillStyle = cssVar("--k-run"); g.globalAlpha = 0.28;
-    for (const [h, v] of tl.hours) { const y0 = Y(h), y1 = Y(h + 3600); if (!vis(y0, y1) || y1 - y0 < 1) continue; g.fillRect(G.lanesR + 3, y0 + 0.5, Math.max(1.5, (GUT - 6) * v / mx), Math.max(1, y1 - y0 - 1)); }
-    g.globalAlpha = 1;
-  }
+  if (tl.day) paintHeat(g, G, vis);
   // Clock in the gutter: about one label per 70 px.
   const S = tl.S, step = 60 * (tl.day ? [5, 10, 15, 30, 60, 120, 180, 360].find(m => m * 60 * S >= 22) || 720 : [1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left"; g.textBaseline = "middle";
@@ -430,7 +401,7 @@ function paint() {
   for (let t = Math.ceil((Math.max(tTop, tl.day ? tl.d0 : tl.lo) - tz) / step) * step + tz; t <= tBot; t += step) {
     if (tl.folds.some(([a, b]) => t > a - 8 / S && t < b + 8 / S)) continue;  // not inside a fold, nor cut by its edge
     const y = Math.round(Y(t)) + 0.5;
-    g.fillStyle = muted; g.fillText(clock(t), G.lanesR + 6, y);
+    g.fillStyle = muted; g.fillText(clock(t), G.lanesR + (tl.day ? 13 : 6), y);
     g.strokeStyle = line; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR + 2, y); g.stroke(); g.globalAlpha = 1;
   }
   // Folded empty stretches.
@@ -467,9 +438,9 @@ function paint() {
   g.strokeStyle = accent; g.lineWidth = 1;
   // Overview: a tick in the gap left of the lead and a faint line, so dense hours do not hide the
   // bars; the line of the marker under the mouse is drawn full.
-  const dh = tl.day ? tl.daySaid?.[tl.dayHover] : null;
-  for (const it of (tl.day && tl.daySaid) || tl.conv.lead || []) {
-    if (!personSaid(it)) continue; const typed = it.kind === "user";
+  const said = tl.day ? (tl.dayEvents || []).filter(e => e.kind === "you" || e.kind === "call").map(e => ({ t: e.t, kind: e.kind === "you" ? "user" : "voice", who: "user" })) : tl.conv.lead || [];
+  for (const it of said) {
+    if (!personSaid(it)) continue; const typed = it.kind === "user", dh = tl.day && tl.dayHoverT === it.t ? it : null;
     const y = Math.round(Y(it.t)) + 0.5; if (!vis(y, y)) continue;
     if (tl.day) {
       g.globalAlpha = typed ? 0.9 : 0.5; g.setLineDash([]); g.beginPath(); g.moveTo(-GAP + 2, y); g.lineTo(G.x0 - 1, y); g.stroke();
@@ -483,18 +454,20 @@ function paint() {
   tl.geo = [];
   for (const m of tl.msgs.values()) {
     const a = tl.lanes[m.from], b = tl.lanes[m.to]; if (a == null || b == null || a === b) continue;
+    if (tl.day && !((m.kind === "start" || m.kind === "report") && (m.from === "lead" || m.to === "lead"))) continue;  // Overview: briefs and reports only
     const y = Math.round(Y(m.t)) + 0.5, right = b > a; if (!vis(y, y)) continue;
     const cx = (k, x) => k ? Math.max(G.lo, Math.min(G.hi - 2, x)) : x;  // a lane scrolled out of view: to the edge
     const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
     tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
   }
   // Overview: arrows faint, thin and headless; those of the hovered lane or arrow at full strength.
-  const ha = tl.day && tl.hover?.type === "seg" ? tl.hover.agent : null, hot = t => t.m.id === hm || (ha && (t.m.from === ha || t.m.to === ha));
+  const ha = tl.day ? (tl.hover?.agent || tl.storyAgent || null) : null, hot = t => t.m.id === hm || (ha && (t.m.from === ha || t.m.to === ha));
   const alpha = t => tl.day ? (hot(t) ? 1 : hm || ha ? 0.12 : 0.35) : hm && t.m.id !== hm ? 0.15 : 1, AH = tl.day ? 5 : 8;
   for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? (hot(t) ? 1.5 : 1) : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (tl.day && !hot(t) ? 0 : t.right ? -AH : AH), t.y); g.stroke(); }
   g.globalAlpha = 1;
   // The bars (what each stretch was shows on hover, in the bar below).
-  for (const a of tl.agents) {
+  if (tl.day) paintStretches(g, G, off, Hv, vis, col, bx);
+  for (const a of tl.day ? [] : tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;
     const y0 = Y(Math.max(a.first, tl.lo)), y1 = Y(endOf(a)); if (!vis(y0, y1)) continue;
     const x = bx(k);
@@ -574,12 +547,13 @@ function laneHeads(G, off, Hv) {
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
     G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${st.g.lines.map(l => l.name).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
-    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= G.lw - 24) return "";
+    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (useOf(a.id) ? "\n" + useTip(a.id) : ""))}" style="left:${x}px;width:${G.lw}px${clip}">
-      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}</div>`; }).join("") + (() => {
+    const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : ""))}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
+      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -597,13 +571,14 @@ function hitTest(ev) {
     if (x >= lo && x <= hi && dy < bd) { best = t; bd = dy; }
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
-  if (tl.day && x > G.lanesR && x < G.rx - 4) { const tz = new Date().getTimezoneOffset() * 60, h = Math.floor((tAt(y) - tz) / 3600) * 3600 + tz; return tl.hours?.has(h) ? { type: "hour", id: "h" + h, h } : null; }
+  if (tl.day && x > G.lanesR && x < G.rx - 4) return heatHit(y);
   const st = G.strips.find(st => x >= G.rx + st.x - 3 && x <= G.rx + st.x + st.w + 3);
   if (st) return { type: "res", t: tAt(y), g: st.g };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.S);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
+  if (tl.day) return strHit(a, t, slack);
   const segs = a.segs || []; let lo = 0, hi = segs.length - 1, i = -1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m][0] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
   if (i >= 0 && segs[i][1] >= t - slack) return { type: "seg", agent: a.id, index: i };
@@ -700,9 +675,8 @@ cols.addEventListener("mousemove", ev => {
   cols.style.cursor = h ? "pointer" : "default";
   if ($("#tlpop").classList.contains("pinned")) { /* a pinned popup stays until Esc or a click elsewhere */ }
   else if (h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
-  else if (h?.type === "hour") { const pop = $("#tlpop"), v = tl.hours.get(h.h) || 0; pop.classList.remove("seg");
-    pop.innerHTML = `<div class="ph">${clock(h.h)}–${clock(h.h + 3600)}</div><div>Agents busy ${dur(v)} in this hour, added up over agents (${(v / 3600).toFixed(1)} agents on average).</div>`;
-    pop.classList.add("show"); pop.style.left = Math.max(8, ev.clientX - pop.offsetWidth - 16) + "px"; pop.style.top = Math.min(innerHeight - pop.offsetHeight - 8, ev.clientY + 14) + "px"; }
+  else if (h?.type === "heat") heatPop(ev, h.b);
+  else if (h?.type === "str") strPop(ev, h);
   else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g); }
   else if (h?.type === "seg") segPop(ev, h, false);
   else { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); }

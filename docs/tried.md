@@ -195,3 +195,25 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - **Usage per agent** (stayed): tokens are exact, summed per reply from each log by an incremental fold (`Footprint`; 0.9 s for all 27 logs of a long session the first time, then only new bytes). Processes: a /proc sample every 10 s takes 0.16 s for about 300 processes. Claude Code runs each Bash call as `bash -c ... eval '<command>'`, so the shell's command line carries the call's text: matched to the call (start within its run, background calls until their notification), then children follow their parent. Folder ownership (a folder one agent named in at least 2/3 and 3+ of the calls naming it) is only the fallback, for things started detached between samples: tried first, the shared scratchpad and project folders sent other helpers' processes to whoever named them most. Keys are (pid, start time), so a recycled pid starts fresh; ended processes drop out. Checked: a busy loop I started showed as mine at 101 % CPU within 10 s; no nvidia-smi, an ended pid and a recycled pid all handled. The collector now runs whenever the server runs (no holes while no page is open).
 - **A worktree mid-rebase serves broken files** (lesson): while `wt.sh land` stood at a conflict, the worktree's own page server served timeline.js and the CSS with conflict markers: an empty chart and two page errors for anyone looking at it.
 - **Breaker batch check: Overview, CSS swap, sleep hook, wt.sh, /api cache, usage per agent** (test only, nothing fixed). Failing: a chat-marker click in Overview lands Normal 0.3-7 min off the clicked line (5 markers; was 6-12 min before 5fc0e86; a bar click lands within 1 min); a helper's chat open when switching to Overview keeps the helper's title over the lead's markers; the day start anchors on the lead's own start, so a session begun before midnight never rolls over (faked clock 00:00:20: still from 23:43 the day before; a helper never marked finished does the same); usage: `own_dirs` gives `/mnt/c` and folders of removed worktrees to one agent, so any outside process there is billed to it; /api/usage carries 120-char command lines of every process on the machine, other users' too, unredacted (Host check, no token; shown in the page only for agent-owned ones); the sleep hook refuses `sleep 30 && cmd &`; the person-said filter keeps skill bodies and "[Request interrupted by user]". Passing: CSS swap keeps scroll, a pinned popup and page state, a JS save reloads with the new CSS; dark popups; two `wt.sh land` at once (one waits, both land; shared folder and worktree subfolder; sandbox clone); `rm` stops its server; the /api fold equals the old full read after append, partial line, truncate, rotate, same-size rewrite and 16 threads, no caller-edit leaks; tokens per agent equal my own sum of message.usage per id for 26 of 27 logs (the 27th was growing); the sampler costs 2.1 % of a core with no page open, nvidia-smi 0.07 s. Scripts: scratchpad bk2/t1-t5.mjs, apic/diff.py.
+- Overview round 3: tell the day's story instead of shrinking it (static/js/overview.js).
+  - Each agent's segments merge into stretches (gaps under 3 min). Each stretch is one block in
+    the colour of the kind that took most of its time, with a thin mix bar on its right edge.
+    Hovering a block shows the mix, the number of calls, failures and the longest call.
+  - The time column has a heat strip: per 15 min, the average number of agents busy. It uses a
+    square-root scale so quiet quarters still show. It replaces the per-hour bars.
+  - The left column is "Today": what the person typed or said on the call, helper starts,
+    reports or finishes, failed calls and waits over 1 min. Rows that would overlap join the
+    nearest row as "+N", with all of them on hover. A failed call also gets a small red mark in
+    its lane. Failures come from the server: `errs` per agent in /api/timeline, from `is_error`
+    on tool results.
+  - Lane headers show logo, a cap in the agent's colour, a thinking / tools / idle bar and tokens.
+    The lead is marked. A header was hidden when its lane was 24 px or narrower: the
+    "sliver" test was `cut + rcut >= lw - 24`.
+  - Arrows: only briefs and reports between the lead and helpers, faint.
+  - Folds less than 15 min apart merge into one band.
+- Breaker on rounds 1–2:
+  - Clicking a marker landed minutes off: the click's pointerdown counted as the person
+    scrolling the chat, so the chat moved the bars after the switch. Now 0 s off.
+  - The day starts earlier only for work that runs across midnight (a stretch with gaps under
+    3 min), from that stretch's start. An agent that is merely still open doesn't count.
+  - Skill bodies and "[Request interrupted by user]" are not the person's words.
