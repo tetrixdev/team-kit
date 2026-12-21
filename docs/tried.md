@@ -124,3 +124,4 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   by size and mtime: 0.3 s once, then 1.5 ms. A log that is still growing is read again after each
   change. Reading only the new part would fix that, but it is not done yet.
 - JSON (and every other reply from `send`) now carries `X-Content-Type-Options: nosniff`. Kept.
+| Recheck of popup fixes (17648c6), Breaker | every tool call in the lead log and the 4 biggest helper logs (1247 calls): output and duration right, 0 "no such call"; classifier 58 of 60 cases (heredoc body and a `#` comment line still count as run); nosniff on JSON, CSS, JS, HTML; written cache follows growth, a half-written line, shrink and same-size edits | pass; open, low: one-line cut says "0 lines left out" |
