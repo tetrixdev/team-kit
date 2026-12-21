@@ -131,3 +131,7 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   output now says "… N characters (M lines) left out …", so one long line no longer reads "0 lines". Kept.
 
 - **Lessons from other teams into the instructions** (stayed, c7a449a, 53a3821): Flow watcher at all times while helpers work (15-min rounds, lead restarts it), 100x as the aim, scrap structure/tests/code that no longer fit (goal and acceptance tests only with the person). Merged into the existing lines where they fit; the shared helper block gained two lines (per-job caps; nothing held sacred). Not adopted: a separate "every helper commits >60 min" rule (the watcher nudges instead); no change to the org chart page text.
+- md() crashed ("reading 'items'") on a block of only indented lines with no list item above
+  it, e.g. "2. text", then a blank line, then "   more text". 5 items in the real conversation did
+  this. Now a list block must start with an item; otherwise it is a paragraph. A numbered list
+  that resumes at "3." keeps its number (`<ol start>`). Kept.

@@ -32,17 +32,17 @@ function md(src) {
       blocks.splice(bi + 1, 0, ls.slice(li0).join("\n")); blocks[bi] = ls.slice(0, li0).join("\n"); bi--; continue;  // "Text:" right above a list
     }
     if (/^\u0000\d+\u0000$/.test(block.trim())) { out.push(`<pre><code>${esc(code[+block.trim().slice(1, -1)])}</code></pre>`); continue; }
-    if (ls.every(l => /^\s*([-*]|\d+\.)\s+/.test(l) || /^\s{2,}\S/.test(l))) {
+    if (item(ls[0]) && ls.every(l => item(l) || /^\s{2,}\S/.test(l))) {  // indented text with no item above it is a paragraph
       // Bullets and numbers each make their own list: a "1." right after bullets starts a numbered list.
       const lists = [];
       for (const l of ls) {
         const m = l.match(/^\s*([-*]|\d+\.)\s+/);
         if (!m) { const it = lists.at(-1).items; it[it.length - 1] += " " + l.trim(); continue; }
         const tag = /\d/.test(m[1]) ? "ol" : "ul";
-        if (lists.at(-1)?.tag !== tag) lists.push({ tag, items: [] });
+        if (lists.at(-1)?.tag !== tag) lists.push({ tag, items: [], start: parseInt(m[1]) || 1 });
         lists.at(-1).items.push(l.slice(m[0].length));
       }
-      for (const { tag, items } of lists) out.push(`<${tag}>${items.map(x => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
+      for (const { tag, items, start } of lists) out.push(`<${tag}${start > 1 ? ` start="${start}"` : ""}>${items.map(x => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
       continue;
     }
     if (/^#{1,6}\s/.test(ls[0]) && ls.length === 1) { out.push(`<h4>${inline(ls[0].replace(/^#+\s*/, ""))}</h4>`); continue; }
