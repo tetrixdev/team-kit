@@ -325,11 +325,11 @@ function laneGeo() {
   const split = x0 + lw, lo = split + pad, hi = lanesR - pad, bw = tl.day ? Math.max(3, Math.min(30, Math.round(lw * 0.62))) : Math.max(14, Math.min(46, lw - 22));
   // Per lane: its left edge, width, and its bar's middle and width. A lane in view that has to wait for
   // its room (the person scrolls or hovers) shows its bar as a slim line between the columns.
-  const at = [{ x: 0, w: lw, c: lw / 2, b: bw }]; let x = 0, slim = 0;
+  const at = [{ x: 0, w: lw, c: lw / 2, b: bw }]; let x = 0, slim = [];
   for (let k = 1; k < tl.nl; k++) {
-    const f = tl.day ? 1 : tl.wt?.get(tl.keys[k]) ?? 0; let c = x + f * lw / 2;
-    if (f) slim = 0; if (f < 1 && tl.need.has(tl.keys[k])) { c = Math.max(4, c + (slim % 2 ? -1 : 1) * Math.ceil(slim / 2) * (SLIM + 2) * (1 - f)); slim++; }
-    at.push({ x, w: f * lw, c, b: SLIM + (bw - SLIM) * f }); x += f * lw;
+    const f = tl.day ? 1 : tl.wt?.get(tl.keys[k]) ?? 0, L = { x, w: f * lw, c: x + f * lw / 2, b: SLIM + (bw - SLIM) * f };
+    if (f) slim = []; else if (tl.need.has(tl.keys[k])) { slim.push(L); slim.forEach((s, i) => s.c = Math.max(4, x + (i - (slim.length - 1) / 2) * Math.min(SLIM + 2, (lw - bw - SLIM) / slim.length))); }  // side by side in the gap
+    at.push(L); x += f * lw;
   }
   const range = Math.max(0, Math.ceil(x - (hi - lo) - 0.5)), sx = tl.sx = Math.max(0, Math.min(tl.sx, range)), left = k => k ? lo - sx : x0;
   return { W, x0, lw, lwAt, split, lo, hi, range, sx, lanesR, arrows: pad ? [split, hi] : [lanesR + 2, lanesR + 24], rx: lanesR + GUT, RW, strips: RG.strips, bw,
