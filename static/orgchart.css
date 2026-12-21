@@ -138,7 +138,7 @@
   .tl-row1 .kicker { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .tl-row2, #tlwrap { display: grid; grid-template-columns: var(--chatw) minmax(0, 1fr); column-gap: 20px; }
   .tl-row2 { margin-top: 5px; }
-  #tllanes { position: relative; height: 38px; min-width: 0; overflow: hidden; }
+  #tllanes { position: relative; height: 42px; min-width: 0; overflow: hidden; }
   #tlhs { height: 11px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; position: relative; }
   #tlhs[hidden] { display: none; }
   /* Normal: hangs under the header, so the header keeps its height when it comes and goes */
@@ -154,17 +154,15 @@
   #tllanes .rh b { display: block; font-size: 10px; line-height: 13px; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
   #tllanes .rh .ab { display: flex; gap: 1px; } #tllanes .rh .ab span { flex: none; text-align: center; font-size: 10px; line-height: 14px; }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
-  .lh { top: 0; height: 38px; gap: 4px; justify-content: center; padding: 0; }  /* the logo, and the role's name under it where it fits */
-  body:not(.tlday) .lh { flex-direction: column; gap: 3px; }
-  .lh:has(.ln) .tile { width: 20px; height: 20px; font-size: 11px; }
-  .lh .ln { font-size: 10px; line-height: 11px; color: var(--muted); white-space: nowrap; }
+  .lh { top: 15px; height: 27px; gap: 4px; justify-content: center; padding: 0; }
+  .lb { position: absolute; top: 0; height: 13px; font-size: 10px; line-height: 11px; text-align: center; color: var(--muted); white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-2); cursor: default; }  /* a role's name over its block of columns */
+  .lb b { color: var(--ink); font-weight: 600; }
   .lh.sel { background: color-mix(in srgb, var(--agent) 16%, transparent); box-shadow: inset 0 -2px 0 var(--agent); border-radius: 4px 4px 0 0; }  /* its chat is shown beside: a tint and an underline (working is the green ring) */
   .lh.dim, .sh.dim { opacity: .5; }
   .sh .tile { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
-  .lh .tile { width: 24px; height: 24px; font-size: 12px; border-radius: 6px; }
+  .lh .tile { width: 20px; height: 20px; font-size: 11px; border-radius: 5px; }
   .lh.done .tile { background: none !important; box-shadow: inset 0 0 0 1px var(--line-2); }  /* ended: an outline; the icon keeps its full colour, so it matches the bands */
-  .lh.working .tile { outline: 2px solid color-mix(in srgb, var(--work) 60%, transparent); outline-offset: 2px; }  /* room for it all round: never cut */
-  .lh.working:has(.ln) .tile { outline-offset: 0; }  /* the name leaves 2 px above the logo */
+  .lh.working .tile { outline: 2px solid color-mix(in srgb, var(--work) 60%, transparent); outline-offset: 0; }  /* room for it all round: never cut */
   .tile.sm { width: 16px; height: 16px; font-size: 9px; border-radius: 4px; }
   .tile .fa { font-style: normal; font-size: 1.15em; line-height: 1; -webkit-font-smoothing: antialiased; }
   .tile img { width: 80%; height: 80%; object-fit: contain; display: block; }
@@ -310,13 +308,12 @@
   #tlpop .evrow.fail .g { color: var(--bad); } #tlpop .bad { color: var(--bad); }
   #tlpop .mixrow { display: flex; align-items: center; gap: 7px; font-size: 12.5px; } #tlpop .mixrow i { width: 10px; height: 10px; border-radius: 3px; } #tlpop .mixrow span { flex: 1; } #tlpop .mixrow em { color: var(--muted); font-style: normal; width: 34px; text-align: right; }
   /* Overview lane headers: logo, a cap in the agent's colour, a bar of thinking / tools / idle, tokens */
-  body.tlday #tllanes { height: 64px; }
+  body.tlday #tllanes { height: 78px; }
   body.tlday .lh { height: 62px; flex-direction: column; justify-content: flex-start; gap: 2px; padding-top: 3px; }
   body.tlday .lh .cap { width: calc(100% - 4px); height: 3px; border-radius: 2px; background: var(--agent); flex: none; }
   body.tlday .lh .tb { display: flex; width: calc(100% - 4px); height: 5px; border-radius: 2px; overflow: hidden; flex: none; }
   body.tlday .lh .tk { font-size: 9px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   body.tlday .lh.lead { background: color-mix(in srgb, var(--agent) 14%, transparent); border-radius: 6px; }
-  body.tlday .lh .ld { font-size: 8px; font-weight: 700; letter-spacing: .05em; color: var(--lead-ink); }
   body.tlday #tlcols { cursor: zoom-in; }
   .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
   .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }

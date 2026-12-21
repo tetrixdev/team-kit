@@ -14,7 +14,7 @@ const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The 
 const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 62, MAXLW = 110, MAXLW2 = 180, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
-  early: false, hover: null, lanes: {}, nl: 1, vk: 1, vkNow: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
+  early: false, hover: null, lanes: {}, nl: 1, keys: [""], wt: null, need: new Set(), peak: 1, pk: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 const pad2 = n => String(n).padStart(2, "0");
 const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
 const dur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad2(Math.round(s % 60))}s` : `${Math.floor(s / 3600)}h ${pad2(Math.round(s % 3600 / 60))}m`;
@@ -189,24 +189,33 @@ function tAt(y) {
   return y >= y1 ? t1 + (y - y1) / (tl.S) : t0 + (y - y0) / Math.max(1e-9, y1 - y0) * (t1 - t0);
 }
 
-// ---- Lanes: the lead first, then helpers in start order; a lane is reused once its helper has ended ----
+// ---- Lanes: the lead first, then a block of lanes per role, in a fixed order; a lane is reused once its helper has ended, by the same role only ----
+const ROLE_ORDER = ["builder", "breaker", "critic", "challenger", "teacher", "reference", "speed", "flow-watcher"];  // other types after these, as they first appeared
 function buildLanes() {
-  const lanes = {}, ends = [Infinity];
-  lanes.lead = 0;
-  if (tl.day) {  // Overview: every agent of the day its own lane, side by side
-    let k = 1;
-    for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null && endOf(a) >= tl.d0).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) lanes[a.id] = k++;
-    tl.lanes = lanes; tl.nl = k; return;
+  const hs = tl.agents.filter(a => a.id !== "lead" && a.first != null && !(tl.day && endOf(a) < tl.d0)).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1));
+  const blocks = new Map(ROLE_ORDER.map(r => [r, []]));  // role: its lanes, each a list of helpers
+  for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null).sort((x, y) => x.first - y.first)) if (!blocks.has(short(a.type || "?"))) blocks.set(short(a.type || "?"), []);
+  const of = a => blocks.get(short(a.type || "?"));
+  if (tl.day) for (const a of hs) of(a).push([a]);  // Overview: every agent of the day its own lane
+  else {
+    // Over the whole session and in time, not only what is loaded: loading earlier hours moves no column.
+    // Between two helpers in a lane there is room for the second one's header card. A helper keeps the
+    // lane it was shown in; only one that ended and works again, its lane taken since, gets another.
+    const room = (HDR + 10) / tl.S, was = tl.laneWas || new Map(), now = tl.laneWas = new Map();
+    const free = (l, a) => !l || l.every(b => endOf(b) + room <= a.first || endOf(a) + room <= b.first);
+    const put = (a, i) => { const ls = of(a); while (ls.length <= i) ls.push([]); ls[i].push(a); now.set(a.id, { i, end: a.done ? endOf(a) : Infinity }); };
+    const kept = a => was.has(a.id) && endOf(a) <= was.get(a.id).end + 1;
+    for (const a of hs) if (kept(a)) put(a, was.get(a.id).i);
+    for (const a of hs) if (!kept(a)) { const ls = of(a), w = was.get(a.id)?.i; let i = w != null && free(ls[w], a) ? w : 0; while (!free(ls[i], a)) i++; put(a, i); }
   }
-  // Over the whole session and in time, not only what is loaded: loading earlier hours moves no column.
-  // Between two helpers in a lane there is room for the second one's header card.
-  const room = (HDR + 10) / tl.S;
-  for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) {
-    let k = ends.findIndex((e, i) => i > 0 && e + room <= a.first);
-    if (k < 0) { k = ends.length; ends.push(0); }
-    lanes[a.id] = k; ends[k] = endOf(a);
-  }
-  tl.lanes = lanes; tl.nl = ends.length;
+  const lanes = { lead: 0 }; tl.keys = [""]; tl.roles = ["lead"];
+  for (const [r, ls] of blocks) ls.forEach((l, i) => { for (const a of l) lanes[a.id] = tl.keys.length; tl.keys.push(r + ":" + i); tl.roles.push(r); });
+  tl.lanes = lanes; tl.nl = tl.keys.length;
+  if (tl.day) return;
+  // The most lanes ever in view at once: it sets how wide a lane is, the same all session.
+  const ev = [], see = innerHeight / tl.S;
+  for (const a of hs) ev.push([a.first, 1, lanes[a.id]], [endOf(a) + see, -1, lanes[a.id]]);
+  const on = new Map(); for (const [, d, k] of ev.sort((x, y) => x[0] - y[0])) { const n = (on.get(k) || 0) + d; n ? on.set(k, n) : on.delete(k); tl.peak = Math.max(tl.peak, on.size + 1); }
 }
 // ---- Resources on the right: a strip per type (CPU, memory, GPU, then what a service limits at
 // once), in it a heat column per machine: how much of its cap is in use, on one fixed scale. Only what
@@ -298,51 +307,71 @@ function resGeo(W) {
   });
   return { RW: x, strips };
 }
-// Lanes keep a readable width, the same all session (from the most helpers that ever ran at once).
-// When a helper in view does not fit, the helpers' lanes scroll sideways (scrollbar under the lane
-// headers, arrows, or Shift + wheel) while the lead's column stays on the left. How far they scroll
-// follows the farthest lane used in view (tl.vk, see viewLanes), not the busiest hour. In Normal the
-// arrows stand over the time gutter and the scrollbar hangs under the header, so neither moves a
-// column; Overview shows all lanes at once and has its arrows at the sides (lo..hi between them).
-const ARW = 20;
+// Lanes keep a readable width, the same all session (from the most that were ever in view at once).
+// In Normal only a lane with a helper in view takes room: tl.wt holds the open ones (key: 0..1, between
+// the two while they move), tl.need the ones that should be open (viewLanes). When the open ones do
+// not fit, they scroll sideways (scrollbar under the lane headers, arrows, or Shift + wheel) while the
+// lead's column stays on the left. In Normal the arrows stand over the time gutter and the scrollbar
+// hangs under the header, so neither moves a column; Overview shows all lanes at once and has its
+// arrows at the sides (lo..hi between them).
+const ARW = 20, SLIM = 6;
 function laneGeo() {
   const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0, maxLw = wideTo(MAXLW, MAXLW2);
-  let lw = tl.day ? Math.max(DMINLW, Math.min(maxLw, avail / tl.nl)) : Math.min(maxLw, avail / Math.min(tl.nl, Math.max(2, Math.floor(avail / MINLW))));  // Normal: whole lanes fill the width
+  const lwAt = n => Math.min(maxLw, avail / Math.min(n, Math.max(2, Math.floor(avail / MINLW))));  // Normal: whole lanes fill the width
+  let lw = tl.day ? Math.max(DMINLW, Math.min(maxLw, avail / tl.nl)) : lwAt(tl.pk);
   const pad = tl.day && tl.nl * lw - avail > 0.5 ? ARW : 0;
   if (pad) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
-  const split = x0 + lw, lo = split + pad, hi = lanesR - pad;
-  const rangeOf = k => Math.max(0, Math.ceil(k * lw - (hi - lo) - 0.5));  // sideways room needed to reach lane k
-  const range = rangeOf(tl.day ? tl.nl - 1 : tl.vk), sx = tl.sx = Math.max(0, Math.min(tl.sx, range));
-  return { W, x0, lw, split, lo, hi, range, rangeOf, sx, lanesR, arrows: pad ? [split, hi] : [lanesR + 2, lanesR + 24], rx: lanesR + GUT, RW, strips: RG.strips, bw: tl.day ? Math.max(3, Math.min(30, Math.round(lw * 0.62))) : Math.max(14, Math.min(46, lw - 22)), lx: k => k ? Math.round(lo + (k - 1) * lw - sx) : x0 };
+  const split = x0 + lw, lo = split + pad, hi = lanesR - pad, bw = tl.day ? Math.max(3, Math.min(30, Math.round(lw * 0.62))) : Math.max(14, Math.min(46, lw - 22));
+  // Per lane: its left edge, width, and its bar's middle and width. A lane in view that has to wait for
+  // its room (the person scrolls or hovers) shows its bar as a slim line between the columns.
+  const at = [{ x: 0, w: lw, c: lw / 2, b: bw }]; let x = 0, slim = 0;
+  for (let k = 1; k < tl.nl; k++) {
+    const f = tl.day ? 1 : tl.wt?.get(tl.keys[k]) ?? 0; let c = x + f * lw / 2;
+    if (f) slim = 0; if (f < 1 && tl.need.has(tl.keys[k])) { c = Math.max(4, c + (slim % 2 ? -1 : 1) * Math.ceil(slim / 2) * (SLIM + 2) * (1 - f)); slim++; }
+    at.push({ x, w: f * lw, c, b: SLIM + (bw - SLIM) * f }); x += f * lw;
+  }
+  const range = Math.max(0, Math.ceil(x - (hi - lo) - 0.5)), sx = tl.sx = Math.max(0, Math.min(tl.sx, range)), left = k => k ? lo - sx : x0;
+  return { W, x0, lw, lwAt, split, lo, hi, range, sx, lanesR, arrows: pad ? [split, hi] : [lanesR + 2, lanesR + 24], rx: lanesR + GUT, RW, strips: RG.strips, bw,
+    lx: k => Math.round(left(k) + at[k].x), lwk: k => at[k].w, bx: k => Math.round(left(k) + at[k].c - at[k].b / 2), bwk: k => Math.round(at[k].b) };
 }
-// The farthest lane with a bar or header card in view (or just outside it). More room comes at once;
-// less only when the page has stood still for a moment, so the arrows do not flicker at the edge of
-// a busy stretch, and lanes scrolled sideways glide back.
-let calmT = 0;
+// The lanes with a bar or header card in view (or just outside it) are open. A change that moves no
+// column shown (a lane at the right end, or one for another) comes at once. One that does waits until
+// the person neither scrolls nor hovers, and is then one short movement.
+let laneT = 0, laneMove = false;
 function viewLanes() {
-  if (tl.day) return;
-  const y0 = $("#tlcanvas").getBoundingClientRect().top - $("#tlcols").getBoundingClientRect().top - 60, y1 = refY() + 60;
-  let k = 1; for (const a of tl.agents) if (tl.lanes[a.id] > k && Y(endOf(a)) >= y0 && Y(a.first) - HDR <= y1) k = tl.lanes[a.id];
-  tl.vkNow = k;
-  if (k > tl.vk) { tl.vk = k; placeLanes(laneGeo()); } else if (k < tl.vk && !calmT) calmT = setTimeout(calmLanes, 250);
+  if (tl.day) { tl.wt = null; return; }
+  const y0 = $("#tlcanvas").getBoundingClientRect().top - $("#tlcols").getBoundingClientRect().top - 60, y1 = refY() + 60, need = tl.need = new Set();
+  for (const a of tl.agents) if (tl.lanes[a.id] && Y(endOf(a)) >= y0 && Y(a.first) - HDR <= y1) need.add(tl.keys[tl.lanes[a.id]]);
+  tl.peak = Math.max(tl.peak, need.size + 1);
+  if (!tl.wt) return laneSet();  // the first drawing, or back from the Overview
+  if (laneMove || (tl.pk === tl.peak && tl.wt.size === need.size && [...need].every(k => tl.wt.has(k)))) return;
+  const G = laneGeo(), open = tl.keys.filter(k => tl.wt.has(k)), next = tl.keys.filter(k => need.has(k));
+  if (Math.abs(G.lwAt(tl.peak) - G.lw) < 0.01 && open.every((k, i) => !need.has(k) || next[i] === k) && G.sx <= Math.max(0, next.length * G.lw - (G.hi - G.lo))) return laneSet();
+  laneT ||= setTimeout(laneGlide, 100);
 }
-function calmLanes() {
-  const done = () => { calmT = 0; if (!tl.day && tl.vkNow < tl.vk) { tl.vk = tl.vkNow; placeLanes(laneGeo()); paint(); } };
-  if (performance.now() - (tl.scrolled || 0) < 250) return void (calmT = setTimeout(calmLanes, 250));
-  if (tl.day || tl.sx <= laneGeo().rangeOf(tl.vkNow) || matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
-  const from = tl.sx, t0 = performance.now(); let last = from;
+function laneSet() { tl.wt = new Map([...tl.need].map(k => [k, 1])); tl.pk = tl.peak; placeLanes(laneGeo()); }
+for (const el of [$("#tlcols"), $("#tllanes")]) el.addEventListener("mousemove", () => tl.moused = performance.now(), { passive: true });
+function laneHeld() {  // a mouse left lying on a bar holds the columns for 10 s, not for ever
+  const now = performance.now(), still = now - (tl.moused ?? -1e9);
+  return (!tl.pinned && now - (tl.scrolled ?? -1e9) < 250) || now - (tl.sideways ?? -1e9) < 250 || still < 400 || (still < 10000 && !!((tl.hover && !tl.hover.chat) || $("#tllanes .lh:hover")));
+}
+function laneGlide() {
+  laneT = 0; if (tl.day || !tl.wt) return;
+  if (laneHeld()) return void (laneT = setTimeout(laneGlide, 100));
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { laneSet(); return paint(); }
+  const from = new Map(tl.wt), to = new Set(tl.need), pk0 = tl.pk, pk1 = tl.peak, t0 = performance.now(); laneMove = true;
   const step = now => {
-    const p = Math.max(0, Math.min(1, (now - t0) / 260)), to = tl.day ? 0 : laneGeo().rangeOf(tl.vkNow);
-    if (tl.day || to >= tl.sx || Math.abs(tl.sx - last) > 1) return done();  // back in range, or the person scrolls sideways
-    tl.sx = last = from + (to - from) * p * p * (3 - 2 * p);
-    placeLanes(laneGeo()); paint();
-    if (p < 1) calmT = requestAnimationFrame(step); else done();
+    if (tl.day || !tl.wt) return void (laneMove = false);
+    const p = Math.max(0, Math.min(1, (now - t0) / 260)), f = p * p * (3 - 2 * p);
+    tl.wt = new Map(); for (const k of new Set([...from.keys(), ...to])) { const a = from.get(k) || 0, v = a + ((to.has(k) ? 1 : 0) - a) * f; if (v) tl.wt.set(k, v); }
+    tl.pk = pk0 + (pk1 - pk0) * f; laneMove = p < 1;
+    placeLanes(laneGeo()); paint(); if (p < 1) requestAnimationFrame(step);
   };
-  calmT = requestAnimationFrame(step);
+  requestAnimationFrame(step);
 }
 function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
   for (const el of document.querySelectorAll("#tllabels .sh")) {
-    const k = +el.dataset.k, left = G.lx(k) + 1, w = G.lw - 6, cut = k ? Math.max(0, G.lo - left) : 0, rcut = k ? Math.max(0, left + w - G.hi) : 0;
+    const k = +el.dataset.k, left = G.lx(k) + 1, w = Math.max(0, G.lwk(k) - 6), cut = k ? Math.max(0, G.lo - left) : 0, rcut = k ? Math.max(0, left + w - G.hi) : 0;
     el.style.left = left + "px"; el.style.width = w + "px";
     el.style.clipPath = cut || rcut ? `inset(0 ${rcut}px 0 ${cut}px)` : ""; el.style.visibility = cut + rcut >= w - 24 ? "hidden" : "";  // a sliver of a card says nothing
   }
@@ -353,7 +382,7 @@ let snapT = 0;
 $("#tlhs").addEventListener("scroll", () => {  // settles on whole lanes once the sideways scrolling stops
   clearTimeout(snapT); snapT = setTimeout(() => { const G = laneGeo(), x = Math.min(G.range, Math.round(G.sx / G.lw) * G.lw); if (Math.abs(x - G.sx) > 1) $("#tlhs").scrollLeft = x; }, 180);
 });
-$("#tlhs").addEventListener("scroll", () => { if (Math.abs(tl.sx - $("#tlhs").scrollLeft) < 1) return; tl.sx = $("#tlhs").scrollLeft; tl.headKey = ""; placeLanes(laneGeo()); paint(); });
+$("#tlhs").addEventListener("scroll", () => { if (Math.abs(tl.sx - $("#tlhs").scrollLeft) < 1) return; tl.sx = $("#tlhs").scrollLeft; tl.sideways = performance.now(); tl.headKey = ""; placeLanes(laneGeo()); paint(); });
 for (const el of [$("#tlcols"), $("#tllanes")]) el.addEventListener("wheel", e => {
   const dx = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
   if (!dx || $("#tlhs").hidden) return;
@@ -646,14 +675,14 @@ function paint() {
   }
   g.globalAlpha = 1; g.setLineDash([]);
   // Messages between agents: arrows from the sender's bar to the receiver's, behind the bars.
-  const hm = tl.hover?.type === "msg" ? tl.hover.id : null, BW = G.bw, bx = k => G.lx(k) + Math.round((G.lw - BW) / 2);
+  const hm = tl.hover?.type === "msg" ? tl.hover.id : null, bx = G.bx, bw = G.bwk;
   tl.geo = [];
   for (const m of tl.msgs.values()) {
     const a = tl.lanes[m.from], b = tl.lanes[m.to]; if (a == null || b == null || a === b) continue;
     if (tl.day && !((m.kind === "start" || m.kind === "report") && (m.from === "lead" || m.to === "lead"))) continue;  // Overview: briefs and reports only
     const y = Math.round(Y(m.t)) + 0.5, right = b > a; if (!vis(y, y)) continue;
     const cx = (k, x) => k ? Math.max(G.lo, Math.min(G.hi - 2, x)) : x;  // a lane scrolled out of view: to the edge
-    const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
+    const x1 = cx(a, bx(a) + (right ? bw(a) : 0)), x2 = cx(b, bx(b) + (right ? 0 : bw(b))); if (Math.abs(x2 - x1) < 12) continue;
     tl.geo.push({ m, y, x1, x2, right, color: agentPx(m.from) });
   }
   // Overview: arrows faint, thin and headless; those of the hovered lane or arrow at full strength.
@@ -666,7 +695,7 @@ function paint() {
   for (const a of tl.day ? [] : tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;
     const y0 = Y(Math.max(a.first, tl.lo)), y1 = Y(endOf(a)); if (!vis(y0, y1)) continue;
-    const x = bx(k);
+    const x = bx(k), BW = bw(k);
     if (k && (x + G.lw < G.lo || x > G.hi)) continue;
     g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
     if (tl.day) {  // Overview: the lifetime as a hairline, idle as nothing; only the work shows
@@ -678,7 +707,7 @@ function paint() {
   }
   if (tl.hover?.type === "seg") {
     const a = tl.by[tl.hover.agent], s = a?.segs[tl.hover.index], k = tl.lanes[tl.hover.agent];
-    if (s) { g.strokeStyle = ink; g.lineWidth = 2; const s0 = Y(s[0]); g.strokeRect(bx(k) + 1, s0 + 1, BW - 2, Math.max(2, Y(s[1]) - s0 - 2)); }
+    if (s) { g.strokeStyle = ink; g.lineWidth = 2; const s0 = Y(s[0]); g.strokeRect(bx(k) + 1, s0 + 1, bw(k) - 2, Math.max(2, Y(s[1]) - s0 - 2)); }
   }
   // Arrow ends: a dot at the sender, a small arrowhead at the receiver.
   for (const t of tl.geo) {
@@ -691,7 +720,7 @@ function paint() {
   // An agent's row under the pointer in a resource strip's popup: its column stays, the others dim.
   const hb = tl.hover?.type === "res" && tl.lanes[tl.hover.agent] != null ? tl.by[tl.hover.agent] : null;
   if (hb) {
-    const k = tl.lanes[hb.id], xa = k ? Math.max(G.lo, G.lx(k)) : G.x0, xb = k ? Math.min(G.hi, G.lx(k) + G.lw) : G.split, ya = Y(Math.max(hb.first, tl.lo)) - 4, yb = Y(endOf(hb)) + 4;
+    const k = tl.lanes[hb.id], xa = k ? Math.max(G.lo, Math.min(G.lx(k), bx(k) - 2)) : G.x0, xb = k ? Math.min(G.hi, Math.max(G.lx(k) + G.lwk(k), bx(k) + bw(k) + 2)) : G.split, ya = Y(Math.max(hb.first, tl.lo)) - 4, yb = Y(endOf(hb)) + 4;
     g.globalAlpha = 0.45; g.fillStyle = bg; g.beginPath(); g.rect(G.x0, off, G.lanesR - G.x0, Hv); if (xb > xa) g.rect(xa, ya, xb - xa, yb - ya); g.fill("evenodd"); g.globalAlpha = 1;
   }
   chatLinks(g, G, off, bx(0));
@@ -746,16 +775,24 @@ function chatHover(i) {
 $("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); if (!el) return; const i = (tl.cels || []).findIndex(c => c.el === el); chatHover(i < 0 ? null : i); });
 $("#tlchat").addEventListener("mouseleave", () => chatHover(null));
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
-// The role's name under a column's icon, only where all of it fits ("" otherwise).
 const TEXTW = new Map();
 function textFits(s, px, w) {  // s at px pixels, with 2 px of air on each side
   const key = px + "|" + s;
   if (!TEXTW.has(key)) { const c = document.createElement("canvas").getContext("2d"); c.font = `${px}px ${getComputedStyle(document.body).fontFamily}`; TEXTW.set(key, c.measureText(s).width); }
   return TEXTW.get(key) + 4 <= w;
 }
-function laneName(a, w) {
-  const n = nameOf(a).replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
-  return textFits(n, 10, w) ? `<span class="ln">${esc(n)}</span>` : "";
+// Over a role's block of columns: its name, how many work now if more than one, and a thin line. The
+// name stays in the part of the block that is in view, and only where all of it fits.
+function blockHeads(G) {
+  let out = "";
+  for (let k = 0, e; k < tl.nl; k = e) {
+    for (e = k + 1; e < tl.nl && tl.roles[e] === tl.roles[k];) e++;
+    const l = k ? Math.max(G.lo, G.lx(k)) : G.x0, r = k ? Math.min(G.hi, G.lx(e - 1) + G.lwk(e - 1)) : G.split, w = r - l - 4; if (w < 8) continue;
+    const role = tl.roles[k], n = tl.agents.filter(a => a.status === "working" && a.id !== "lead" && short(a.type || "?") === role).length;
+    const name = role.replace(/-/g, " ").replace(/^./, c => c.toUpperCase()), num = n > 1 ? ` <b>${n}</b>` : "", text = textFits(name + (n > 1 ? "  " + n : ""), 10, w + 4) ? esc(name) + num : textFits(name, 10, w + 4) ? esc(name) : "";
+    out += `<div class="lb" style="left:${l + 2}px;width:${w}px" title="${esc(name + (k ? ` · ${n} working now` : ""))}">${text}</div>`;
+  }
+  return out;
 }
 function laneHeads(G, off, Hv) {
   const tRef = tAt(off + Hv), tTop = tAt(off), who = [];
@@ -765,17 +802,17 @@ function laneHeads(G, off, Hv) {
     const score = s <= tRef && e >= tRef ? 2 : e >= tTop && s <= tRef ? 1 : 0;
     if (score && (!cur || score > cur.score || (score === cur.score && s > cur.a.first))) who[k] = { a, score };
   }
-  const key = G.lw + "|" + G.sx + "|" + G.range + "|" + G.W + "|" + G.strips.map(st => st.g.label + st.w + st.cols.map(c => c.c.name + c.c.ab)).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
+  const key = tl.keys.map((_, k) => G.lx(k)).join() + tl.agents.filter(a => a.status === "working").map(a => a.type).join() + "|" + G.lw + "|" + G.sx + "|" + G.range + "|" + G.W + "|" + G.strips.map(st => st.g.label + st.w + st.cols.map(c => c.c.name + c.c.ab)).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
-    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: how much of the ${st.g.k ? "machine" : "limit"} is in use. ${st.g.cols.map(c => (c.ab ? c.ab + " = " : "") + c.name).join(", ")}. Hover the strip for the values.`)}"><b>${esc(st.g.k || st.g.label)}</b><span class="ab">${st.cols.map(c => `<span style="width:${c.w}px">${esc(c.c.ab)}</span>`).join("")}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
-    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: how much of the ${st.g.k ? "machine" : "limit"} is in use. ${st.g.cols.map(c => (c.ab ? c.ab + " = " : "") + c.name).join(", ")}. Hover the strip for the values.`)}"><b>${esc(st.g.k || st.g.label)}</b><span class="ab">${st.cols.map(c => `<span style="width:${c.w}px">${esc(c.c.ab)}</span>`).join("")}</span></div>`).join("") + blockHeads(G) + Array.from({ length: tl.nl }, (_, k) => {
+    const x = G.lx(k), lw = G.lwk(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4) || lw < G.lw / 2) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a, G.lw - cut - rcut) : { html: "", tip: "" };
-    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick to read its conversation.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
-      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}${a.id === "lead" && textFits("LEAD", 9, G.lw) ? `<span class="ld">LEAD</span>` : ""}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick to read its conversation.")}" style="left:${x}px;width:${lw}px;--agent:${ink}${clip}">
+      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: the arrows, clear of the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.arrows[0]}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -797,7 +834,8 @@ function hitTest(ev) {
   const st = G.strips.find(st => x >= G.rx + st.x - 4 && x <= G.rx + st.x + st.w + 4);
   if (st) return { type: "res", id: st.g.n, t0: tAt(Math.floor(y)), t: tAt(Math.floor(y) + 1), g: st.g, col: (st.cols.find(c => x < G.rx + c.x + c.w + 1) || st.cols[st.cols.length - 1]).c, left: r.left + G.rx };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
-  const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
+  const ks = tl.keys.map((_, k) => k), on = (k, l, w) => x >= l && x < l + w;
+  const k = x < G.split ? 0 : ks.find(k => k && tl.need.has(tl.keys[k]) && G.lwk(k) < 1 && on(k, G.bx(k) - 1, G.bwk(k) + 2)) ?? ks.find(k => k && on(k, G.lx(k), G.lwk(k))); if (k == null) return null;
   const t = tAt(y), slack = 2 / (tl.S);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
   if (tl.day) return strHit(a, t, slack);
