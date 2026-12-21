@@ -96,6 +96,8 @@ function paintStretches(g, G, off, Hv, vis, col, bx) {
   for (const a of tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;
     const x = bx(k), y0 = Y(Math.max(a.first, tl.d0)), y1 = Y(endOf(a)); if (!vis(y0, y1)) continue;
+    if (k && (G.lx(k) + G.lw < G.lo || G.lx(k) > G.hi)) continue;  // scrolled out of view
+    g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
     g.fillStyle = line; g.fillRect(x + Math.floor(BW / 2), y0, 1, Math.max(1, y1 - y0));  // its lifetime
     (tl.str[a.id] || []).forEach((st, i) => {
       const s0 = Y(st.t0), h = Math.max(2, Y(st.t1) - s0); if (!vis(s0, s0 + h)) return;
@@ -109,6 +111,7 @@ function paintStretches(g, G, off, Hv, vis, col, bx) {
     });
     g.fillStyle = red;  // failed calls: a small red mark at the lane's left edge
     for (const [t] of a.errs || []) { if (t < tl.d0) continue; const y = Y(t); if (vis(y, y)) g.fillRect(x - 3, y - 1.5, 3, 3); }
+    g.restore();
   }
 }
 // The heat strip: per 15 minutes, how many agents were busy on average (busy-seconds / 900), on an
@@ -149,12 +152,13 @@ function strPop(ev, h) {
   if (x + pw > innerWidth - 8) x = ev.clientX - pw - 16; if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
   pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
 }
-// Totals for a lane header: work split into thinking / tools / idle, and tokens.
-function dayTotals(a) {
+// Totals for a lane header: work split into thinking / tools / idle, and tokens (the count only where
+// it fits in w px; the hover always has it).
+function dayTotals(a, w) {
   const t = tl.tot?.[a.id]; if (!t) return { html: "", tip: "" };
   const all = Math.max(1, t.active + t.tools + t.idle), u = useOf(a.id)?.tokens;
   const tip = `Today: thinking ${dur(t.active)} · waiting on tools ${dur(t.tools)} · idle ${dur(t.idle)}${u ? ` · ${u.total.toLocaleString()} tokens (whole session)` : ""}`;
-  const html = `<span class="tb"><i style="flex:${t.active / all};background:var(--k-thinking)"></i><i style="flex:${t.tools / all};background:var(--k-run)"></i><i style="flex:${t.idle / all};background:var(--track)"></i></span>${u ? `<span class="tk">${kFmt(u.total)}</span>` : ""}`;
+  const html = `<span class="tb"><i style="flex:${t.active / all};background:var(--k-thinking)"></i><i style="flex:${t.tools / all};background:var(--k-run)"></i><i style="flex:${t.idle / all};background:var(--track)"></i></span>${u && textFits(kFmt(u.total), 9, w) ? `<span class="tk">${kFmt(u.total)}</span>` : ""}`;
   return { html, tip };
 }
 $("#tlchat").addEventListener("mousemove", e => {

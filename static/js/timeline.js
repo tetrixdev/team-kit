@@ -688,11 +688,15 @@ $("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".
 $("#tlchat").addEventListener("mouseleave", () => chatHover(null));
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
 // The role's name under a column's icon, only where all of it fits ("" otherwise).
-const NAMEW = new Map();
+const TEXTW = new Map();
+function textFits(s, px, w) {  // s at px pixels, with 2 px of air on each side
+  const key = px + "|" + s;
+  if (!TEXTW.has(key)) { const c = document.createElement("canvas").getContext("2d"); c.font = `${px}px ${getComputedStyle(document.body).fontFamily}`; TEXTW.set(key, c.measureText(s).width); }
+  return TEXTW.get(key) + 4 <= w;
+}
 function laneName(a, w) {
   const n = nameOf(a).replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
-  if (!NAMEW.has(n)) { const c = document.createElement("canvas").getContext("2d"); c.font = `10px ${getComputedStyle(document.body).fontFamily}`; NAMEW.set(n, c.measureText(n).width); }
-  return NAMEW.get(n) + 4 <= w ? `<span class="ln">${esc(n)}</span>` : "";
+  return textFits(n, 10, w) ? `<span class="ln">${esc(n)}</span>` : "";
 }
 function laneHeads(G, off, Hv) {
   const tRef = tAt(off + Hv), tTop = tAt(off), who = [];
@@ -710,7 +714,7 @@ function laneHeads(G, off, Hv) {
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
+    const T = tl.day ? dayTotals(a, G.lw - cut - rcut) : { html: "", tip: "" };
     return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick to read its conversation.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
       ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: the arrows, clear of the headers
