@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fast page screenshot over the DevTools protocol, waiting until the page is really drawn.
 // node tools/shot.mjs <url> <out.png> [--size 1270x1100] [--wait CSS] [--eval JS] [--expect JS] [--quiet 400] [--timeout 30] [--full] [--keep]
+// --wait CSS: wait until something matches it; after 8 s it stops and names the selector (exit 1).
 // --scheme dark|light: the prefers-color-scheme the page sees (default light).
 // --expect JS: evaluated after drawing; its value is printed, and a false/0/empty value exits 3.
 // --js FILE: a probe, evaluated in the page after it settled (an async IIFE may await); its value
@@ -180,10 +181,11 @@ async function take(b, tab, o) {
   await settle()
   if (o.eval) { tab.dirty = true; await b.send('Runtime.evaluate', { expression: o.eval, awaitPromise: true }, s); tab.lastNet = Date.now(); await settle() }
   if (o.wait) {
-    for (;;) {
+    for (const until = Date.now() + 8000; ; await sleep(50)) {
       const r = await b.send('Runtime.evaluate', { expression: `!!document.querySelector(${JSON.stringify(o.wait)})`, returnByValue: true }, s)
+      if (r.exceptionDetails) throw Object.assign(new Error(`--wait ${o.wait}: not a valid selector`), { final: true })
       if (r.result.value) break
-      await sleep(50)
+      if (Date.now() > until) throw Object.assign(new Error(`--wait ${o.wait}: nothing on the page matched it in 8 s`), { final: true })
     }
     await settle()
   }
@@ -295,8 +297,8 @@ async function daemon() {
     try {
       const left = until - Date.now()
       if (left < 500) throw new Error('no turn in time: too many shots at once')
-      try { return await attempt(o, o.js ? left : Math.min(10000, Math.max(3000, left / 2))) } catch (e) {
-        if (until - Date.now() < 1000) throw e
+      try { return await attempt(o, o.js || o.wait ? left : Math.min(10000, Math.max(3000, left / 2))) } catch (e) {
+        if (e.final || until - Date.now() < 1000) throw e  // final: a second try would say the same
         return await attempt(o, until - Date.now())
       }
     } finally { leave() }
@@ -354,7 +356,7 @@ if (opt.daemon) { await daemon() } else {
     const b = await browser().catch(e => die(e.message))
     const tab = await openTab(b, W, H)
     await navigate(b, tab, url)
-    r = await take(b, tab, o)
+    r = await take(b, tab, o).catch(async e => { await closeTab(b, tab); if (b.started) await b.send('Browser.close').catch(() => {}); die(e.message) })
     await closeTab(b, tab)
     if (b.started) { try { await b.send('Browser.close') } catch {} }
     b.ws.close()
