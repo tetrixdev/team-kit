@@ -139,8 +139,12 @@
   #tllanes { position: relative; height: 38px; min-width: 0; overflow: hidden; }
   #tlhs { height: 11px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; position: relative; }
   #tlhs[hidden] { display: none; }
+  /* Normal: hangs under the header, so the header keeps its height when it comes and goes */
+  .tl-row2 > div:last-child { position: relative; }
+  body:not(.tlday) #tlhs { position: absolute; top: 100%; left: 0; }
   #tlhs > div { height: 1px; }
   .lmore { position: absolute; top: 2px; width: 20px; height: 34px; padding: 0; font: 700 15px/1 system-ui, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  body:not(.tlday) .lmore { height: 21px; }  /* over "time" */
   .lmore:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   .lmore:disabled { opacity: .35; cursor: default; }
   #tllanes .gut { position: absolute; bottom: 2px; font-size: 10.5px; color: var(--muted); }
