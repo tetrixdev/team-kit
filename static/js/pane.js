@@ -1,0 +1,145 @@
+// The window beside the timeline: a page or a piece of HTML that Claude shows (the `pane` of /api/pane).
+// Wide: chat, timeline and window side by side. Without room for both (or at width 100) the window
+// stands in the timeline's place and the chat stays. Minimised it is a tab beside the zoom buttons.
+// Claude's actions carry a `rev`: each is applied once; in between, what the person does by hand wins.
+// Classic scripts that share one global scope, loaded in order by orgchart.html.
+const PANE_TL = 460, PANE_WIN = 360, PANE_DEF = 50;  // px the timeline and the window each need; the first width, in percent
+const pane = { cur: null, sid: null, rev: null, min: false, width: null, frame: null, shown: "", late: 0, was: "" };
+const paneBox = $("#pane"), paneDiv = $("#panediv"), paneTab = $("#panetab");
+// The person's own width, remembered per session (minimised or not is the server's to remember).
+const paneOwn = {
+  get() { try { const w = +localStorage.getItem("teamKitPane:" + sid); return w >= 20 && w <= 100 ? w : null; } catch { return null; } },
+  set(w) { try { localStorage.setItem("teamKitPane:" + sid, w); } catch {} },
+};
+function paneTell(action, width) {
+  return fetch("/api/pane", { method: "POST", headers: { "Content-Type": "application/json", "X-Team-Kit-Token": TOKEN }, body: JSON.stringify({ id: sid, action, width }) }).catch(() => {});
+}
+
+// ---- What the server says ----
+function paneLive(es) {  // called with every new live connection; the server sends the window's state at once
+  if (pane.sid !== sid) { paneTake(null); pane.sid = sid; }
+  const id = sid;
+  es.addEventListener("pane", e => { if (id === sid) try { paneTake(JSON.parse(e.data).pane); } catch (err) { console.error("pane", err); } });
+}
+function paneTake(p) {
+  if (!p || !p.key) { if (pane.cur) { pane.cur = null; pane.rev = null; paneFrame(null); paneLayout(); } return; }
+  if (pane.rev !== p.rev) { pane.rev = p.rev; pane.min = p.state === "minimised"; pane.width = p.width ?? paneOwn.get() ?? p.personWidth ?? PANE_DEF; }
+  pane.cur = p;
+  paneHead(p); paneFrame(p); paneLayout();
+}
+
+// ---- The frame ----
+// The same server under another loopback name counts too: it hands out this page, write token included.
+const isLoop = h => /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/i.test(h);
+function paneUrl(p) {
+  let u; try { u = new URL(p.url, location.href); } catch { return { why: "This is not a web address." }; }
+  if (!/^https?:$/.test(u.protocol)) return { why: "Only http and https pages can be shown here." };
+  const own = u.origin === location.origin || (isLoop(u.hostname) && isLoop(location.hostname) && u.port === location.port);
+  if (p.kind === "url" && own) return { why: "This is the org chart's own page; it is not shown inside itself.", href: u.href };
+  return { href: u.href, host: u.hostname };
+}
+function paneFrame(p) {
+  const want = p ? JSON.stringify([p.key, p.v, p.kind, p.url, !!p.blocked]) : "";
+  if (want === pane.shown) return;
+  pane.shown = want; clearTimeout(pane.late);
+  const body = $("#panebody"), old = pane.frame, at = p && paneUrl(p);
+  const why = p && (at.why || (p.blocked ? p.why || "Its own settings forbid it." : ""));
+  for (const f of body.querySelectorAll("iframe")) if (f !== old || !p || why) f.remove();
+  $("#panenote").hidden = !why;
+  if (!p || why) {
+    pane.frame = null; if (!why) return;
+    $("#panenotehead").textContent = at.why ? "This can't be shown here" : "This site refuses to be shown inside another page";
+    $("#panenotewhy").textContent = why[0].toUpperCase() + why.slice(1);
+    $("#panenoteopen").hidden = !at.href; if (at.href) $("#panenoteopen").href = at.href;
+    return;
+  }
+  const f = document.createElement("iframe");
+  const box = "allow-scripts allow-forms allow-popups allow-modals";
+  // Claude's own HTML comes from this server, so it never gets this origin; a web page keeps its own (its login works).
+  f.setAttribute("sandbox", p.kind === "url" ? box + " allow-same-origin allow-popups-to-escape-sandbox allow-downloads" : box);
+  f.title = p.title || "Shown by Claude"; f.dataset.key = p.key;
+  // The old content stays until the new one is there, so a reload doesn't flash.
+  const same = old && old.dataset.key === p.key;
+  const swap = () => { if (pane.frame !== f) return; clearTimeout(pane.late); f.classList.remove("wait"); for (const o of body.querySelectorAll("iframe")) if (o !== f) o.remove(); };
+  pane.frame = f;
+  if (same) { f.classList.add("wait"); f.onload = swap; pane.late = setTimeout(swap, 3000); } else if (old) old.remove();
+  f.src = at.href; body.append(f);
+}
+const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));
+function paneHead(p) {
+  const name = p.title || (p.kind === "url" ? p.url : "Shown by Claude"), at = paneUrl(p);
+  $("#panetitle").textContent = $("#panetitle").title = $("#panetabname").textContent = name;
+  paneTab.title = `Show the window again: ${name}`; paneBox.setAttribute("aria-label", `Window: ${name}`);
+  $("#paneaddr").hidden = p.kind !== "url"; $("#paneaddr").title = p.url || "";
+  const open = $("#paneopen"); if (at.href) open.href = at.href; else open.removeAttribute("href");
+  // A browser sends an app's login only to a page under the same host name: localhost and 127.0.0.1 are two.
+  const other = p.kind === "url" && !p.blocked && at.host && isLoop(at.host) && isLoop(location.hostname) && at.host !== location.hostname && /^(localhost|127\.0\.0\.1)$/.test(at.host);
+  $("#panehost").hidden = !other;
+  if (other) { const u = new URL(location.href); u.hostname = at.host; $("#panehostlink").href = u.href; $("#panehostlink").textContent = `Open the org chart as ${at.host}`; }
+}
+// chart_screenshot: a browser doesn't let a page draw what is in a frame, so the picture says so instead of a blank.
+function paneShot(g, s) {
+  const r = pane.frame?.getBoundingClientRect(); if (!r?.width) return;
+  const st = getComputedStyle(paneBox); g.save();
+  g.fillStyle = st.backgroundColor; g.fillRect(r.left * s, r.top * s, r.width * s, r.height * s);
+  g.fillStyle = st.color; g.font = `${14 * s}px sans-serif`; g.textAlign = "center";
+  g.fillText("The window shows its page here; a frame can't be drawn in this picture.", (r.left + r.width / 2) * s, (r.top + r.height / 2) * s, r.width * s * .95); g.restore();
+}
+function paneAddr() {  // the address, cut in the middle to what fits
+  const el = $("#paneaddr"), p = pane.cur; if (!p || el.hidden) return;
+  const s = String(p.url).replace(/^https?:\/\//, "").replace(/\/$/, "");
+  el.textContent = s; if (el.scrollWidth <= el.clientWidth || !el.clientWidth) return;
+  let k = Math.max(8, Math.floor(s.length * el.clientWidth / el.scrollWidth)); el.textContent = midCut(s, k);
+  while (k > 8 && el.scrollWidth > el.clientWidth) el.textContent = midCut(s, --k);
+}
+
+// ---- Layout ----
+const paneSpace = () => { const l = $("#tlcols").getBoundingClientRect().left, W = document.documentElement.clientWidth; return { W, S: W - l }; };
+function paneLayout() {
+  const r = document.documentElement, b = document.body, on = !!pane.cur && !pane.min, { S } = paneSpace();
+  const room = S >= PANE_TL + PANE_WIN + 180;  // side by side only where both are worth reading
+  const over = on && (!room || pane.width >= 100), side = on && !over;
+  const w = !on ? 0 : over ? S + 10 : Math.round(Math.max(PANE_WIN, Math.min(S - PANE_TL, S * pane.width / 100)));
+  r.style.setProperty("--panew", w + "px");
+  b.classList.toggle("pane-side", side); b.classList.toggle("pane-over", over);
+  paneBox.hidden = !on; paneTab.hidden = !(pane.cur && pane.min); paneDiv.hidden = !on || !room;
+  paneDiv.setAttribute("aria-valuenow", Math.round(over ? 100 : w / S * 100));
+  if (on) paneAddr();
+  // The timeline measures itself again and keeps the moment at its bottom line, as after a window resize.
+  const now = `${side}|${over}|${w}`, changed = now !== (pane.was || "false|false|0"); pane.was = now;
+  if (changed) { $("#tlpop").classList.remove("show", "seg", "pinned"); dispatchEvent(new Event("resize")); }
+}
+addEventListener("resize", paneLayout);
+new ResizeObserver(paneLayout).observe($("header"));
+
+// ---- By hand ----
+function paneMin(on) { if (!pane.cur) return; pane.min = on; paneLayout(); (on ? paneTab : $("#panemin")).focus(); paneTell(on ? "minimise" : "restore"); }
+function paneSet(w, done) {  // percent of the space beside the chat; a timeline squeezed too far gives way to the window
+  const { S } = paneSpace(), lo = Math.max(20, PANE_WIN / S * 100), hi = (S - PANE_TL) / S * 100;
+  pane.width = w > (hi + 100) / 2 ? 100 : Math.max(lo, Math.min(hi, w));
+  paneLayout(); if (done) { const p = Math.round(pane.width); paneOwn.set(p); paneTell("restore", p); }
+}
+$("#panemin").onclick = () => paneMin(true);
+paneTab.onclick = () => paneMin(false);
+$("#panereload").onclick = () => { pane.shown = ""; paneFrame(pane.cur); };
+$("#paneclose").onclick = () => { paneTell("close"); paneTake(null); };
+paneDiv.addEventListener("pointerdown", e => {
+  if (e.button) return;
+  e.preventDefault(); paneDiv.setPointerCapture(e.pointerId); document.body.classList.add("pane-drag");
+  const from = pane.width; let raf = 0, x = e.clientX, moved = false;
+  const at = () => { const { W, S } = paneSpace(); return (W - x) / S * 100; };
+  const move = ev => { x = ev.clientX; moved ||= Math.abs(x - e.clientX) > 2; if (moved && !raf) raf = requestAnimationFrame(() => { raf = 0; paneSet(at()); }); };
+  const end = ev => {
+    cancelAnimationFrame(raf); document.body.classList.remove("pane-drag");
+    for (const [n, f] of on) paneDiv.removeEventListener(n, f);
+    if (ev.type === "pointercancel") { pane.width = from; paneLayout(); } else if (moved) paneSet(at(), true);
+  };
+  const on = [["pointermove", move], ["pointerup", end], ["pointercancel", end]];
+  for (const [n, f] of on) paneDiv.addEventListener(n, f);
+});
+paneDiv.addEventListener("keydown", e => {
+  const now = +paneDiv.getAttribute("aria-valuenow"), { S } = paneSpace(), hi = (S - PANE_TL) / S * 100;
+  const w = { ArrowLeft: now >= hi - 1 ? 100 : now + 4, ArrowRight: now >= 100 ? hi : now - 4, Home: 20, End: 100 }[e.key];
+  if (w === undefined) return;
+  e.preventDefault(); paneSet(w, true);
+});

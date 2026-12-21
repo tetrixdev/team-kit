@@ -22,9 +22,10 @@ async function refresh() {
     const want = call.open ? "call" : "lead", asked = v && viewSeq !== null && v.seq !== viewSeq;
     // show_in_chart: an agent's conversation in the drawer beside the timeline; 'close' closes it.
     if (asked && v.agent === "setup") openSetup();
-    else if (asked) { openAgent = v.agent; $("#drawer").classList.toggle("open", !!openAgent); closeLabel(); if (openAgent) await loadConversation(openAgent, true); }
+    else if (asked && v.agent !== undefined) { openAgent = v.agent; $("#drawer").classList.toggle("open", !!openAgent); closeLabel(); if (openAgent) await loadConversation(openAgent, true); }
     else if (openAgent && $("#drawer").classList.contains("open")) loadConversation(openAgent, false);
     if (auto && !tl.msg && tl.src !== want) tlShow(want);  // the chat column follows the call, else the lead
+    if (asked && v.view && (v.view === "overview") !== tl.day) { if (tl.lo === null) tl.day = !tl.day; else setDay(!tl.day); }
     if (v) viewSeq = v.seq;
     closeLabel();
     if (snapSeq !== null && d.snap !== snapSeq && document.visibilityState === "visible") takeShot(d.snap, d.session.id);
@@ -42,6 +43,7 @@ function connect() {
   if (live) live.close();
   live = new EventSource(`/api/events?id=${encodeURIComponent(sid)}`);
   live.addEventListener("update", refresh);
+  paneLive(live);  // the window beside the timeline (pane.js)
   live.addEventListener("usage", e => { try { use = JSON.parse(e.data); useDrawn(); } catch {} });
   live.addEventListener("resources", e => { try { res = JSON.parse(e.data); drawResources(); } catch {} });
   // New server or page code: load the new page (the server restarts itself on a change).

@@ -64,6 +64,7 @@ async function takeShot(seq, session) {
     const g = out.getContext("2d");
     g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
     g.drawImage(drawn, 0, 0);
+    paneShot(g, s);
     // Second pass: each far-stuck sticky box drawn alone, put where the window shows it.
     for (const e of pins.late || []) {
       const r = e.getBoundingClientRect();

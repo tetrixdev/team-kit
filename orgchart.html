@@ -23,7 +23,7 @@
 <main>
 <section id="timeline" aria-label="Timeline">
   <div id="tlhead">
-    <div class="tl-row1"><span class="kicker" id="tlkick"></span><div class="wins" role="group" aria-label="Zoom" id="tlzoom"></div></div>
+    <div class="tl-row1"><span class="kicker" id="tlkick"></span><div class="wins" role="group" aria-label="Zoom" id="tlzoom"></div><button class="hbtn" type="button" id="panetab" hidden><i class="fi" aria-hidden="true">&#xf2d2;</i><span id="panetabname"></span></button></div>
     <div class="tl-row2"><div class="tl-chathead"><div class="txt"><b id="tlctitle"></b><span class="muted" id="tlcsub"></span></div><button class="hbtn quiet" type="button" id="tlprompt" aria-label="Instructions" hidden><span aria-hidden="true">ⓘ</span><span class="lbl">Instructions</span></button><button class="hbtn" type="button" id="tlback" hidden></button></div><div style="min-width:0"><div id="tllanes"></div><div id="tlhs" hidden title="More lanes: scroll sideways (or Shift + wheel over the columns)"><div></div></div></div></div>
   </div>
   <div id="tlwrap">
@@ -32,6 +32,16 @@
   </div>
   <div class="tl-detail" id="tldetail" aria-live="polite"></div>
 </section></main>
+<section id="pane" role="region" hidden>
+  <div class="ph"><b id="panetitle"></b><span class="muted" id="paneaddr"></span><span class="acts">
+    <button class="hbtn icon" type="button" id="panereload" title="Reload" aria-label="Reload"><i class="fi" aria-hidden="true">&#xf2f9;</i></button>
+    <a class="hbtn icon" id="paneopen" target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"><i class="fi" aria-hidden="true">&#xf08e;</i></a>
+    <button class="hbtn icon" type="button" id="panemin" title="Minimise: back to the agents' timeline" aria-label="Minimise"><i class="fi" aria-hidden="true">&#xf2d1;</i></button>
+    <button class="hbtn icon" type="button" id="paneclose" title="Close" aria-label="Close"><i class="fi" aria-hidden="true">&#xf00d;</i></button></span></div>
+  <div id="panehost" class="muted" hidden>Not logged in here? The browser keeps logins per host name. <a id="panehostlink"></a></div>
+  <div id="panebody"><div id="panenote" hidden><b id="panenotehead"></b><span class="muted" id="panenotewhy"></span><a class="hbtn" id="panenoteopen" target="_blank" rel="noopener">Open in a new tab</a></div></div>
+</section>
+<div id="panediv" role="separator" aria-orientation="vertical" aria-label="Width of the window" aria-valuemin="20" aria-valuemax="100" tabindex="0" title="Drag to resize (or the arrow keys)" hidden></div>
 <div id="tlpop" role="tooltip"></div>
 <div id="setup" role="dialog" aria-modal="true" aria-labelledby="setuptitle"><div class="sheet">
   <div class="head"><h2 id="setuptitle">Set up team-kit</h2><button class="btn" type="button" id="setupclose">Close</button></div>
@@ -85,6 +95,7 @@
 <script src="/static/js/setup.js"></script>
 <script src="/static/js/timeline.js"></script>
 <script src="/static/js/overview.js"></script>
+<script src="/static/js/pane.js"></script>
 <script src="/static/js/main.js"></script>
 </body>
 </html>

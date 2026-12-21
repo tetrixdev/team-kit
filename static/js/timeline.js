@@ -34,7 +34,7 @@ const endOf = a => a.done ? (a.last ?? a.first) : tl.end;
 
 function startTimeline() {
   document.body.classList.add("timeline"); document.documentElement.classList.add("tlv");
-  const p = new URLSearchParams(location.search); if (p.has("view")) { p.delete("view"); history.replaceState(null, "", "?" + p); }  // old links: there is only this view now
+  const p = new URLSearchParams(location.search); if (p.has("view")) { if (p.get("view") === "overview") { tl.day = true; p.set("zoom", "day"); } p.delete("view"); history.replaceState(null, "", "?" + p); }  // view=overview: a tab that show_in_chart opened
   loadTimeline(true);
 }
 $("#tlzoom").innerHTML = ZOOMS.map(([v, l, t]) => `<button type="button" data-zoom="${v}" title="${t}">${l}</button>`).join("");
