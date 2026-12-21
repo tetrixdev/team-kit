@@ -966,7 +966,7 @@ def meters_of(obj):
 
 def check_service(src):
     argv = ["ssh", *SSH_OPTS, src["ssh"], src["command"]] if src.get("ssh") else ["sh", "-c", src["command"]]
-    rc, out, err = run_cmd(argv, SERVICE_TIMEOUT)
+    rc, out, err = run_cmd(argv, SERVICE_TIMEOUT, cwd=src.get("cwd"))
     if rc != 0:
         raise RuntimeError(f"exit {rc}: " + (err.strip() or out.strip())[-300:])
     text = out.strip()
@@ -1139,9 +1139,17 @@ def res_sources(cwd):
         entries, _, err = read_res_file(d / RES_FILE)
         if err:
             errors.append(err)
+        counts = {}
+        for e in entries:
+            n = str(e.get("name") or e.get("ssh") or "").strip()[:60]
+            counts[n] = counts.get(n, 0) + 1
         for e in entries:
             name = str(e.get("name") or e.get("ssh") or "").strip()[:60]
             if not name:
+                continue
+            if counts[name] > 1:  # which one is meant is unclear: none is checked or approved
+                srcs[name] = {"name": name, "label": name, "kind": "service", "origin": scope, "file": str(d / RES_FILE),
+                              "blocked": f"{counts[name]} entries named {name!r} in {d / RES_FILE}: remove all but one"}
                 continue
             if e.get("disabled"):
                 srcs.pop(name, None)
@@ -1150,7 +1158,9 @@ def res_sources(cwd):
                  "addedBy": str(e.get("added_by") or "")[:60], "addedAt": str(e.get("added_at") or "")[:40],
                  "note": str(e.get("note") or "")[:200], "every": e.get("every")}
             if e.get("command"):
-                s.update(kind="service", command=str(e["command"]))
+                # A project's command runs in the project's root (the folder holding .claude/team-kit), so
+                # ./usage.sh is the same file from any subfolder; a personal one in the home folder.
+                s.update(kind="service", command=str(e["command"]), cwd=str(d.parent.parent if scope == "project" else HOME))
             elif name == "claude" or e.get("kind") == "claude":
                 s.update(kind="claude", name="claude", label=s["label"] if e.get("label") else "Claude usage")
             else:
@@ -1417,9 +1427,18 @@ def resources_edit(cwd, req):
         write_json(f, {**data, "sources": left})
         return {"ok": True, "path": str(f), "removed": name}
     if action == "approve":  # an entry already in the project file (say, from a teammate's commit), unchanged
-        e = next((x for x in entries if key(x) == name), None)
-        if e is None:
+        same = [x for x in entries if key(x) == name]
+        if not same:
             return {"ok": False, "error": f"no entry named {name!r} in {f}"}
+        if len(same) > 1:
+            return {"ok": False, "error": f"{len(same)} entries named {name!r} in {f}: remove all but one first"}
+        e = same[0]
+        # The call must name exactly what it approves, so the permission prompt shows it.
+        for k in ("command", "ssh"):
+            if str(req.get(k) or "").strip() != str(e.get(k) or "").strip():
+                return {"ok": False, "error": f"approve must name exactly what is in the file: {k} there is "
+                                              f"{json.dumps(e.get(k) or '')}, this call gave {json.dumps(req.get(k) or '')}. "
+                                              "Show the person the entry and call again with the same command and ssh."}
         if scope != "project" or not needs_approval(e):
             return {"ok": True, "path": str(f), "approved": name, "note": "needs no approval: it runs nothing and logs in nowhere, or it is in the personal file"}
         approve(str(d), e)
@@ -1723,6 +1742,14 @@ if __name__ == "__main__":
         args.remove("--detach")
     if "--port" in args:
         i = args.index("--port"); port = int(args[i + 1]); del args[i:i + 2]
+    import signal, atexit
+    atexit.register(kill_children)
+
+    def on_signal(sig, frame):  # checks run in their own process groups: end them with the server
+        kill_children()
+        os._exit(128 + sig)
+    for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", signal.SIGTERM)):
+        signal.signal(sig, on_signal)
     all_s = sessions()
     if not all_s:
         sys.exit("No Claude Code sessions found in ~/.claude/projects")

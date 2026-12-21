@@ -482,7 +482,7 @@ export const register: Register = (on) => {
         'or a list of those, or {"items": [...]}; with ssh it runs on that machine), or disabled: true to hide a ' +
         "built-in ('local' = this machine, 'claude' = Claude usage). Adding a name that exists replaces it. " +
         "approve: an ssh machine or command that is already in the project file (from a teammate, say) is not checked " +
-        'until it is approved once on this computer; approve it by name, only after the person agreed. Entries added here are approved.',
+        'until it is approved once on this computer; approve it with its name and exactly its command and/or ssh as in the file (so the person sees what they approve), only after the person agreed. Entries added here are approved.',
       inputSchema: {
         type: 'object',
         properties: {
