@@ -875,13 +875,77 @@ def kill_children():
         kill_group(pid)
 
 
-def stopping():
-    """What the server does on every way out: end its commands, keep the resource history."""
+def stopping(restart=False):
+    """What the server does on every way out: take the page off the tailnet (not for a restart,
+    which keeps it on), end its commands, keep the resource history."""
+    if not restart and REMOTE.get("on"):
+        try:
+            remote_off()
+        except Exception:
+            pass
     kill_children()
     try:
         hist_save(force=True)
     except Exception:
         pass
+
+
+# Remote mode: the page on the person's own tailnet through `tailscale serve` (never Funnel), on an
+# HTTPS port of its own (from REMOTE_PORTS) so no other serve entry is touched. Only requests that
+# tailscale serve forwards for the login that owns this machine get in; see H.host_ok.
+REMOTE = {"on": False, "dns": None, "owner": None, "https": None, "url": None}
+REMOTE_PORTS = range(8443, 8463)
+
+
+def tailscale(*args, timeout=15):
+    code, out, err = run_cmd(["tailscale", *args], timeout)
+    if code != 0:
+        msg = (err or out).strip()
+        if "denied" in msg.lower():
+            msg += " -- run once: sudo tailscale set --operator=$USER (lets your user change Tailscale's serve settings)"
+        raise RuntimeError(f"tailscale {' '.join(args)}: {msg[:400]}")
+    return out
+
+
+def serve_entries():
+    """{https port: proxy target} of this machine's tailscale serve settings, and the ports in use."""
+    st = json.loads(tailscale("serve", "status", "--json") or "{}") or {}
+    used = {int(p) for p in (st.get("TCP") or {})}
+    ours = {}
+    for hostport, web in (st.get("Web") or {}).items():
+        for path, h in ((web or {}).get("Handlers") or {}).items():
+            if path == "/" and isinstance(h, dict) and h.get("Proxy"):
+                ours[int(hostport.rsplit(":", 1)[-1])] = h["Proxy"].rstrip("/")
+    return ours, used
+
+
+def remote_on():
+    """Serves this page on the tailnet; the link, or raises with what went wrong."""
+    me = json.loads(tailscale("status", "--json") or "{}")
+    me_self = me.get("Self") or {}
+    dns = str(me_self.get("DNSName") or "").rstrip(".").lower()
+    owner = ((me.get("User") or {}).get(str(me_self.get("UserID"))) or {}).get("LoginName")
+    if not dns or not owner:
+        raise RuntimeError("Tailscale is not logged in here (no name or owner for this machine)")
+    target = f"http://127.0.0.1:{PORT}"
+    entries, used = serve_entries()
+    port = next((p for p, t in entries.items() if t == target), None)  # already served (a restart)
+    if port is None:
+        port = next((p for p in REMOTE_PORTS if p not in used), None)
+        if port is None:
+            raise RuntimeError(f"no free HTTPS port in {REMOTE_PORTS.start}-{REMOTE_PORTS.stop - 1} in tailscale serve")
+        tailscale("serve", "--bg", f"--https={port}", target, timeout=30)
+    REMOTE.update(on=True, dns=dns, owner=owner, https=port, url=f"https://{dns}:{port}/?id={DEFAULT}")
+    return REMOTE["url"]
+
+
+def remote_off():
+    """Removes only this server's serve entry (the one proxying to its own port)."""
+    REMOTE.update(on=False, url=None)
+    target = f"http://127.0.0.1:{PORT}"
+    for port, t in serve_entries()[0].items():
+        if t == target:
+            tailscale("serve", f"--https={port}", "off", timeout=30)
 
 
 def run_cmd(argv, timeout, stdin=None, cwd=None):
@@ -1796,10 +1860,18 @@ class H(BaseHTTPRequestHandler):
 
     def local_host(self):
         """Only requests addressed to this server by its local name: a page on another site that
-        points its own name at 127.0.0.1 (DNS rebinding) sends its own Host and is refused."""
+        points its own name at 127.0.0.1 (DNS rebinding) sends its own Host and is refused. In
+        remote mode also this machine's own tailnet name on our serve port, for the login that owns
+        this machine only (tailscale serve adds Tailscale-User-Login; the name comes from
+        `tailscale status`, never from the request)."""
         host = (self.headers.get("Host") or "").strip().lower()
         name, _, port = host.rpartition(":") if host.count(":") == 1 else (host, "", "")
-        return name in ("127.0.0.1", "localhost") and (not port or port == str(PORT))
+        if name in ("127.0.0.1", "localhost") and (not port or port == str(PORT)):
+            return True
+        if REMOTE["on"] and name == REMOTE["dns"] and port in (str(REMOTE["https"]), "" if REMOTE["https"] == 443 else "-") \
+                and self.client_address[0] == "127.0.0.1":
+            return (self.headers.get("Tailscale-User-Login") or "") == REMOTE["owner"]
+        return False
 
     def token_ok(self):
         return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
@@ -1956,6 +2028,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send({"ok": False, "error": "bad request"})
             answer = tweak_write(body.get("session") or DEFAULT, body)
             return self.send(answer, status=409 if answer.get("conflict") else 200)
+        if u.path == "/api/remote":  # the plugin's /team-chart remote [off]
+            if not self.token_ok():
+                return self.send_error(403)
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+                if body.get("on"):
+                    return self.send({"ok": True, "url": remote_on()})
+                remote_off()
+                return self.send({"ok": True, "url": None})
+            except Exception as err:
+                return self.send({"ok": False, "error": str(err)[:600]})
         if u.path == "/api/quit":  # the session ended: the plugin stops its server
             if not self.token_ok():
                 return self.send_error(403)
@@ -2004,6 +2087,9 @@ if __name__ == "__main__":
         args.remove("--detach")
     if "--port" in args:
         i = args.index("--port"); port = int(args[i + 1]); del args[i:i + 2]
+    remote = "--remote" in args  # a restart of a server that was on the tailnet stays on it
+    if remote:
+        args.remove("--remote")
     import signal, atexit
     atexit.register(stopping)
 
@@ -2067,8 +2153,15 @@ if __name__ == "__main__":
                 print(f"orgchart.py changed but does not compile ({err}); keeping the running version", flush=True)
                 continue
             srv.socket.close()
-            stopping()
-            os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)])
+            stopping(restart=True)
+            os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)] + (["--remote"] if REMOTE["on"] else []))
 
     threading.Thread(target=restart_on_change, daemon=True).start()
+    if remote:
+        def back_on():
+            try:
+                remote_on()
+            except Exception as err:
+                print(f"remote mode: {err}", flush=True)
+        threading.Thread(target=back_on, daemon=True).start()
     srv.serve_forever()

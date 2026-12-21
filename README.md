@@ -46,6 +46,12 @@ Any other agent type (built-in ones like `general-purpose` or `Explore`, or anot
 
 Assigning one is optional: an agent without one keeps its first letter. An unknown name or a style the icon does not have is listed at `/api/icons` (and the letter shows). An image is served only from that folder (no `..`, no links out of it) and as an image that cannot run scripts. Font Awesome comes with the plugin (`vendor/fontawesome/`, made from the official npm package by `tools/fa_vendor.py`), so the page asks no outside server; each of its three fonts loads only when a logo of that style is shown.
 
+## Seeing the page from another device
+
+`/team-chart remote` puts the org chart on your own [Tailscale](https://tailscale.com) network, so your phone or laptop can open it while you are away. It uses `tailscale serve` (never Funnel: nothing is on the internet) on an HTTPS port of its own (the first free one from 8443), and it never changes another serve entry. Only you get in: the page answers only requests that Tailscale forwards for the login that owns this machine, under this machine's own tailnet name; anyone else on your tailnet, or a shared device, gets "forbidden". Signed in as you, the page works as it does here, including saving your additions.
+
+`/team-chart remote off` takes it off again; it also goes off when the org chart stops (`/team-chart stop`, or the session ends). Tailscale must allow your user to change serve settings; if it says "Access denied", run once `sudo tailscale set --operator=$USER`.
+
 ## First time
 
 Run `/team-kit:setup`, or press **Setup** in the org chart page (`/team-chart`). The page's Setup panel explains the lead and the eight roles (each links to its full instructions), asks a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart), and shows the exact `lead.md` text and path it would write, for all your projects or only this project. It writes nothing until you press Save; an existing file is shown first, with the choice to add to its end, replace it, or leave it. The panel opens by itself on your first visit while `~/.claude/team-kit/` does not exist; until that folder exists, a new interactive session also shows a short "New to team-kit?" hint (in at most three sessions).

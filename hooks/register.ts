@@ -81,6 +81,25 @@ async function ensureChart($: Engine): Promise<string> {
   try { return await starting } finally { starting = undefined }
 }
 
+// Turns the page's tailnet link on or off (orgchart.py runs `tailscale serve` on a port of its own).
+async function remoteChart($: Engine, on: boolean): Promise<string> {
+  const url = on ? await ensureChart($) : chartUrl
+  const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
+  const origin = url ? new URL(url).origin : await findChart($, sid)
+  if (!origin) return on ? 'The org chart could not start (is python3 installed?).' : 'The org chart is not running.'
+  const w = await whoami($, origin)
+  if (!w?.token) return 'The org chart did not answer.'
+  const r = await $.http.fetch(`${origin}/api/remote`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token }, body: JSON.stringify({ on }), timeoutMs: 45000,
+  }).catch((err: unknown) => ({ ok: false, text: JSON.stringify({ error: String(err) }) }))
+  let a: { ok?: boolean; url?: string | null; error?: string } = {}
+  try { a = JSON.parse(r.text) } catch { /* left empty */ }
+  if (!a.ok) return `Remote mode: ${a.error ?? 'no answer'}`
+  return on
+    ? `Org chart on your tailnet (only your own devices, signed in as you): ${a.url}  (/team-chart remote off ends it; it also ends with the org chart)`
+    : 'The org chart is off your tailnet again.'
+}
+
 // Stops this session's page server; false when none runs.
 async function stopChart($: Engine): Promise<boolean> {
   const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
@@ -411,8 +430,8 @@ export const register: Register = (on) => {
     interactive = e.isInteractive
     await $.command.register({
       name: 'team-chart',
-      description: 'Open the team org chart for this session in your browser (team-chart stop ends it)',
-      argumentHint: '[stop]',
+      description: 'Open the team org chart for this session in your browser (stop ends it; remote shows it on your own Tailscale devices)',
+      argumentHint: '[stop | remote | remote off]',
       immediate: true,
     })
     await $.tool.register({
@@ -587,6 +606,9 @@ export const register: Register = (on) => {
   })
 
   on('command.run', { command: 'team-chart' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase().replace(/\s+/g, ' ')
+    if (arg === 'remote' || arg === 'remote on') return { text: await remoteChart($, true) }
+    if (arg === 'remote off') return { text: await remoteChart($, false) }
     if (e.args.trim() === 'stop') {
       return { text: (await stopChart($)) ? 'Org chart stopped.' : 'The org chart is not running.' }
     }
