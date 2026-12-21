@@ -36,7 +36,10 @@ serve)
     kill -0 "$pid" 2>/dev/null && die "the old server (pid $pid, $url) is still running but does not answer; stop it (kill $pid) and serve again"
   fi
   port=$((8820 + $(printf '%s' "$name" | cksum | cut -d' ' -f1) % 80))
-  free() { python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1",int(sys.argv[1])))' "$1" 2>/dev/null; }
+  # reuse this worktree's last port, so an open tab's link survives a restart
+  [ -f "$D/.wt-port" ] && read -r last < "$D/.wt-port" && [ "$last" -ge 8820 ] 2>/dev/null && [ "$last" -le 8899 ] && port=$last
+  # taken = something listens there; TIME_WAIT leftovers do not count (SO_REUSEADDR, as the server binds)
+  free() { python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1])))' "$1" 2>/dev/null; }
   for i in $(seq 80); do free $port && break; port=$((8820 + (port - 8819) % 80)); done
   log=$D/.wt-server.log
   ( cd "$D" && exec python3 -I orgchart.py "$sid" --port "$port" ) < /dev/null > "$log" 2>&1 &
@@ -45,6 +48,7 @@ serve)
   url=$(grep -o 'http://127.0.0.1:[0-9]*' "$log" | head -1)
   [ -n "$url" ] || die "server did not start: $(tail -3 "$log")"
   owner=$(ss -ltnp 2>/dev/null | grep "127.0.0.1:$port " | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
+  echo "${url##*:}" > "$D/.wt-port"
   echo "$url ${owner:-$pid} $sid" > "$D/.wt-server"   # the process that listens: that is the one rm stops
   for i in $(seq 30); do answers "$url" && break; sleep 0.1; done
   answers "$url" || die "the server on $url started but does not answer within 3 s: $(tail -3 "$log")"
