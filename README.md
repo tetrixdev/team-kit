@@ -30,6 +30,16 @@ More sources are one list, kept per starting folder: `<project>/.claude/team-kit
 
 You don't need to write the file by hand. The Flow watcher (or the lead) runs `resources_scan`. It finds machines through Tailscale, `~/.ssh/config`, `ssh user@host` in your shell history and the local network, and tests each with a password-free ssh login. Then it asks you which ones to add, and adds them with `resources_edit`. A session in your home folder has no project file; there it asks you before writing the personal one. Claude usage is kept for 5 minutes in `~/.cache/team-kit/usage/`, so a new page server does not run `/usage` again. The data is also at `/api/resources` on the page server.
 
+## Logos
+
+Each agent has a logo in the org chart: in the column headers of the Timeline (the name shows when you hover), on the cards and in the popups. The lead and the eight roles have their own (in `icons/`), drawn in the agent's colour. Any other agent type (built-in ones like `general-purpose` or `Explore`, or another plugin's agents) can get one in `icons.json`, in the same two folders as `resources.json` (`<project>/.claude/team-kit/` and `~/.claude/team-kit/`; the project's entry wins). It maps the agent type, with or without its plugin prefix, to an emoji or to an `.svg` or `.png` file in that same folder (at most 64 KB):
+
+```json
+{"general-purpose": "🧭", "Explore": "explore.svg", "other-plugin:reviewer": "reviewer.png"}
+```
+
+Assigning one is optional: an agent without one keeps its first letter. An image is served only from that folder (no `..`, no links out of it) and as an image that cannot run scripts. Problems with the file are listed at `/api/icons`.
+
 ## First time
 
 Run `/team-kit:setup`, or press **Setup** in the org chart page (`/team-chart`). The page's Setup panel explains the lead and the eight roles (each links to its full instructions), asks a few questions about how you like to work (how much the lead asks, how long updates are, whether helpers commit and push, language, opening the org chart), and shows the exact `lead.md` text and path it would write, for all your projects or only this project. It writes nothing until you press Save; an existing file is shown first, with the choice to add to its end, replace it, or leave it. The panel opens by itself on your first visit while `~/.claude/team-kit/` does not exist; until that folder exists, a new interactive session also shows a short "New to team-kit?" hint (in at most three sessions).

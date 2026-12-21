@@ -10,7 +10,7 @@ Serves on 127.0.0.1 only. Uses the Python standard library alone.
 import json, sys, os, time, re, glob, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urlencode
 
 HOME = Path.home()
 PROJECTS = Path(os.environ.get("TEAM_CHART_PROJECTS") or HOME / ".claude" / "projects")  # override: to look at a copied session
@@ -1138,6 +1138,77 @@ def res_dirs(cwd):
     return out
 
 
+ICON_FILE = "icons.json"  # agent type -> an emoji or an image file in the same folder (personal, then project)
+ICON_MAX = 64 * 1024
+ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
+
+
+def icon_entries(sid):
+    """{agent type: (scope, value)} from icons.json in the personal and project tweak folders
+    (project wins), and the problems found. A file is {"type": "emoji or file"} or {"icons": {...}}."""
+    out, errors = {}, []
+    for scope, d in res_dirs(session_cwd(sid)).items():
+        f = d / ICON_FILE
+        try:
+            raw = f.read_text(encoding="utf-8")[:ICON_MAX]
+        except FileNotFoundError:
+            continue
+        except OSError as err:
+            errors.append(f"{f}: {err.strerror}")
+            continue
+        try:
+            m = json.loads(raw) if raw.strip() else {}
+        except ValueError as err:
+            errors.append(f"{f}: not valid JSON ({err})")
+            continue
+        m = m.get("icons", m) if isinstance(m, dict) else None
+        if not isinstance(m, dict):
+            errors.append(f"{f}: expected {{\"agent-type\": \"emoji or file\"}}")
+            continue
+        for k, v in m.items():
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                out[k.strip()[:80]] = (scope, v.strip())
+    return out, errors
+
+
+def icon_file(sid, scope, value):
+    """The image file a logo names, only inside its own tweak folder, of a known kind and size; else None."""
+    d = res_dirs(session_cwd(sid)).get(scope)
+    if not d or "://" in value or Path(value).suffix.lower() not in ICON_TYPES:
+        return None
+    try:
+        base, f = d.resolve(), (d / value).resolve()
+        if base not in f.parents or not f.is_file() or f.stat().st_size > ICON_MAX:
+            return None
+    except (OSError, ValueError):
+        return None
+    return f
+
+
+def icons_view(sid):
+    """The logo of each agent type: the plugin's own roles (single-colour SVG drawn in the role's
+    colour), then what icons.json assigns (an emoji, or an image served by /api/icon)."""
+    out = {}
+    for f in sorted((HERE / "icons").glob("*.svg")):
+        try:
+            out["lead" if f.stem == "lead" else "team-kit:" + f.stem] = {"svg": f.read_text(encoding="utf-8")[:ICON_MAX]}
+        except OSError:
+            pass
+    ent, errors = icon_entries(sid)
+    for k, (scope, v) in ent.items():
+        if Path(v).suffix.lower() in ICON_TYPES:
+            f = icon_file(sid, scope, v)
+            if f:
+                out[k] = {"src": f"/api/icon?{urlencode({'id': sid, 'type': k, 'v': int(f.stat().st_mtime)})}"}
+            else:
+                errors.append(f"{ICON_FILE} ({scope}): {k}: {v!r} is not an .svg or .png file of at most {ICON_MAX // 1024} KB inside {res_dirs(session_cwd(sid))[scope]}")
+        elif len(v) <= 16:
+            out[k] = {"emoji": v}
+        else:
+            errors.append(f"{ICON_FILE} ({scope}): {k}: give an emoji or a .svg/.png file name")
+    return {"icons": out, "errors": errors}
+
+
 def res_sources(cwd):
     """Every source to check, in order: the built-ins, then personal, then project entries."""
     dirs = res_dirs(cwd)
@@ -1685,6 +1756,22 @@ class H(BaseHTTPRequestHandler):
             RES["wanted"] = time.time(); res_start()
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
             self.send(resources_view(q.get("hist") == "1", num("after"), num("before")))
+        elif u.path == "/api/icons":
+            self.send(icons_view(q.get("id") or DEFAULT))
+        elif u.path == "/api/icon":  # an image a person assigned in icons.json: looked up again here, never a path from the page
+            sid = q.get("id") or DEFAULT
+            ent = icon_entries(sid)[0].get(q.get("type") or "")
+            f = icon_file(sid, *ent) if ent else None
+            if not f:
+                return self.send_error(404)
+            body = f.read_bytes()[:ICON_MAX]
+            self.send_response(200)
+            self.send_header("Content-Type", ICON_TYPES[f.suffix.lower()])
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":

@@ -140,9 +140,15 @@
   #tllanes .rh .sc { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 1px; }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
   .lh { top: 0; height: 38px; padding-right: 4px; gap: 4px; }
-  .lh .tile, .sh .tile { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
-  .lh .nm { font-size: 11.5px; }
-  .lh.done .tile { opacity: .5; } .lh.working .tile { box-shadow: 0 0 0 2px color-mix(in srgb, var(--work) 55%, transparent); }
+  .sh .tile { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
+  .lh { justify-content: center; padding: 0; }  /* the logo only; the name is in the hover title */
+  .lh .tile { width: 24px; height: 24px; font-size: 12px; border-radius: 6px; }
+  .lh.done .tile { opacity: .5; }
+  .lh.working .tile { outline: 2px solid color-mix(in srgb, var(--work) 60%, transparent); outline-offset: 2px; }  /* room for it all round: never cut */
+  .tile.sm { width: 16px; height: 16px; font-size: 9px; border-radius: 4px; }
+  .tile svg { width: 72%; height: 72%; display: block; }
+  .tile img { width: 80%; height: 80%; object-fit: contain; display: block; }
+  .tile .em { font-size: 1.35em; line-height: 1; font-weight: 400; }
   .sh { gap: 4px; padding: 2px 4px; }
   .lh.none { opacity: .45; cursor: default; }
   .tile { width: 22px; height: 22px; border-radius: 6px; font-weight: 700; font-size: 11px; display: flex; align-items: center; justify-content: center; flex: none; }
@@ -325,6 +331,15 @@ const ago = t => { if (!t) return "–"; const s = Math.max(0, Date.now()/1000 -
   return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : `${(s/3600).toFixed(1)}h ago`; };
 const k = n => n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? Math.round(n/1e3)+"k" : String(n||0);
 const short = t => t.includes(":") ? t.split(":").pop() : t;
+// Logos: the plugin's roles have their own, icons.json can assign one to any agent type (an emoji
+// or an image); the rest keep a letter. Drawn in the agent's colour on a tinted tile.
+let ICONS = {};
+async function loadIcons() { try { ICONS = (await (await fetch(`/api/icons?id=${encodeURIComponent(sid)}`)).json()).icons || {}; } catch {} }
+function badge(type, letter, cls = "") {
+  const ink = inkOf(type), ic = ICONS[type] || ICONS[short(String(type))];
+  const inner = ic?.svg || (ic?.emoji ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));
+  return `<span class="tile ${cls}" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${inner}</span>`;
+}
 
 async function loadSessions() {
   const list = await (await fetch("/api/sessions")).json();
@@ -335,7 +350,7 @@ async function loadSessions() {
 
 function helperCard(h) {
   return `<div class="card ${h.status} ${openAgent === h.id ? "selected" : ""}" data-agent="${esc(h.id)}">
-    <div class="top"><i class="dot"></i><span class="name">${esc(h.description || short(h.type))}</span></div>
+    <div class="top"><i class="dot"></i>${badge(h.type, short(h.type).slice(0, 1).toUpperCase(), "sm")}<span class="name">${esc(h.description || short(h.type))}</span></div>
     <div class="step">${esc(h.lastStep || "")}</div>
     <div class="meta"><span>${esc(h.status)}</span><span>${ago(h.last)}</span><span>${h.steps} steps</span><span>${k(h.outTokens)} out</span></div>
   </div>`;
@@ -351,7 +366,7 @@ function render(d) {
   const used = d.roles.filter(r => byType[r.type]?.length), bench = d.roles.filter(r => !byType[r.type]?.length);
   $("#chart").innerHTML = `
     <div class="card lead ${leadStatus} ${openAgent === "lead" ? "selected" : ""}" data-agent="lead">
-      <div class="top"><i class="dot"></i><span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px">${esc(d.title || "")}</span></div>
+      <div class="top"><i class="dot"></i>${badge("lead", "L", "sm")}<span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px">${esc(d.title || "")}</span></div>
       <div class="desc">${esc(L.ask)}</div>
       <div class="step">${esc(L.lastStep || "")}</div>
       <div class="meta"><span>${ago(L.last)}</span><span>${L.steps} steps</span><span>${k(L.context)} context</span><span>${d.helpers.length} helpers</span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
@@ -576,7 +591,7 @@ $("#close").onclick = () => {
   if (mode === "timeline") { $("#drawer").classList.remove("open"); return; }
   auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData);
 };
-$("#sessions").onchange = e => { sid = e.target.value; const p = new URLSearchParams(location.search); p.set("id", sid); history.replaceState(null, "", "?" + p); tlReset(); openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
+$("#sessions").onchange = e => { sid = e.target.value; const p = new URLSearchParams(location.search); p.set("id", sid); history.replaceState(null, "", "?" + p); tlReset(); loadIcons().then(refresh); openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
 
 // ---- Role instructions in the drawer ----
 async function openPrompt(role) {
@@ -1054,7 +1069,7 @@ function layout() {
     const k = tl.lanes[a.id], ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const top = a.first == null ? -1 : Y(a.first) - HDR + 3, hide = k == null || top < 0;
     return `<div class="sh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" data-k="${k || 0}" style="${hide ? "display:none;" : ""}top:${top}px;height:${HDR - 7}px">
-      <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
+      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}
       <span class="txt"><span class="nm">${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("");
   placeLanes(G); $("#tledge").style.top = Math.max(8, tl.top - HDR - 28) + "px";
   drawChat();
@@ -1293,8 +1308,7 @@ function laneHeads(G, off, Hv) {
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     return `<div class="lh ${a.status}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
-      <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
-      <span class="txt"><span class="nm">${esc(nameOf(a))}</span></span></div>`; }).join("") + (() => {
+      ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -1359,7 +1373,7 @@ function resPop(ev, t, grp) {
 function showPop(ev, m) {
   const A = tl.by[m.from] || { id: m.from, type: "?" }, B = tl.by[m.to] || { id: m.to, type: "?" }, pop = $("#tlpop");
   const kind = m.kind === "start" ? '<span class="pill">started it</span>' : m.kind === "report" ? '<span class="pill">report</span>' : "";
-  pop.innerHTML = `<div class="ph"><i class="dot" style="background:${inkOf(A.type)}"></i>${esc(nameOf(A))} → ${esc(nameOf(B))} <span class="t">· ${clock(m.t, true)}</span> ${kind}</div>
+  pop.innerHTML = `<div class="ph">${badge(A.type, nameOf(A).slice(0, 1).toUpperCase(), "sm")}${esc(nameOf(A))} → ${badge(B.type, nameOf(B).slice(0, 1).toUpperCase(), "sm")}${esc(nameOf(B))} <span class="t">· ${clock(m.t, true)}</span> ${kind}</div>
     ${m.summary && m.kind !== "report" ? `<div class="sm">${esc(m.summary)}</div>` : ""}<div class="md">${md(m.text)}</div><div class="hint">Click to read all of it</div>`;
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
@@ -1397,6 +1411,7 @@ new ResizeObserver(() => { const t = $("#tlhead"); document.documentElement.styl
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", paint);
 
 loadSessions().then(async () => {
+  await loadIcons();
   setMode(mode); refresh(); connect(); loadResources();
   // The setup panel opens by itself when asked for (/team-kit:setup), or on a first visit while
   // there is no personal tweak folder yet.
