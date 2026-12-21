@@ -1,7 +1,18 @@
 // Start-up: runs last, once every other script is loaded.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
-loadSessions().then(async () => {
-  await loadIcons();
+// If the server restarted while this page loaded, a script may be missing: reload once per 10 s.
+const NEED = ["$", "loadSessions", "loadIcons", "startTimeline", "refresh", "connect", "loadResources", "loadUsage", "openSetup", "loadTweaks"];
+const missing = NEED.filter(n => typeof window[n] === "undefined" && (() => { try { return typeof eval(n) === "undefined"; } catch { return true; } })());
+async function startUp() {
+  for (let wait = 300; ; wait = Math.min(wait * 2, 5000)) {
+    try { await loadSessions(); await loadIcons(); return; } catch {}
+    await new Promise(r => setTimeout(r, wait));
+  }
+}
+if (missing.length) {
+  let last = 0; try { last = +sessionStorage.getItem("teamKitReloadAt") || 0; } catch {}
+  if (Date.now() - last > 10000) setTimeout(() => { try { sessionStorage.setItem("teamKitReloadAt", Date.now()); } catch {} location.reload(); }, 1000);
+} else startUp().then(async () => {
   startTimeline(); refresh(); connect(); loadResources(); loadUsage();
   // The setup panel opens by itself when asked for (/team-kit:setup), or on a first visit while
   // there is no personal tweak folder yet.
