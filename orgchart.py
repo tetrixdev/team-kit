@@ -1190,7 +1190,67 @@ def res_cwd():
 
 
 RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None, "hist": {}}
-HIST_MAX = 2880  # 24 h of checks every 30 s, kept in memory while the server runs
+HIST_DAYS = 3  # resource history for the timeline: kept in memory and in HIST_FILE, at most this long
+HIST_FILE = HOME / ".cache" / "team-kit" / "resources-history.json"
+HIST_SAVE = {"at": 0.0, "loaded": False}
+
+
+def hist_point(kind, data):
+    """One history point of a source: percent per series (machine: CPU, busiest GPU, memory, disk;
+    a service or Claude usage: each meter that has a limit)."""
+    pct = lambda u, l: round(100 * u / l, 1) if isinstance(u, (int, float)) and isinstance(l, (int, float)) and l > 0 else None
+    if kind == "machine":
+        out = {"CPU": data.get("cpu"), "GPU": max((g["util"] for g in data.get("gpus") or []), default=None),
+               "Mem": pct((data.get("mem") or {}).get("used"), (data.get("mem") or {}).get("total")),
+               "Disk": pct((data.get("disk") or {}).get("used"), (data.get("disk") or {}).get("total"))}
+    else:
+        out = {str(m.get("label") or "")[:40]: pct(m.get("used"), m.get("limit")) for m in data.get("meters") or []}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def hist_load():
+    """The saved history, once per server (several servers share the file; see hist_save)."""
+    if HIST_SAVE["loaded"]:
+        return
+    HIST_SAVE["loaded"] = True
+    try:
+        saved = json.loads(HIST_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    cut = time.time() - HIST_DAYS * 86400
+    for name, h in (saved if isinstance(saved, dict) else {}).items():
+        if isinstance(h, dict) and isinstance(h.get("points"), list):
+            pts = [p for p in h["points"] if isinstance(p, list) and len(p) == 2 and isinstance(p[0], (int, float)) and p[0] >= cut and isinstance(p[1], dict)]
+            mine = RES["hist"].setdefault(name, {"label": h.get("label") or name, "kind": h.get("kind") or "", "points": []})
+            have = {p[0] for p in mine["points"]}
+            mine["points"] = sorted(mine["points"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])
+
+
+def hist_save():
+    """Merge this server's history into the file (other servers may have written theirs), at most
+    every 5 minutes; points older than HIST_DAYS are dropped."""
+    if time.time() - HIST_SAVE["at"] < 300:
+        return
+    HIST_SAVE["at"] = time.time()
+    try:
+        saved = json.loads(HIST_FILE.read_text())
+        saved = saved if isinstance(saved, dict) else {}
+    except (OSError, ValueError):
+        saved = {}
+    cut = time.time() - HIST_DAYS * 86400
+    with RES["lock"]:
+        for name, h in RES["hist"].items():
+            old = saved.get(name) if isinstance(saved.get(name), dict) else {}
+            pts = {p[0]: p for p in old.get("points") or [] if isinstance(p, list) and len(p) == 2}
+            pts.update({p[0]: p for p in h["points"]})
+            saved[name] = {"label": h["label"], "kind": h["kind"], "points": sorted((p for t, p in pts.items() if isinstance(t, (int, float)) and t >= cut), key=lambda p: p[0])}
+        for name in list(saved):
+            if not saved[name].get("points"):
+                del saved[name]
+    try:
+        write_json(HIST_FILE, saved)
+    except OSError:
+        pass
 
 
 def res_publish(name, **kv):
@@ -1204,12 +1264,18 @@ def res_run(src):
     try:
         data = check_machine(src) if kind == "machine" else check_claude(src) if kind == "claude" else check_service(src)
         now = time.time()
-        if kind == "machine":  # a short history for the timeline's load lines: CPU and the busiest GPU
-            gpu = max((g["util"] for g in data.get("gpus") or []), default=None)
+        pt = hist_point(kind, data)
+        if pt:  # history for the timeline's resources column
             with RES["lock"]:
-                h = RES["hist"].setdefault(name, [])
-                h.append([round(now, 1), data.get("cpu"), gpu])
-                del h[:-HIST_MAX]
+                hist_load()
+                h = RES["hist"].setdefault(name, {"label": src["label"], "kind": kind, "points": []})
+                h["label"], h["kind"] = src["label"], kind
+                if not h["points"] or now - h["points"][-1][0] >= 5:
+                    h["points"].append([round(now, 1), pt])
+                cut = now - HIST_DAYS * 86400
+                while h["points"] and h["points"][0][0] < cut:
+                    h["points"].pop(0)
+            hist_save()
         at = data.get("at") if isinstance(data.get("at"), (int, float)) else now  # a cached answer keeps its own time
         res_publish(name, running=False, checked=now, answered=min(at, now), data=data, error=None)
     except Exception as err:  # a failing source shows its error and keeps its last answer
@@ -1261,10 +1327,17 @@ def res_start():
             RES["thread"].start()
 
 
-def resources_view(hist=False):
+def resources_view(hist=False, after=None, before=None):
     with RES["lock"]:
-        if hist:
-            return {"hist": {s["name"]: {"label": s["label"], "points": list(RES["hist"].get(s["name"], []))} for s in RES["sources"] if s["kind"] == "machine"}}
+        if hist:  # [after, before): the page asks only for the time it shows
+            hist_load()
+            lo, hi = after or 0, before or float("inf")
+            out = {}
+            for name, h in RES["hist"].items():
+                pts = [p for p in h["points"] if lo <= p[0] < hi]
+                if pts:
+                    out[name] = {"label": h["label"], "kind": h["kind"], "points": pts}
+            return {"hist": out}
         out = []
         for s in RES["sources"]:
             st = RES["state"].get(s["name"], {})
@@ -1583,7 +1656,8 @@ class H(BaseHTTPRequestHandler):
             self.send({"app": "team-kit-orgchart", "session": DEFAULT, "pid": os.getpid(), "token": TOKEN if self.headers.get("X-Team-Kit-Plugin") == "1" else None})
         elif u.path == "/api/resources":
             RES["wanted"] = time.time(); res_start()
-            self.send(resources_view(q.get("hist") == "1"))
+            num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
+            self.send(resources_view(q.get("hist") == "1", num("after"), num("before")))
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":

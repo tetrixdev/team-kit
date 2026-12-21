@@ -124,7 +124,8 @@
   #tlhead { position: sticky; top: var(--hh, 57px); z-index: 12; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 0 4px; }
   .tl-row1 { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--muted); }
   .tl-row1 .kicker { letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .tl-row2, #tlwrap { display: grid; grid-template-columns: minmax(0, 1fr) var(--chatw); column-gap: 20px; }
+  .tl-row2, #tlwrap { display: grid; grid-template-columns: var(--chatw) minmax(0, 1fr); column-gap: 20px; }
+  .tl-stick canvas { margin-left: -20px; }  /* reaches back across the gap to the chat, for its lines */
   .tl-row2 { margin-top: 5px; }
   #tllanes { position: relative; height: 38px; min-width: 0; overflow: hidden; }
   #tlhs { height: 11px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; position: relative; }
@@ -133,7 +134,10 @@
   .lmore { position: absolute; top: 2px; width: 20px; height: 34px; padding: 0; font: 700 15px/1 system-ui, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
   .lmore:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   .lmore:disabled { opacity: .35; cursor: default; }
-  #tllanes .gut { position: absolute; left: 0; bottom: 2px; font-size: 10.5px; color: var(--muted); }
+  #tllanes .gut { position: absolute; bottom: 2px; font-size: 10.5px; color: var(--muted); }
+  #tllanes .rh { position: absolute; top: 2px; height: 34px; font-size: 10.5px; color: var(--muted); cursor: help; }
+  #tllanes .rh b { display: block; font-size: 11px; color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tllanes .rh .sc { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 1px; }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
   .lh { top: 0; height: 38px; padding-right: 6px; }
   .lh.none { opacity: .45; cursor: default; }
@@ -257,11 +261,11 @@
 <section id="timeline" aria-label="Timeline">
   <div id="tlhead">
     <div class="tl-row1"><span class="kicker" id="tlkick"></span><div class="wins" role="group" aria-label="Zoom" id="tlzoom"></div></div>
-    <div class="tl-row2"><div style="min-width:0"><div id="tllanes"></div><div id="tlhs" hidden title="More lanes: scroll sideways (or Shift + wheel over the columns)"><div></div></div></div><div class="tl-chathead"><div class="txt"><b id="tlctitle"></b><span class="muted" id="tlcsub"></span></div><button class="hbtn" type="button" id="tlback" hidden></button></div></div>
+    <div class="tl-row2"><div class="tl-chathead"><div class="txt"><b id="tlctitle"></b><span class="muted" id="tlcsub"></span></div><button class="hbtn" type="button" id="tlback" hidden></button></div><div style="min-width:0"><div id="tllanes"></div><div id="tlhs" hidden title="More lanes: scroll sideways (or Shift + wheel over the columns)"><div></div></div></div></div>
   </div>
   <div id="tlwrap">
-    <div id="tlcols"><div class="tl-stick"><canvas id="tlcanvas" aria-label="Timeline: one column per agent, time runs down; hover for details"></canvas></div><div class="tl-edge" id="tledge"></div><div id="tllabels"></div></div>
     <div id="tlchat"><div id="tlchatin"></div></div>
+    <div id="tlcols"><div class="tl-stick"><canvas id="tlcanvas" aria-label="Timeline: one column per agent, time runs down; hover for details"></canvas></div><div class="tl-edge" id="tledge"></div><div id="tllabels"></div></div>
   </div>
   <div class="tl-detail" id="tldetail" aria-live="polite"></div>
 </section></main>
@@ -812,7 +816,7 @@ const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", 
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [[50, "Compact"], [100, "Normal"], [200, "Roomy"]];  // px per minute
-const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, LOADW = 30, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: +(params.get("zoom") || 100), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
@@ -842,7 +846,7 @@ $("#tlzoom").onclick = e => {
   tl.ppm = +b.dataset.zoom; const p = new URLSearchParams(location.search); p.set("zoom", tl.ppm); history.replaceState(null, "", "?" + p);
   layout(); if (!tl.pinned) scrollToY(Y(tRef));
 };
-function tlReset() { Object.assign(tl, { lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, hover: null, early: false }); }
+function tlReset() { Object.assign(tl, { res: null, resT: 0, resl: [], lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, hover: null, early: false }); }
 
 // ---- Data: windows of the run, merged; earlier windows load when the person scrolls up ----
 const api = (path, q) => fetch(`/api/${path}?id=${encodeURIComponent(sid)}&${q}`).then(r => r.json());
@@ -883,7 +887,7 @@ async function loadTimeline(force) {
       const srcs = convSrcs(), cs = await Promise.all(srcs.map(s => convQ(s, tl.conv[s] ? from : tl.lo)));
       srcs.forEach((s, i) => { const old = tl.conv[s]; tl.conv[s] = old ? old.filter(it => it.t < from).concat(cs[i].items || []) : (cs[i].items || []); });
     }
-    try { tl.load = (await (await fetch("/api/resources?hist=1")).json()).hist; } catch { tl.load = null; }
+    await loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
     layout();
   } catch (e) { if (e !== 0) $("#tldetail").innerHTML = `<div class="muted">Can't reach the org chart server.</div>`; }
   tl.busy = false;
@@ -902,6 +906,7 @@ async function loadEarlier() {
     for (const m of d.messages) if (m.t < lo) tl.msgs.set(m.id, m);
     takeAgents(d); mergeSegs(d, null); tl.lo = d.start; tl.prev = d.prev;
     srcs.forEach((s, i) => tl.conv[s] = (cs[i].items || []).concat(tl.conv[s] || []));
+    await loadRes(d.start - 120, lo - 120);
     layout(); scrollToY(Y(tRef));  // the scroll position stays on the same moment
   } catch {}
   tl.early = false; edgeText();
@@ -955,25 +960,57 @@ function buildLanes() {
   }
   tl.lanes = lanes; tl.nl = ends.length;
 }
-const loadW = () => tl.load && Object.values(tl.load).some(m => m.points.some(p => p[0] >= tl.lo && p[0] <= tl.end)) ? LOADW : 0;
+// ---- Resources on the right: a strip per source, each machine's CPU, GPU, memory and disk or each
+// usage meter as a line on a 0-100 % scale (history kept by the server, also over restarts) ----
+const RES_INK = { CPU: "#4c8dff", GPU: "#9a7bff", Mem: "#2aa5b0", Disk: "#8a8780" }, RES_MORE = ["#d98a2b", "#e0646c", "#3fa66f", "#d46aa6", "#b59a2f"];
+async function loadRes(after, before) {
+  try {
+    const h = (await (await fetch(`/api/resources?hist=1&after=${Math.max(0, after)}${before ? "&before=" + before : ""}`)).json()).hist || {};
+    tl.res ||= {};
+    for (const [n, v] of Object.entries(h)) {
+      const m = tl.res[n] ||= { label: v.label, kind: v.kind, points: [] }; m.label = v.label;
+      const have = new Set(m.points.map(p => p[0])); m.points = m.points.concat(v.points.filter(p => !have.has(p[0]))).sort((a, b) => a[0] - b[0]);
+      tl.resT = Math.max(tl.resT || 0, m.points[m.points.length - 1]?.[0] || 0);
+    }
+  } catch {}
+  resLines();
+}
+// Grouped like the Resources cards: one strip per source (a machine, Claude usage, each service),
+// one line per series in it; a new source gets its own strip by itself.
+function resLines() {
+  const out = [];
+  for (const [n, m] of Object.entries(tl.res || {})) {
+    const pts = m.points.filter(p => p[0] >= tl.lo - 120), keys = [...new Set(pts.flatMap(p => Object.keys(p[1])))];
+    if (!keys.length) continue;
+    let oi = 0;
+    out.push({ n, label: m.label, lines: keys.map(k => ({ k, pts, name: k, ink: m.kind === "machine" && RES_INK[k] || RES_MORE[oi++ % RES_MORE.length] })) });
+  }
+  tl.resg = out; tl.resl = out.flatMap(g => g.lines);
+}
+const RES_SW = 64, RES_MIN = 22, RES_GAP = 6;
+function resGeo(W) {  // strips' x (from the resources column's left) and widths; narrower when the columns are
+  const gs = tl.resg || []; if (!gs.length) return { RW: 0, strips: [] };
+  const want = W < 520 ? 26 : RES_SW, cap = Math.max(RES_MIN, (W * 0.3 - RES_GAP * gs.length) / gs.length), w = Math.max(RES_MIN, Math.min(want, cap));
+  return { RW: gs.length * (w + RES_GAP), strips: gs.map((g, i) => ({ g, x: i * (w + RES_GAP), w })) };
+}
 // Lanes keep a readable width; when they do not all fit, the helpers' lanes scroll sideways
 // (scrollbar under the lane headers, or Shift + wheel) while the lead's column stays on the left.
 // When they scroll, a narrow arrow strip at each side of the helpers' lanes (lo..hi) leaves every
 // header readable.
 const ARW = 20;
 function laneGeo() {
-  const W = $("#tlcols").clientWidth || 800, x0 = GUT + loadW(), avail = W - x0;
+  const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0;
   let lw = Math.max(Math.min(260, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
   if (over) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
-  const pad = over ? ARW : 0, split = x0 + lw, lo = split + pad, hi = W - pad;
+  const pad = over ? ARW : 0, split = x0 + lw, lo = split + pad, hi = lanesR - pad;
   const range = over ? Math.ceil((tl.nl - 1) * lw - (hi - lo)) : 0, sx = tl.sx = Math.max(0, Math.min(tl.sx, range));
-  return { W, x0, lw, split, lo, hi, range, sx, bw: Math.max(14, Math.min(56, lw - 34)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
+  return { W, x0, lw, split, lo, hi, range, sx, lanesR, rx: lanesR + GUT, RW, strips: RG.strips, bw: Math.max(14, Math.min(56, lw - 34)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
 }
 function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
   for (const el of document.querySelectorAll("#tllabels .sh")) {
     const k = +el.dataset.k, left = G.lx(k) + 1, w = G.lw - 6, cut = k ? Math.max(0, G.lo - left) : 0, rcut = k ? Math.max(0, left + w - G.hi) : 0;
     el.style.left = left + "px"; el.style.width = w + "px";
-    el.style.clipPath = cut || rcut ? `inset(0 ${rcut}px 0 ${cut}px)` : ""; el.style.visibility = cut + rcut >= w ? "hidden" : "";
+    el.style.clipPath = cut || rcut ? `inset(0 ${rcut}px 0 ${cut}px)` : ""; el.style.visibility = cut + rcut >= w - 24 ? "hidden" : "";  // a sliver of a card says nothing
   }
   const hs = $("#tlhs"); hs.hidden = !G.range;
   if (G.range) { hs.style.marginLeft = G.lo + "px"; hs.style.width = (G.hi - G.lo) + "px"; hs.firstElementChild.style.width = (G.hi - G.lo + G.range) + "px"; if (Math.abs(hs.scrollLeft - G.sx) > 1) hs.scrollLeft = G.sx; }
@@ -1101,43 +1138,48 @@ function paint() {
   const CW = G.W + GAP;  // reaches across the gap to the chat, for the lines from the messages
   if (cv.width !== Math.round(CW * dpr) || cv.height !== Math.round(Hv * dpr)) { cv.width = Math.round(CW * dpr); cv.height = Math.round(Hv * dpr); cv.style.width = CW + "px"; cv.style.height = Hv + "px"; }
   const off = cv.getBoundingClientRect().top - cols.getBoundingClientRect().top;  // column y at the canvas top
-  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, -off * dpr); g.clearRect(0, off, CW, Hv);
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, GAP * dpr, -off * dpr); g.clearRect(-GAP, off, CW, Hv);
   const vis = (a, b) => b >= off - 2 && a <= off + Hv + 2;
   const col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
   const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
   const tTop = tAt(off), tBot = tAt(off + Hv);
   // Clock in the gutter: about one label per 70 px.
   const S = tl.ppm / 60, step = 60 * ([1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
-  g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "right"; g.textBaseline = "middle";
+  g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left"; g.textBaseline = "middle";
   for (let t = Math.ceil(Math.max(tTop, tl.lo) / step) * step; t <= tBot; t += step) {
     if (tl.folds.some(([a, b]) => t > a && t < b)) continue;
     const y = Math.round(Y(t)) + 0.5;
-    g.fillStyle = muted; g.fillText(clock(t), GUT - 8, y);
-    g.strokeStyle = line; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); g.moveTo(GUT - 4, y); g.lineTo(G.W, y); g.stroke(); g.globalAlpha = 1;
+    g.fillStyle = muted; g.fillText(clock(t), G.lanesR + 6, y);
+    g.strokeStyle = line; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR + 2, y); g.stroke(); g.globalAlpha = 1;
   }
   // Folded empty stretches.
   g.textAlign = "center";
   for (const [a, b] of tl.folds) {
     const y0 = Y(a), y1 = Y(b); if (!vis(y0, y1)) continue;
-    g.fillStyle = bg; g.fillRect(0, y0, G.W, y1 - y0);
-    g.strokeStyle = line; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(0, y0 + 0.5); g.lineTo(G.W, y0 + 0.5); g.moveTo(0, y1 - 0.5); g.lineTo(G.W, y1 - 0.5); g.stroke(); g.setLineDash([]);
-    g.fillStyle = muted; g.font = "11.5px system-ui, sans-serif"; g.fillText(`· ${durWords(b - a + 60)} nothing happening ·`, G.x0 + (G.W - G.x0) / 2, (y0 + y1) / 2);
+    g.fillStyle = bg; g.fillRect(-GAP, y0, G.W + GAP, y1 - y0);
+    g.strokeStyle = line; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(-GAP, y0 + 0.5); g.lineTo(G.W, y0 + 0.5); g.moveTo(-GAP, y1 - 0.5); g.lineTo(G.W, y1 - 0.5); g.stroke(); g.setLineDash([]);
+    g.fillStyle = muted; g.font = "11.5px system-ui, sans-serif"; g.fillText(`· ${durWords(b - a + 60)} nothing happening ·`, G.x0 + (G.lanesR - G.x0) / 2, (y0 + y1) / 2);
   }
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left";
-  // Machine load in a narrow strip: CPU solid, busiest GPU dashed, 0-100 % across.
-  const L = tl.load || {}, LW = loadW();
-  if (LW) {
-    g.fillStyle = track; g.fillRect(GUT, off, LW - 4, Hv);
-    Object.values(L).forEach((m, i) => { for (const [k, dash] of [[1, []], [2, [3, 3]]]) {
-      g.strokeStyle = LOAD_INKS[i % LOAD_INKS.length]; g.lineWidth = 1.2; g.setLineDash(dash); g.beginPath(); let on = false;
-      for (let j = 0; j < m.points.length; j++) {
-        const p = m.points[j], gap = j && p[0] - m.points[j - 1][0] > 120, y = Y(p[0]);
-        if (p[k] == null || gap || p[0] < tl.lo) on = false;
-        if (p[k] == null || p[0] < tl.lo || y < off - 50 || y > off + Hv + 50) continue;
-        const x = GUT + 1 + p[k] / 100 * (LW - 6); on ? g.lineTo(x, y) : g.moveTo(x, y); on = true;
+  // Resources: a strip per source, its lines on a 0-100 % scale; faint marks at 0, 50 and 100 %.
+  const t0 = tAt(off - 60), t1 = tAt(off + Hv + 60);
+  for (const st of G.strips) {
+    const rx = G.rx + st.x, rw = st.w, X = v => rx + Math.max(0, Math.min(100, v)) / 100 * rw;
+    g.fillStyle = track; g.fillRect(rx, off, rw, Hv);
+    g.strokeStyle = line; g.lineWidth = 1; g.beginPath();
+    for (const v of [0, 50, 100]) { const x = Math.round(X(v)) + 0.5; g.moveTo(x, off); g.lineTo(x, off + Hv); }
+    g.stroke();
+    for (const l of st.g.lines) {
+      g.strokeStyle = l.ink; g.lineWidth = 1.5; g.beginPath(); let on = false, prev = null;
+      let j = 0, hiJ = l.pts.length; while (j < hiJ) { const m = (j + hiJ) >> 1; if (l.pts[m][0] < t0) j = m + 1; else hiJ = m; }
+      for (j = Math.max(0, j - 1); j < l.pts.length && (prev === null || prev <= t1); j++) {
+        const p = l.pts[j], v = p[1][l.k];
+        if (v == null || (prev !== null && p[0] - prev > 180)) on = false;  // no line across a time nobody watched
+        prev = p[0]; if (v == null) continue;
+        on ? g.lineTo(X(v), Y(p[0])) : g.moveTo(X(v), Y(p[0])); on = true;
       }
-      g.stroke(); } });
-    g.setLineDash([]);
+      g.stroke();
+    }
   }
   // What the person said: a line across all columns at that moment.
   // Typed: solid. Said aloud on a call: fainter and dotted, since a call has many short lines.
@@ -1145,7 +1187,7 @@ function paint() {
   for (const it of tl.conv.lead || []) {
     const typed = it.kind === "user"; if (!typed && !(it.kind === "voice" && /^user/i.test(it.who))) continue;
     const y = Math.round(Y(it.t)) + 0.5; if (!vis(y, y)) continue;
-    g.globalAlpha = typed ? 0.75 : 0.35; g.setLineDash(typed ? [] : [2, 3]); g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.W, y); g.stroke();
+    g.globalAlpha = typed ? 0.75 : 0.35; g.setLineDash(typed ? [] : [2, 3]); g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR, y); g.stroke();
   }
   g.globalAlpha = 1; g.setLineDash([]);
   // Messages between agents: arrows from the sender's bar to the receiver's, behind the bars.
@@ -1184,15 +1226,16 @@ function paint() {
     const d = t.right ? 1 : -1; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * 10, t.y - 4.5); g.lineTo(t.x2 - d * 10, t.y + 4.5); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
-  chatLinks(g, G, off, bx(0) + BW);
+  chatLinks(g, G, off, bx(0));
   laneHeads(G, off, Hv);
   if (tl.ih === innerHeight && tl.iw === innerWidth) tl.tRef = tAt(refY()); else if (tl.ih === undefined) { tl.ih = innerHeight; tl.iw = innerWidth; tl.tRef = tAt(refY()); }
   detail();
 }
-// Which chat message belongs where: a line from each message in view to its moment on the bars.
-// The message at the bottom line (or the hovered one) is highlighted and its line runs on to the
-// lead's column; the others get a faint short line. Off screen, nothing.
-function chatLinks(g, G, off, leadX) {
+// Which chat message belongs where: a short line from each message in view to its moment on the
+// lead's column. What the person said points into the lead; what the lead (or Claude on a call) said
+// comes out of it; tool runs and notes have a plain line. The message at the bottom line (or the
+// hovered one) is highlighted and its line drawn strong; the others faint. Off screen, nothing.
+function chatLinks(g, G, off, leadL) {
   const chat = $("#tlchat"), cels = tl.cels || [];
   if (tl.msg || !cels.length) return;
   const cr = chat.getBoundingClientRect(), ct = $("#tlcols").getBoundingClientRect().top, st = chat.scrollTop, vh = chat.clientHeight;
@@ -1202,28 +1245,24 @@ function chatLinks(g, G, off, leadX) {
   let cur = tl.chatHover != null && vis.includes(tl.chatHover) ? tl.chatHover : -1;
   if (cur < 0) for (const i of vis) if (cels[i].top + cels[i].h <= st + vh + 2) cur = i;
   if (cur !== tl.cur) { cels[tl.cur]?.el.classList.remove("cur"); cels[cur]?.el.classList.add("cur"); tl.cur = cur; }
-  const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xr = G.W + GAP;
+  const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
+  const head = (x, y, d, sz) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - d * sz, y - sz * 0.45); g.lineTo(x - d * sz, y + sz * 0.45); g.closePath(); g.fill(); };
   for (const i of vis) {
     const c = cels[i], on = i === cur;
-    const yc = Math.max(cr.top, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
-    if (!on && (yb < off || yb > off + (cr.bottom - cr.top) + 200)) continue;
-    g.strokeStyle = c.kind === "user" ? accent : c.kind === "assistant" ? lead : muted;
-    g.globalAlpha = on ? 0.9 : 0.28; g.lineWidth = on ? 1.8 : 1;
-    g.beginPath(); g.moveTo(xr, yc); g.bezierCurveTo(xr - GAP * 0.6, yc, G.W - 8, yb, G.W - GAP * 0.2 - 6, yb);
-    g.lineTo(on ? leadX + 2 : G.W - 22, yb); g.stroke();
-    if (on) { g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(leadX + 2, yb, 3, 0, Math.PI * 2); g.fill(); }
+    const yc = Math.max(cr.top + 2, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
+    if (!on && (yb < off || yb > off + (cr.bottom - cr.top))) continue;
+    const dir = c.kind === "user" ? 1 : c.kind === "assistant" ? -1 : 0;
+    g.strokeStyle = g.fillStyle = dir > 0 ? accent : dir < 0 ? lead : muted;
+    g.globalAlpha = on ? 0.95 : 0.3; g.lineWidth = on ? 2 : 1;
+    g.beginPath(); g.moveTo(xl, yc); g.bezierCurveTo(mid, yc, mid, yb, leadL - (dir > 0 ? 6 : 0), yb); g.stroke();
+    const sz = on ? 9 : 6;
+    if (dir > 0) head(leadL, yb, 1, sz);  // into the lead
+    else if (dir < 0) { head(xl, yc, -1, sz); g.beginPath(); g.arc(leadL, yb, on ? 3.5 : 2.5, 0, Math.PI * 2); g.fill(); }  // out of the lead
   }
   g.globalAlpha = 1;
 }
 $("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); const i = el ? (tl.cels || []).findIndex(c => c.el === el) : null; if (i !== tl.chatHover) { tl.chatHover = i < 0 ? null : i; paint(); } });
 $("#tlchat").addEventListener("mouseleave", () => { tl.chatHover = null; paint(); });
-const fitCache = new Map();
-function fit(g, s, w) {
-  const key = s + "|" + Math.round(w); let r = fitCache.get(key); if (r !== undefined) return r;
-  r = s; if (g.measureText(r).width > w) { let lo = 0, hi = s.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.measureText(s.slice(0, m) + "…").width <= w) lo = m; else hi = m - 1; } r = s.slice(0, lo) + "…"; }
-  if (fitCache.size > 5000) fitCache.clear(); fitCache.set(key, r); return r;
-}
-const LOAD_INKS = ["#4c8dff", "#d98a2b", "#9a7bff", "#2aa5b0", "#e0646c"];
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
 function laneHeads(G, off, Hv) {
   const tRef = tAt(off + Hv), tTop = tAt(off), who = [];
@@ -1233,10 +1272,11 @@ function laneHeads(G, off, Hv) {
     const score = s <= tRef && e >= tRef ? 2 : e >= tTop && s <= tRef ? 1 : 0;
     if (score && (!cur || score > cur.score || (score === cur.score && s > cur.a.first))) who[k] = { a, score };
   }
-  const key = G.lw + "|" + G.sx + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
+  const key = G.lw + "|" + G.sx + "|" + G.W + "|" + (tl.resg || []).map(g => g.label + g.lines.length).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
-  $("#tllanes").innerHTML = `<span class="gut">${LOADW && loadW() ? "time · CPU" : "time"}</span>` + Array.from({ length: tl.nl }, (_, k) => {
-    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= G.lw) return "";
+  $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${st.g.lines.map(l => l.name).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
+    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= G.lw - 24) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return `<div class="lh none" style="left:${x}px;width:${G.lw}px${clip}"><span class="ds" style="font-size:11px">free</span></div>`;
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
@@ -1260,6 +1300,8 @@ function hitTest(ev) {
     if (x >= lo && x <= hi && dy < bd) { best = t; bd = dy; }
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
+  const st = G.strips.find(st => x >= G.rx + st.x - 3 && x <= G.rx + st.x + st.w + 3);
+  if (st) return { type: "res", t: tAt(y), g: st.g };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.ppm / 60);
@@ -1284,6 +1326,23 @@ function detail() {
   box.innerHTML = `<div class="row1"><span class="sw" style="background:var(--k-${s[2]})"></span><b>${esc(nameOf(a))}${a.description ? ` <span class="muted" style="font-weight:400">· ${esc(a.description)}</span>` : ""} · ${esc(KLABEL[s[2]] || s[2])}</b>
     <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>
     <div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
+}
+// The resources strip on hover: each line with its colour and value at that moment.
+function resPop(ev, t, grp) {
+  const rows = grp.lines.map(l => {
+    let lo = 0, hi = l.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l.pts[m][0] < t) lo = m + 1; else hi = m; }
+    const near = [l.pts[lo - 1], l.pts[lo]].filter(p => p && Math.abs(p[0] - t) < 120 && p[1][l.k] != null).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    const sw = `<svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke="${l.ink}" stroke-width="2"/></svg>`;
+    return `<div style="display:flex;align-items:center;gap:7px;font-size:12.5px">${sw}<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}</span><b style="font-variant-numeric:tabular-nums">${near ? Math.round(near[1][l.k]) + " %" : "–"}</b></div>`;
+  });
+  const pop = $("#tlpop");
+  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || '<div class="muted">No resource checks at this time.</div>'}`;
+  pop.classList.add("show");
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = ev.clientX - pw - 16, y = ev.clientY + 14;
+  if (x < 8) x = ev.clientX + 16;
+  if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
+  pop.style.left = x + "px"; pop.style.top = y + "px";
 }
 function showPop(ev, m) {
   const A = tl.by[m.from] || { id: m.from, type: "?" }, B = tl.by[m.to] || { id: m.to, type: "?" }, pop = $("#tlpop");
@@ -1311,12 +1370,12 @@ cols.addEventListener("mousemove", ev => {
   if (ev.target.closest(".sh") && h?.type !== "msg") h = null;  // over a header card only an arrow wins
   const key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
   cols.style.cursor = h ? "pointer" : "default";
-  if (h?.type === "msg") showPop(ev, h.m); else $("#tlpop").classList.remove("show");
+  if (h?.type === "msg") showPop(ev, h.m); else if (h?.type === "res") resPop(ev, h.t, h.g); else $("#tlpop").classList.remove("show");
   if (key !== old) { tl.hover = h; paint(); }
 });
 cols.addEventListener("mouseleave", () => { $("#tlpop").classList.remove("show"); if (tl.hover) { tl.hover = null; paint(); } });
 cols.addEventListener("click", ev => {
-  const h = hitTest(ev); if (!h || (ev.target.closest(".sh") && h.type !== "msg")) return;
+  const h = hitTest(ev); if (!h || h.type === "res" || (ev.target.closest(".sh") && h.type !== "msg")) return;
   ev.stopPropagation();
   auto = false; $("#tlpop").classList.remove("show");
   if (h.type === "seg") tlShow(h.agent); else tlShow(null, h.m);
