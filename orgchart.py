@@ -2123,15 +2123,30 @@ def sample_use():
             USE["seq"] += 1
 
 
+TRIM = {"at": 0.0}
+
+
 def malloc_trim():
     """Give freed heap back to the system (glibc only; elsewhere nothing). Each request thread
     parses large log lines in its own malloc arena, and the freed space stayed with the process:
     270 MB after a day for about 3 MB of live data. Trimming brings it back to 50-75 MB."""
     if LIBC is not None:
         try:
+            before = rss_mb()
             LIBC.malloc_trim(0)
+            if not USE.get("trimmed"):  # said once in the server's log, so a test can see it runs
+                USE["trimmed"] = True
+                print(f"malloc_trim: {before} MB -> {rss_mb()} MB", file=sys.stderr, flush=True)
         except Exception:
             pass
+
+
+def rss_mb():
+    try:
+        with open("/proc/self/statm") as fh:
+            return int(fh.read().split()[1]) * PAGE_SIZE // 1048576
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def use_loop():
@@ -2146,9 +2161,10 @@ def use_loop():
                 sample_use()
         except Exception as err:  # one bad sample must not end the sampling
             USE["error"] = f"{type(err).__name__}: {err}"[:300]
-        if USE["seq"] % 6 == 0:  # about once a minute
+        if USE["seq"] % 6 == 0 and time.time() - TRIM["at"] > 5:  # about once a minute, also with no requests
+            TRIM["at"] = time.time()
             malloc_trim()
-        time.sleep(max(1.0, PROC_EVERY - (time.time() - t0)))
+        time.sleep(1.0 if USE["now"] is None else max(1.0, PROC_EVERY - (time.time() - t0)))  # CPU needs two samples: the second after 1 s
 
 
 def use_start():
@@ -2182,10 +2198,9 @@ def usage_view(sid, hist=False, after=None, before=None, step=None):
         cur = USE["now"] if sid == DEFAULT else None
         out = {"agents": agents, "now": now, "procs": cur, "procEvery": PROC_EVERY, "error": USE.get("error"),
                "note": "Tokens are exact, from the logs. Processes are an estimate: matched to an agent by working folder or by the command it ran."}
-        if hist and cur is not None:
+        if hist and sid == DEFAULT and (cur is not None or USE["hist"]):  # the saved samples also before the first new one
             lo, hi = after or 0, before or float("inf")
             pts = [h for h in USE["hist"] if lo <= h[0] < hi]
-        if hist and cur is not None:
             out["procHist"] = avg_samples(pts, step) if step and step > PROC_EVERY else pts
             out["cpus"], out["memTotal"] = os.cpu_count() or 1, mem_total()
     return out
@@ -2513,6 +2528,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(b)
+        if time.time() - TRIM["at"] > 5:  # after a burst of page loads, not only at the sampler's next minute
+            TRIM["at"] = time.time()
+            malloc_trim()
 
     def local_host(self):
         """Only requests addressed to this server by its local name: a page on another site that
@@ -2842,6 +2860,10 @@ if __name__ == "__main__":
                 os._exit(0)
 
     threading.Thread(target=quit_when_still, daemon=True).start()
+    try:  # the saved samples before the first request is answered (the socket already queues them):
+        hist_load()  # loaded by the sampler thread instead, /api/usage?hist=1 had none for a second
+    except Exception:
+        pass
     res_start()  # resources and usage per agent are measured while the server runs, page open or not
     use_start()
 
