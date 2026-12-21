@@ -85,6 +85,7 @@ if [ ! -d "$FX" ]; then
 fi
 timeout 60 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
+timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
 # 3
 if [ -n "${VAL:-}" ]; then
   wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")

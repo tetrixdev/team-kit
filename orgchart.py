@@ -1854,13 +1854,12 @@ def net_test():
     with NET["lock"]:
         if NET["run"] and NET["run"]["running"]:
             return "a test is already running"
+        wait = net_view()["wait"]
+        if wait:
+            return f"the last test has just ended; the next one can start in {wait} s"
         lock = net_locked()
         if not lock:
             return "a test is already running, started from another org chart page on this computer"
-        wait = net_view()["wait"]
-        if wait:
-            lock.close()
-            return f"the last test has just ended; the next one can start in {wait} s"
         try:
             proc = subprocess.Popen([sys.executable, "-I", str(HERE / "speedtest.py"), "--cap-mb", str(NET_CAP_MB)], env=child_env(),
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)

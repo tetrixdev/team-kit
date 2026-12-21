@@ -5,13 +5,13 @@ let netData = null, netTimer = 0, netError = "", netMine = false;  // netMine: a
 const mbit = v => v == null ? "not known" : `${v >= 100 ? Math.round(v) : +v.toFixed(1)} Mbit/s`;
 const netWhen = t => Date.now() / 1000 - t < 86400 ? ago(t) : "on " + new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 async function netCall(body) {
-  const r = await fetch("/api/net", body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Team-Kit-Token": TOKEN }, body: JSON.stringify(body) } : {});
+  const r = await askOwn("/api/net", body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   if (!r.ok) throw new Error(r.status === 403 ? "the page is older than the server: reload it" : `the server answered ${r.status}`);
   return r.json();
 }
 async function netLoad(body) {
   let a;
-  try { a = await netCall(body); } catch (e) { a = { ok: false, error: e instanceof TypeError ? "can't reach the org chart server" : e.message }; }
+  try { a = await netCall(body); } catch (e) { a = { ok: false, error: e instanceof TypeError || e.name === "TimeoutError" ? "the org chart server does not answer" : e.message }; }
   if (a.service) netData = a;
   netDraw();
   return a;
