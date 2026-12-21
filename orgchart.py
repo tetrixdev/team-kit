@@ -130,6 +130,20 @@ def definitions(cwd):
     return defs
 
 
+CALL_MARK = re.compile(r"<local-command-stdout>(Started a call|Ended the call)")
+
+
+def call_state(rows):
+    """Whether a voice call is open: the last '/voice call' start with no end after it."""
+    state = {"open": False, "since": None}
+    for e in rows:
+        if e.get("type") == "system" and e.get("subtype") == "local_command":
+            m = CALL_MARK.search(str(e.get("content") or ""))
+            if m:
+                state = {"open": m.group(1) == "Started a call", "since": e.get("timestamp")}
+    return state
+
+
 def session_view(sid):
     s = find_session(sid)
     if not s:
@@ -158,7 +172,7 @@ def session_view(sid):
     defs = definitions(lead["cwd"])
     for h in helpers:  # roles used that have no definition file (built-in types)
         defs.setdefault(h["type"], {"type": h["type"], "name": h["type"], "description": "built-in agent type", "source": "built-in"})
-    return {"view": VIEW, "snap": SNAP["seq"], "session": {**s, "path": None}, "title": title, "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
+    return {"view": VIEW, "snap": SNAP["seq"], "session": {**s, "path": None}, "title": title, "call": call_state(lead_rows), "lead": lead, "roles": list(defs.values()), "helpers": helpers, "now": time.time()}
 
 
 def tail(path, n=58):
@@ -229,6 +243,8 @@ def conversation(sid, aid):
     s = find_session(sid)
     if not s:
         return {"error": "no session"}
+    only_call = aid == "call"
+    aid = "lead" if only_call else aid
     if aid != "lead" and not re.fullmatch(r"[A-Za-z0-9_-]+", aid):
         return {"error": "bad agent id"}
     folder = Path(s["path"]).with_suffix("") / "subagents"
@@ -260,6 +276,18 @@ def conversation(sid, aid):
                         heard.add(talk)
                         who, _, said = talk.partition(":")
                         items.append({"kind": "voice", "who": who.strip(), "text": said.strip()[:4000]})
+            continue
+        if kind == "system" and e.get("subtype") == "voice_call_talk":
+            for who, said in re.findall(r"^(\w[\w ]*?) \(voice\): (.*)$", str(e.get("content") or ""), re.M):
+                talk = f"{who} (voice): {said}"
+                if talk not in heard:
+                    heard.add(talk)
+                    items.append({"kind": "voice", "who": who + " (voice)", "text": said[:4000], "time": when})
+            continue
+        if kind == "system" and e.get("subtype") == "local_command":
+            mk = CALL_MARK.search(str(e.get("content") or ""))
+            if mk:
+                add({"kind": "note", "text": "Call started" if mk.group(1) == "Started a call" else "Call ended", "detail": "", "time": when})
             continue
         if kind not in ("user", "assistant"):
             continue
@@ -293,6 +321,8 @@ def conversation(sid, aid):
     norm = lambda x: " ".join(x.split())[:200]
     typed = {norm(it["text"]) for it in items if it["kind"] == "user"}
     items = [it for it in items if not (it["kind"] == "voice" and it["who"].startswith("User") and norm(it["text"]) in typed)]
+    if only_call:
+        items = [it for it in items if it["kind"] == "voice" or (it["kind"] == "note" and it["text"].startswith("Call "))]
     for it in items:
         if it["kind"] == "tools":
             it["key"] = it["calls"][0]["id"]
@@ -319,6 +349,8 @@ def resolve_view(sid, want):
     w = (want or "").strip().lower()
     if w in ("", "close", "none", "chart"):
         return None, "chart"
+    if w in ("call", "voice", "voice call"):
+        return "call", "Voice call"
     if w in ("lead", "main", "me"):
         return "lead", "Lead"
     v = session_view(sid)

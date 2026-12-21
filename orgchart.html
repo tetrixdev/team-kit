@@ -44,6 +44,11 @@
   .role-head .count { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
   .role.empty { opacity: .55; }
   .instances { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-left: 12px; border-left: 1px solid var(--line); }
+  #call { display: none; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #fff; background: #1f8f5f; border-radius: 999px; padding: 3px 10px; cursor: pointer; border: 0; font: inherit; }
+  #call.open { display: inline-flex; }
+  #call .dot { background: #fff; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { #call .dot { animation: none; } }
   #live { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
   #live .dot { background: var(--done); }
   #live.on .dot { background: var(--work); }
@@ -103,6 +108,7 @@
     <span><i class="dot idle"></i>idle</span>
     <span><i class="dot done"></i>done</span>
   </div>
+  <button id="call" type="button" title="A voice call is open: show it"><i class="dot"></i> <span id="calltext">On a call</span></button>
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <select id="sessions" title="Session"></select>
 </header>
@@ -184,7 +190,7 @@ function render(d) {
     ${bench.length ? `<div class="bench"><span class="muted">Not started:</span>${bench.map(r => `<span class="chip" title="${esc(r.description)}">${esc(short(r.name))}</span>`).join("")}</div>` : ""}`;
 }
 
-let busy = false, again = false;
+let busy = false, again = false, auto = true;  // auto: the side follows the call until someone picks
 async function refresh() {
   if (busy) { again = true; return; }  // one at a time; catch up once after
   busy = true;
@@ -192,7 +198,15 @@ async function refresh() {
     const d = await (await fetch(`/api/session?id=${encodeURIComponent(sid)}`)).json();
     lastData = d;
     const v = d.view;  // Claude can choose what the page shows
-    if (v && viewSeq !== null && v.seq !== viewSeq) {
+    const call = d.call || {};
+    $("#call").classList.toggle("open", !!call.open);
+    if (call.open && call.since) $("#calltext").textContent = `On a call · ${Math.max(1, Math.round((Date.now() - Date.parse(call.since)) / 60000))} min`;
+    // Until someone picks a view, the side shows the voice call while one is open, else the lead's chat.
+    const want = call.open ? "call" : "lead";
+    if (auto && !(v && viewSeq !== null && v.seq !== viewSeq) && openAgent !== want) {
+      openAgent = want; $("#drawer").classList.add("open"); await loadConversation(openAgent, true);
+    } else if (v && viewSeq !== null && v.seq !== viewSeq) {
+      auto = false;
       openAgent = v.agent;
       $("#drawer").classList.toggle("open", !!openAgent);
       if (openAgent) await loadConversation(openAgent, true);
@@ -280,8 +294,8 @@ async function loadConversation(agent, scroll = true) {
   const d = await (await fetch(`/api/conversation?id=${encodeURIComponent(sid)}&agent=${encodeURIComponent(agent)}`)).json();
   convo = d;
   const h = lastData?.helpers.find(x => x.id === agent);
-  $("#dtitle").textContent = agent === "lead" ? "Lead" : (h?.description || agent);
-  $("#dsub").textContent = agent === "lead" ? "main conversation" : `${h?.type} · ${h?.status} · ${h?.model || ""}`;
+  $("#dtitle").textContent = agent === "lead" ? "Lead" : agent === "call" ? "Voice call" : (h?.description || agent);
+  $("#dsub").textContent = agent === "lead" ? "main conversation" : agent === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "ended · what was said aloud") : `${h?.type} · ${h?.status} · ${h?.model || ""}`;
   drawConversation(scroll);
 }
 
@@ -305,10 +319,11 @@ document.addEventListener("click", e => {
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-agent]");
   if (!c) return;
-  openAgent = c.dataset.agent; $("#drawer").classList.add("open");
+  auto = false; openAgent = c.dataset.agent; $("#drawer").classList.add("open");
   loadConversation(openAgent); if (lastData) render(lastData);
 });
-$("#close").onclick = () => { openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData); };
+$("#call").onclick = () => { auto = false; openAgent = "call"; $("#drawer").classList.add("open"); loadConversation("call", true); };
+$("#close").onclick = () => { auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData); };
 $("#sessions").onchange = e => { sid = e.target.value; history.replaceState(null, "", `?id=${sid}`); openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
 
 loadSessions().then(() => { refresh(); connect(); });
