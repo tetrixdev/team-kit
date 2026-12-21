@@ -1878,6 +1878,8 @@ class H(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
 
     def do_GET(self):
+        if not self.path.startswith("/") or self.path.startswith("//"):  # "//x/..." would parse as a host name
+            return self.send_error(404)
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if not self.local_host():
@@ -2014,6 +2016,8 @@ class H(BaseHTTPRequestHandler):
         self.send({"ok": True})
 
     def do_POST(self):
+        if not self.path.startswith("/") or self.path.startswith("//"):  # "//x/..." would parse as a host name
+            return self.send_error(404)
         u = urlparse(self.path)
         # JSON only: a browser page elsewhere cannot send this without asking first.
         if "application/json" not in (self.headers.get("Content-Type") or "") or not self.local_host():

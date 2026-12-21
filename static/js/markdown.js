@@ -33,9 +33,17 @@ function md(src) {
     }
     if (/^\u0000\d+\u0000$/.test(block.trim())) { out.push(`<pre><code>${esc(code[+block.trim().slice(1, -1)])}</code></pre>`); continue; }
     if (ls.every(l => /^\s*([-*]|\d+\.)\s+/.test(l) || /^\s{2,}\S/.test(l))) {
-      const ordered = /^\s*\d+\./.test(ls[0]);
-      const li = []; for (const l of ls) { if (/^\s*([-*]|\d+\.)\s+/.test(l)) li.push(l.replace(/^\s*([-*]|\d+\.)\s+/, "")); else li[li.length - 1] += " " + l.trim(); }
-      out.push(`<${ordered ? "ol" : "ul"}>${li.map(x => `<li>${inline(x)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`); continue;
+      // Bullets and numbers each make their own list: a "1." right after bullets starts a numbered list.
+      const lists = [];
+      for (const l of ls) {
+        const m = l.match(/^\s*([-*]|\d+\.)\s+/);
+        if (!m) { const it = lists.at(-1).items; it[it.length - 1] += " " + l.trim(); continue; }
+        const tag = /\d/.test(m[1]) ? "ol" : "ul";
+        if (lists.at(-1)?.tag !== tag) lists.push({ tag, items: [] });
+        lists.at(-1).items.push(l.slice(m[0].length));
+      }
+      for (const { tag, items } of lists) out.push(`<${tag}>${items.map(x => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
+      continue;
     }
     if (/^#{1,6}\s/.test(ls[0]) && ls.length === 1) { out.push(`<h4>${inline(ls[0].replace(/^#+\s*/, ""))}</h4>`); continue; }
     // GitHub tables: a row with pipes, then a separator row (---, :--, --:, :-:), then rows; text around them stays text.

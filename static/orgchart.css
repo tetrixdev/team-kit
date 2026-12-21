@@ -110,6 +110,7 @@
   /* Timeline (vertical): agents are columns, time runs down, newest at the bottom. One page scroll;
      the chat on the right has its own natural layout and is coupled to the bars at the bottom line. */
   :root { --chatw: clamp(240px, 30vw, 360px); --tld: 50px; }
+  @media (max-width: 600px) { :root { --chatw: 40vw; } }  /* narrow windows: room for the lanes */
   html.tlv { overflow-anchor: none; }
   body.timeline aside { z-index: 20; }  /* role instructions open over the sticky rows */
   body.timeline main { padding-top: 0; padding-bottom: 0; }
