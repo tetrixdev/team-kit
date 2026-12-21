@@ -480,11 +480,13 @@ export const register: Register = (on) => {
         "asks for all projects). Kinds: a machine reached over ssh (ssh: 'user@host'; it is tested on adding), a " +
         "service (command: a shell command that prints JSON {\"used\", \"limit\", \"unit\", \"reset\", \"note\"}, " +
         'or a list of those, or {"items": [...]}; with ssh it runs on that machine), or disabled: true to hide a ' +
-        "built-in ('local' = this machine, 'claude' = Claude usage). Adding a name that exists replaces it.",
+        "built-in ('local' = this machine, 'claude' = Claude usage). Adding a name that exists replaces it. " +
+        "approve: an ssh machine or command that is already in the project file (from a teammate, say) is not checked " +
+        'until it is approved once on this computer; approve it by name, only after the person agreed. Entries added here are approved.',
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['add', 'remove'] },
+          action: { type: 'string', enum: ['add', 'remove', 'approve'] },
           name: { type: 'string', description: 'Short name shown on the card, e.g. build-box or OpenAI credits' },
           ssh: { type: 'string', description: "Machine: 'user@host' (a plain host name, no options)" },
           command: { type: 'string', description: 'Service: shell command that prints the usage JSON' },

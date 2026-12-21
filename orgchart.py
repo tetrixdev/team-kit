@@ -847,14 +847,73 @@ def child_env():
     return {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_ENTRYPOINT")}
 
 
-def run_cmd(argv, timeout, stdin=None, cwd=None):
+OUT_MAX = 1024 * 1024  # the most of a command's output that is read; the rest is drained and dropped
+CHILDREN = set()  # process groups of the commands running now: killed on timeout and when the server stops
+CHILDREN_LOCK = threading.Lock()
+
+
+def kill_group(pid):
+    import signal
     try:
-        p = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=child_env())
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"no answer within {timeout} s")
+        os.killpg(pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        pass
+
+
+def kill_children():
+    """Ends every command this server started and that still runs (the whole process group of each)."""
+    with CHILDREN_LOCK:
+        pids = list(CHILDREN)
+    for pid in pids:
+        kill_group(pid)
+
+
+def run_cmd(argv, timeout, stdin=None, cwd=None):
+    """(exit code, stdout, stderr) of a command in its own process group. On timeout the whole group
+    is killed (a hung ssh, and what a script started). At most OUT_MAX of each stream is kept;
+    a cut stream ends with a note."""
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, cwd=cwd, env=child_env(), start_new_session=True)
     except OSError as err:
         raise RuntimeError(f"could not run {argv[0]}: {err.strerror}")
-    return p.returncode, p.stdout, p.stderr
+    with CHILDREN_LOCK:
+        CHILDREN.add(p.pid)
+    got = {}
+
+    def read(name, fh):
+        buf, cut = bytearray(), False
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            if len(buf) < OUT_MAX:
+                buf += chunk[: OUT_MAX - len(buf)]
+            cut = cut or len(buf) >= OUT_MAX and bool(chunk)
+        got[name] = buf.decode("utf-8", "replace") + (f"\n[cut: more than {OUT_MAX // 1024} KB of output]" if cut else "")
+
+    def write():
+        try:
+            p.stdin.write(stdin.encode()); p.stdin.close()
+        except OSError:
+            pass
+    threads = [threading.Thread(target=read, args=(n, fh), daemon=True) for n, fh in (("out", p.stdout), ("err", p.stderr))]
+    if stdin is not None:
+        threads.append(threading.Thread(target=write, daemon=True))
+    for t in threads:
+        t.start()
+    try:
+        p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_group(p.pid)  # still unreaped, so the group id is still its own
+        p.wait()
+        raise RuntimeError(f"no answer within {timeout} s (stopped it)")
+    finally:
+        for t in threads:
+            t.join(timeout=2)
+        with CHILDREN_LOCK:
+            CHILDREN.discard(p.pid)
+    return p.returncode, got.get("out", ""), got.get("err", "")
 
 
 def check_machine(src):
@@ -865,15 +924,32 @@ def check_machine(src):
     return parse_machine(out)
 
 
+METERS_MAX = 20  # meters shown per service card; the rest is counted
+
+
 def meters_of(obj):
-    """A service command's JSON as meters: one object, a list, or {"items": [...]}."""
+    """A service command's JSON as meters: one object, a list, or {"items": [...]}. A number may be
+    given as a string ("12.5"); anything else that is not a number is an error, never a silent blank."""
     items = obj.get("items") if isinstance(obj, dict) and isinstance(obj.get("items"), list) else obj if isinstance(obj, list) else [obj]
     out = []
-    for it in items:
+    for i, it in enumerate(items):
         if not isinstance(it, dict):
             continue
-        num = lambda k: float(it[k]) if isinstance(it.get(k), (int, float)) and not isinstance(it.get(k), bool) and abs(it[k]) < float("inf") else None  # NaN/Infinity would make the answer invalid JSON for the page
-        out.append({"label": str(it.get("label") or it.get("name") or "")[:80], "used": num("used"), "limit": num("limit"),
+        label = str(it.get("label") or it.get("name") or "")[:80]
+
+        def num(k):
+            v = it.get(k)
+            if v is None or v == "":
+                return None
+            if isinstance(v, str):
+                try:
+                    v = float(v.strip().replace(",", ""))
+                except ValueError:
+                    v = None
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf"):  # NaN and Infinity fail too
+                return float(v)
+            raise RuntimeError(f"{label or f'item {i + 1}'}: {k} is not a number: {json.dumps(it.get(k))[:60]}")
+        out.append({"label": label, "used": num("used"), "limit": num("limit"),
                     "unit": str(it.get("unit") or "")[:20], "reset": str(it.get("reset") or it.get("resets") or "")[:80],
                     "note": str(it.get("note") or "")[:200]})
     if not out:
@@ -891,10 +967,11 @@ def check_service(src):
         obj = json.loads(text if text.startswith(("{", "[")) else text.splitlines()[-1])
     except (ValueError, IndexError):
         raise RuntimeError("not JSON: " + text[:200])
-    return {"meters": meters_of(obj)}
+    meters = meters_of(obj)
+    return {"meters": meters[:METERS_MAX], "more": max(0, len(meters) - METERS_MAX)}
 
 
-USAGE_LINE = re.compile(r"^\s*(Current [^:]+):\s*(\d+(?:\.\d+)?)%\s*used(.*)$")
+USAGE_LINE = re.compile(r"^\s*(Current [^:]+):\s*(\d+(?:\.\d+)?)\s*%\s*used(.*)$")
 
 
 def parse_usage(text):
@@ -941,16 +1018,28 @@ def usage_estimate(hours=5):
 def check_claude(src):
     """Claude Code's own /usage, read with `claude -p --no-session-persistence /usage`: a local
     command, so no model call and no tokens, and no session is saved. Falls back to an estimate."""
+    work = HOME / ".cache" / "team-kit" / "usage"  # a folder of its own, so no project's settings apply
+    cache = work / "last.json"
+    try:  # a recent answer, also from an earlier server: /usage runs at most every 5 minutes
+        c = json.loads(cache.read_text())
+        if isinstance(c, dict) and isinstance(c.get("at"), (int, float)) and 0 <= time.time() - c["at"] < CLAUDE_EVERY and c.get("meters"):
+            return c
+    except (OSError, ValueError):
+        pass
     exe = shutil.which("claude")
     if exe:
-        work = HOME / ".cache" / "team-kit" / "usage"  # a folder of its own, so no project's settings apply
         work.mkdir(parents=True, exist_ok=True)
         try:
             rc, out, e2 = run_cmd([exe, "-p", "--no-session-persistence", "/usage"], CLAUDE_TIMEOUT, cwd=str(work))
             meters = parse_usage(out)
             if meters:
                 first = next((l.strip() for l in out.splitlines() if l.strip()), "")
-                return {"meters": meters, "route": "claude -p /usage", "note": first[:160]}
+                ans = {"meters": meters, "route": "claude -p /usage", "note": first[:160], "at": time.time()}
+                try:
+                    write_json(cache, ans)
+                except OSError:
+                    pass
+                return ans
             err = "/usage showed no limits: " + (out.strip() or e2.strip())[:200]
         except RuntimeError as x:
             err = str(x)
@@ -966,8 +1055,20 @@ def check_claude(src):
             "estimate": True, "route": "estimate from the logs", "note": f"Claude's /usage could not be read: {err}"}
 
 
-def approval_key(scope_dir, command):
-    return hashlib.sha256(f"{scope_dir}\n{command}".encode()).hexdigest()[:24]
+def approval_key(scope_dir, command, ssh):
+    """What one approval covers: this project folder, this exact command and this exact ssh target
+    (a machine: no command). Any change to either needs a new approval. It cannot cover what a
+    command runs, such as a script in the project: see README."""
+    return hashlib.sha256(json.dumps([str(scope_dir), command or "", ssh or ""]).encode()).hexdigest()[:24]
+
+
+def needs_approval(e):
+    """A project-file entry that would make this computer run something or log in somewhere."""
+    return bool(e.get("command") or e.get("ssh"))
+
+
+def approve(scope_dir, e):
+    write_json(APPROVED, sorted(approved_keys() | {approval_key(scope_dir, e.get("command"), e.get("ssh"))}))
 
 
 def approved_keys():
@@ -1043,8 +1144,6 @@ def res_sources(cwd):
                  "note": str(e.get("note") or "")[:200], "every": e.get("every")}
             if e.get("command"):
                 s.update(kind="service", command=str(e["command"]))
-                if scope == "project" and approval_key(str(d), s["command"]) not in approved:
-                    s["blocked"] = "not run: a command from a project file runs only once approved on this computer (add it with the resources_edit tool)"
             elif name == "claude" or e.get("kind") == "claude":
                 s.update(kind="claude", name="claude", label=s["label"] if e.get("label") else "Claude usage")
             else:
@@ -1057,6 +1156,11 @@ def res_sources(cwd):
                 s["ssh"] = str(e["ssh"]).strip()
                 if not SSH_TARGET.match(s["ssh"]):
                     s["blocked"] = "ssh must be a plain user@host or host"
+            if scope == "project" and not s.get("blocked") and needs_approval(e) and \
+                    approval_key(str(d), e.get("command"), e.get("ssh")) not in approved:
+                what = "this command" if e.get("command") else "this machine"
+                s["blocked"] = f"not checked: approve {what} once on this computer (it came from the project file; resources_edit approve)"
+                s["unapproved"] = True
             srcs[s["name"]] = s
     return list(srcs.values()), errors
 
@@ -1089,7 +1193,8 @@ def res_run(src):
                 h = RES["hist"].setdefault(name, [])
                 h.append([round(now, 1), data.get("cpu"), gpu])
                 del h[:-HIST_MAX]
-        res_publish(name, running=False, checked=now, answered=now, data=data, error=None)
+        at = data.get("at") if isinstance(data.get("at"), (int, float)) else now  # a cached answer keeps its own time
+        res_publish(name, running=False, checked=now, answered=min(at, now), data=data, error=None)
     except Exception as err:  # a failing source shows its error and keeps its last answer
         res_publish(name, running=False, checked=time.time(), error=str(err)[:400] or type(err).__name__)
 
@@ -1282,9 +1387,12 @@ def resources_edit(cwd, req):
     """Adds or removes one entry in resources.json: the start folder's (default) or the personal one."""
     action = req.get("action")
     dirs = res_dirs(cwd)
-    scope = req.get("scope") or ("project" if "project" in dirs else "personal")
+    scope = req.get("scope") or "project"
+    if scope not in ("project", "personal"):
+        return {"ok": False, "error": f"unknown scope {scope!r}: use project (the start folder, the default) or personal (all projects)"}
     if scope not in dirs:
-        return {"ok": False, "error": "this session runs in the home folder, so there is no project folder: use scope personal"}
+        return {"ok": False, "error": "this session runs in the home folder, which has no project folder. Ask the person whether it should "
+                                      "apply to all their projects; if so, call again with scope personal (~/.claude/team-kit/resources.json)"}
     d = dirs[scope]
     f = d / RES_FILE
     entries, data, err = read_res_file(f)
@@ -1301,8 +1409,16 @@ def resources_edit(cwd, req):
             return {"ok": False, "error": f"no entry named {name!r} in {f}{hint}"}
         write_json(f, {**data, "sources": left})
         return {"ok": True, "path": str(f), "removed": name}
+    if action == "approve":  # an entry already in the project file (say, from a teammate's commit), unchanged
+        e = next((x for x in entries if key(x) == name), None)
+        if e is None:
+            return {"ok": False, "error": f"no entry named {name!r} in {f}"}
+        if scope != "project" or not needs_approval(e):
+            return {"ok": True, "path": str(f), "approved": name, "note": "needs no approval: it runs nothing and logs in nowhere, or it is in the personal file"}
+        approve(str(d), e)
+        return {"ok": True, "path": str(f), "approved": name, "entry": e}
     if action != "add":
-        return {"ok": False, "error": "action must be add or remove"}
+        return {"ok": False, "error": "action must be add, remove or approve"}
     e = {"name": name}
     for k in ("label", "ssh", "command", "note"):
         if isinstance(req.get(k), str) and req[k].strip():
@@ -1321,9 +1437,8 @@ def resources_edit(cwd, req):
     e["added_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     write_json(f, {**data, "sources": [x for x in entries if key(x) != name] + [e]})
     out = {"ok": True, "path": str(f), "entry": e}
-    if e.get("command") and scope == "project":  # added through this tool, so the person allowed it
-        ap = approved_keys() | {approval_key(str(d), e["command"])}
-        write_json(APPROVED, sorted(ap))
+    if scope == "project" and needs_approval(e):  # added through this tool, so the person allowed it
+        approve(str(d), e)
     if e.get("ssh") and not e.get("command"):
         out["sshTest"] = ssh_try(e["ssh"])
     return out
@@ -1552,7 +1667,7 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send({"ok": True})
-            threading.Timer(0.2, lambda: os._exit(0)).start()
+            threading.Timer(0.2, lambda: (kill_children(), os._exit(0))).start()
             return
         if u.path == "/api/snap":
             return self.snap()
@@ -1630,6 +1745,7 @@ if __name__ == "__main__":
             files = ([Path(s["path"])] + list((folder / "subagents").glob("agent-*.jsonl"))) if s else []
             newest = max((f.stat().st_mtime for f in files if f.exists()), default=0)
             if time.time() - newest > hours * 3600:
+                kill_children()
                 os._exit(0)
 
     threading.Thread(target=quit_when_still, daemon=True).start()
@@ -1650,6 +1766,7 @@ if __name__ == "__main__":
                 print(f"orgchart.py changed but does not compile ({err}); keeping the running version", flush=True)
                 continue
             srv.socket.close()
+            kill_children()
             os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)])
 
     threading.Thread(target=restart_on_change, daemon=True).start()

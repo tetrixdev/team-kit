@@ -399,7 +399,7 @@ function meter(label, p, value, tip) {
 }
 function resCard(s) {
   const d = s.data, err = s.error, stale = !!err && !!d;
-  const state = err ? "bad" : d ? "ok" : "wait";
+  const state = s.unapproved ? "wait" : err ? "bad" : d ? "ok" : "wait";
   const who = [s.origin === "built-in" ? "built in" : `${s.origin} file`, s.addedBy && `added by ${s.addedBy}`, s.addedAt && s.addedAt.slice(0, 10)].filter(Boolean).join(" · ");
   const tip = [s.label, s.ssh, s.note, who, s.file].filter(Boolean).join("\n");
   let body = "", host = s.ssh || (s.kind === "machine" ? d?.host || "" : "");
@@ -421,15 +421,17 @@ function resCard(s) {
       body += `<div class="meter" title="${esc([lab, v, x.note, x.reset && "resets " + x.reset].filter(Boolean).join(" · "))}"><span class="ml">${esc(lab)}</span><span class="mv">${esc(v)}</span>${p != null ? `<span class="bar"><i class="${p >= 90 ? "full" : p >= 75 ? "hi" : ""}" style="width:${p.toFixed(1)}%"></i></span>` : ""}${when ? `<span class="rs">${esc(when)}</span>` : ""}</div>`;
     }
   }
-  const foot = err ? `<div class="rerr" title="${esc(err)}">${esc(err)}</div><div class="rf">${s.answered ? `last answered ${ago(s.answered)}` : "never answered"}</div>`
+  if (d && d.more) body += `<div class="rf">+${d.more} more (only the first ${d.meters.length} are shown)</div>`;
+  const foot = s.unapproved ? `<div class="rf" style="white-space:normal" title="${esc(err)}">${esc(err)}</div>`
+    : err ? `<div class="rerr" title="${esc(err)}">${esc(err)}</div><div class="rf">${s.answered ? `last answered ${ago(s.answered)}` : "never answered"}</div>`
     : d ? `${d.estimate && d.note ? `<div class="rerr" style="color:var(--idle)" title="${esc(d.note)}">${esc(d.note)}</div>` : ""}<div class="rf">${d.estimate ? "estimate · " : ""}${s.kind === "machine" && d.load ? `load ${d.load[0]} · ${d.cpus || "?"} cores · ` : ""}checked ${ago(s.answered)}</div>`
     : `<div class="rf">${s.running ? "checking…" : "waiting for the first check"}</div>`;
-  return `<div class="res ${s.kind === "machine" ? "" : "svc"} ${stale ? "stale" : ""}" title="${esc(tip)}"><div class="rt"><i class="dot ${state}"></i><b>${esc(s.label)}</b><span class="h">${esc(host)}</span></div>${body}${foot}</div>`;
+  return `<div class="res ${s.kind === "machine" ? "" : "svc"} ${stale ? "stale" : ""}" ${s.unapproved ? 'style="opacity:.6;border-style:dashed"' : ""} title="${esc(tip)}"><div class="rt"><i class="dot ${state}"></i><b>${esc(s.label)}</b><span class="h">${esc(host)}</span></div>${body}${foot}</div>`;
 }
 function drawResources() {
   const box = $("#resources"); if (!res) return;
-  const n = res.sources.length, bad = res.sources.filter(s => s.error).length;
-  box.innerHTML = `<div class="res-head">Resources <span class="muted">${n} source${n === 1 ? "" : "s"}${bad ? ` · ${bad} not answering` : ""}</span></div>
+  const n = res.sources.length, bad = res.sources.filter(s => s.error && !s.unapproved).length, wait = res.sources.filter(s => s.unapproved).length;
+  box.innerHTML = `<div class="res-head">Resources <span class="muted">${n} source${n === 1 ? "" : "s"}${bad ? ` · ${bad} not answering` : ""}${wait ? ` · ${wait} waiting for approval` : ""}</span></div>
     ${res.errors.length ? `<div class="errbox">${res.errors.map(esc).join("<br>")}</div>` : ""}
     <div class="res-grid">${res.sources.map(resCard).join("")}</div>`;
 }
