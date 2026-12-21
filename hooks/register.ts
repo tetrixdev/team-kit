@@ -9,44 +9,86 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 //    See README "Tweaking the prompts".
 // 5. First-run hint: in an interactive main session, while ~/.claude/team-kit/ does not exist,
 //    a toast "New to team-kit? Run /team-kit:setup", once per session and in at most a few sessions.
-// The page server's state: one server per session, ended by the stream's loop.
+// The page server: one per session, started detached (orgchart.py --detach) so that a plugin
+// reload, which ends the plugin's children, leaves it running. It ends when the session ends
+// (session.end posts /api/quit), on /team-chart stop, or by itself after 12 hours without activity.
 let chartUrl: string | undefined
-let chartStop: (() => void) | undefined
 let starting: Promise<string> | undefined
+const CHART_PORTS = [8765, 8785] // the server takes the first free port from 8765, up to 20 on
 
-// Starts the page server once; resolves to its URL, or '' when it could not start.
+type WhoAmI = { app?: string; session?: string; token?: string | null }
+
+// What runs at `origin` (http://127.0.0.1:<port>), if it is an org chart server.
+async function whoami($: Engine, origin: string): Promise<WhoAmI | undefined> {
+  try {
+    const r = await $.http.fetch(`${origin}/api/whoami`, { headers: { 'X-Team-Kit-Plugin': '1' }, timeoutMs: 1500 })
+    if (!r.ok) return undefined
+    const w = JSON.parse(r.text) as WhoAmI
+    return w?.app === 'team-kit-orgchart' ? w : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The origin of this session's running server: the one known, else the first port that answers for it.
+async function findChart($: Engine, sid: string): Promise<string | undefined> {
+  if (!sid) return undefined
+  if (chartUrl) {
+    const origin = new URL(chartUrl).origin
+    if ((await whoami($, origin))?.session === sid) return origin
+  }
+  for (let p = CHART_PORTS[0]!; p < CHART_PORTS[1]!; p++) {
+    const origin = `http://127.0.0.1:${p}`
+    if ((await whoami($, origin))?.session === sid) return origin
+  }
+  return undefined
+}
+
+// Starts the page server once, or finds the one already running for this session (also one
+// started before a plugin reload); resolves to its URL, or '' when it could not start.
 async function ensureChart($: Engine): Promise<string> {
-  if (chartUrl) return chartUrl
   if (starting) return starting
   starting = (async () => {
     const env = await $.process.hookEnv()
     const sid = env.CLAUDE_CODE_SESSION_ID ?? ''
-    const argv = ['python3', '-I', `${$.plugin.root}/orgchart.py`, ...(sid ? [sid] : []), '--port', '8765']
+    const running = await findChart($, sid)
+    if (running) return (chartUrl = `${running}/?id=${sid}`)
+    chartUrl = undefined
+    const argv = ['python3', '-I', `${$.plugin.root}/orgchart.py`, ...(sid ? [sid] : []), '--port', '8765', '--detach']
     return new Promise<string>((resolve) => {
       let said = ''
-      let stopped = false
-      const server = $.process.spawn({ argv })
-      // The loop is the server's life: ending the stream stops the server.
-      chartStop = () => { stopped = true; void server.return(undefined as never) }
+      // Detached, the starter prints the link and exits; where it cannot detach (no fork) the
+      // loop is the server's life and runs on in the background.
       void (async () => {
         try {
-          for await (const { text } of server) {
-            if (stopped) break
+          for await (const { text } of $.process.spawn({ argv })) {
             said += text
             const m = said.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/)
-            if (m) { chartUrl = m[0]; resolve(m[0]) }
+            if (m && !chartUrl) { chartUrl = m[0]; resolve(m[0]) }
           }
         } catch (err) {
           said += String(err)
         }
         resolve('')
-        chartUrl = undefined
-        chartStop = undefined
         if (said && !/http:/.test(said)) $.ui.log(`team-chart: ${said.slice(0, 300)}`)
       })()
     })
   })()
   try { return await starting } finally { starting = undefined }
+}
+
+// Stops this session's page server; false when none runs.
+async function stopChart($: Engine): Promise<boolean> {
+  const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
+  const origin = await findChart($, sid)
+  chartUrl = undefined
+  if (!origin) return false
+  const w = await whoami($, origin)
+  if (!w?.token) return false
+  await $.http.fetch(`${origin}/api/quit`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token }, body: '{}', timeoutMs: 1000,
+  }).catch(() => undefined)
+  return true
 }
 
 // One tweak file: its text without frontmatter, whether it replaces the plugin's text,
@@ -247,6 +289,12 @@ async function maybeHint($: Engine): Promise<void> {
 export const register: Register = (on) => {
   let lead: string | undefined
 
+  // The session ends: stop its page server. Not on a plugin reload ('unload'): the page stays.
+  on('session.end', async ($, e, next) => {
+    if (e.reason !== 'unload') await stopChart($).catch(() => undefined)
+    return next(e)
+  })
+
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
     // Not for teammates or --bare sessions: they have their own prompt.
@@ -401,10 +449,7 @@ export const register: Register = (on) => {
 
   on('command.run', { command: 'team-chart' }, async ($, e) => {
     if (e.args.trim() === 'stop') {
-      if (!chartStop) return { text: 'The org chart is not running.' }
-      chartStop()
-      chartStop = chartUrl = undefined
-      return { text: 'Org chart stopped.' }
+      return { text: (await stopChart($)) ? 'Org chart stopped.' : 'The org chart is not running.' }
     }
     const url = await ensureChart($)
     if (!url) return { text: 'The org chart could not start (is python3 installed?).' }

@@ -837,6 +837,8 @@ class H(BaseHTTPRequestHandler):
             self.send(tweaks_view(q.get("id") or DEFAULT))
         elif u.path == "/vendor/modern-screenshot.js":
             self.send((HERE / "vendor" / "modern-screenshot.js").read_bytes(), "text/javascript")
+        elif u.path == "/api/whoami":  # the plugin looks for a server of its session before starting one
+            self.send({"app": "team-kit-orgchart", "session": DEFAULT, "pid": os.getpid(), "token": TOKEN if self.headers.get("X-Team-Kit-Plugin") == "1" else None})
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":
@@ -937,6 +939,12 @@ class H(BaseHTTPRequestHandler):
             except ValueError:
                 return self.send({"ok": False, "error": "bad request"})
             return self.send(tweak_write(body.get("session") or DEFAULT, body))
+        if u.path == "/api/quit":  # the session ended: the plugin stops its server
+            if not self.token_ok():
+                return self.send_error(403)
+            self.send({"ok": True})
+            threading.Timer(0.2, lambda: os._exit(0)).start()
+            return
         if u.path == "/api/snap":
             return self.snap()
         if u.path == "/api/snap-upload":
@@ -961,6 +969,9 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     args = sys.argv[1:]
     port = 8765
+    detach = "--detach" in args
+    if detach:
+        args.remove("--detach")
     if "--port" in args:
         i = args.index("--port"); port = int(args[i + 1]); del args[i:i + 2]
     all_s = sessions()
@@ -977,6 +988,29 @@ if __name__ == "__main__":
     else:
         sys.exit(f"No free port in {port}-{port + 19}")
     print(f"Org chart for session {DEFAULT}: http://127.0.0.1:{p}/?id={DEFAULT}", flush=True)
+    if detach and hasattr(os, "fork"):
+        # Outlive the plugin that started it (a plugin reload ends its children): a new session,
+        # no tie to its pipes. It ends on /api/quit, or when the session has been still for long.
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+
+    def quit_when_still(hours=12):
+        """Ends the server once the session's logs have not changed for `hours` (a fallback when
+        the session ended without telling it)."""
+        while True:
+            time.sleep(600)
+            s = find_session(DEFAULT)
+            folder = Path(s["path"]).with_suffix("") if s else None
+            files = ([Path(s["path"])] + list((folder / "subagents").glob("agent-*.jsonl"))) if s else []
+            newest = max((f.stat().st_mtime for f in files if f.exists()), default=0)
+            if time.time() - newest > hours * 3600:
+                os._exit(0)
+
+    threading.Thread(target=quit_when_still, daemon=True).start()
 
     def restart_on_change():
         """Runs the new code when orgchart.py changes, on the same port, unless it does not compile."""
