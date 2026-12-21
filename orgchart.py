@@ -401,7 +401,8 @@ def conversation(sid, aid, after=None, before=None):
     # A spoken line the call passed on is also a typed message: show it once, as the message.
     norm = lambda x: " ".join(x.split())[:200]
     typed = {norm(it["text"]) for it in items if it["kind"] == "user"}
-    items = [it for it in items if not (it["kind"] == "voice" and it["who"].startswith("User") and norm(it["text"]) in typed)]
+    if not only_call:  # the call alone keeps the person's spoken lines: there no typed copy shows
+        items = [it for it in items if not (it["kind"] == "voice" and it["who"].startswith("User") and norm(it["text"]) in typed)]
     if only_call:
         items = [it for it in items if it["kind"] == "voice" or (it["kind"] == "note" and it["text"].startswith("Call "))]
     for it in items:
