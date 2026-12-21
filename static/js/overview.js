@@ -61,11 +61,11 @@ const EV_WORD = { you: "You", call: "Said on the call", start: "Started", report
 function dayStory(box) {
   tl.cmap = []; tl.cels = []; box.style.paddingTop = "0";
   $("#tlctitle").textContent = "Today"; $("#tlcsub").textContent = `what happened since ${clock(tl.d0)}: what you said, helpers, failures, long waits`; $("#tlback").hidden = $("#tlprompt").hidden = true;
-  const dy = $("#tlcols").getBoundingClientRect().top - box.getBoundingClientRect().top;
-  box.style.height = ($("#tlcols").offsetHeight - dy) + "px"; $("#tlchat").scrollTop = 0;
+  box.style.height = $("#tlcols").offsetHeight + "px";  // starts level with the bars, so Y() holds here too (measuring it went wrong while the page was scrolled)
+  $("#tlchat").scrollTop = 0;
   const ev = tl.dayEvents || [], rows = [];
   for (const e of [...ev].sort((a, b) => a.pri - b.pri || a.t - b.t)) {
-    const y = Y(e.t) + dy;
+    const y = Y(e.t);  // never above DTOP: the first row has its room
     let near = null, nd = Infinity;
     for (const r of rows) { const d = Math.abs(r.y - y); if (d < nd) { nd = d; near = r; } }
     if (near && nd < ROWH) near.more.push(e); else rows.push({ y, e, more: [] });
@@ -75,7 +75,7 @@ function dayStory(box) {
   box.innerHTML = (rows.length ? "" : `<p class="muted">Nothing happened today yet.</p>`) + rows.map((r, i) => {
     const e = r.e, a = tl.by[e.agent];
     const icon = e.kind === "start" && a ? agentBadge(a, "sm") : evIcon(e.kind);
-    return `<div class="dm ${e.kind}" data-r="${i}" style="top:${Math.max(0, Math.round(r.y - ROWH / 2))}px">${icon}<span>${esc(e.text.slice(0, 140))}</span>${r.more.length ? `<b>+${r.more.length}</b>` : ""}</div>`;
+    return `<div class="dm ${e.kind}" data-r="${i}" style="top:${Math.round(r.y - ROWH / 2)}px">${icon}<span>${esc(e.text.slice(0, 140))}</span>${r.more.length ? `<b>+${r.more.length}</b>` : ""}</div>`;
   }).join("");
 }
 function storyPop(ev, r) {

@@ -154,6 +154,7 @@ function buildScale() {
   if (tl.day) tl.folds = tl.folds.reduce((m, f) => { const l = m[m.length - 1]; if (l && f[0] - l[1] < 900) l[1] = f[1]; else m.push([...f]); return m; }, []);  // two folds a short burst apart: one band
   if (tl.day) {  // one screen: the day's start at the top, now at the bottom
     const pageTop = $("#tlcols").getBoundingClientRect().top + scrollY, folded = tl.folds.reduce((n, [a, b]) => n + b - a, 0);
+    tl.dayTop = pageTop;
     const room = Math.max(120, innerHeight - ($("#tldetail").offsetHeight || 50) - pageTop - DTOP - BOT - 2);
     tl.top = DTOP; tl.S = Math.max(1e-4, room - tl.folds.length * DFOLD) / Math.max(60, tl.end - from - folded);
     const bp = [[from, DTOP]];
@@ -322,11 +323,11 @@ function edgeText() {
 function layout() {
   if (tl.lo === null) return;
   const wasPinned = tl.pinned;
+  document.body.classList.toggle("tlday", tl.day);  // first: the Overview's taller lane headers count in the height buildScale fits the day into
   buildScale(); buildLanes();
   const H = Y(tl.end) + BOT, G = laneGeo();
   $("#tlcols").style.height = H + "px";
   document.querySelectorAll("#tlzoom button").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.zoom === "day") === tl.day)));
-  document.body.classList.toggle("tlday", tl.day);
   const n = tl.agents.length, ms = tl.msgs.size;
   $("#tlkick").textContent = `${tl.live ? "live" : "ended " + clock(tl.end)} · ${n} agent${n === 1 ? "" : "s"} · ${ms} message${ms === 1 ? "" : "s"} loaded · from ${new Date(tl.lo * 1000).toLocaleString()}`;
   edgeText(); if (tl.day) $("#tledge").textContent = "";
@@ -716,7 +717,7 @@ function laneHeads(G, off, Hv) {
     const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a, G.lw - cut - rcut) : { html: "", tip: "" };
     return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick to read its conversation.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
-      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
+      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}${a.id === "lead" && textFits("LEAD", 9, G.lw) ? `<span class="ld">LEAD</span>` : ""}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: the arrows, clear of the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.arrows[0]}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -859,5 +860,9 @@ cols.addEventListener("click", ev => {
   tlShow(null, h.m);
 });
 $("#tlback").onclick = () => { auto = true; tl.msg = null; tlShow(lastData?.call?.open ? "call" : "lead"); };
-new ResizeObserver(() => { const t = $("#tlhead"); document.documentElement.style.setProperty("--tlt", (($("header").offsetHeight || 0) + t.offsetHeight) + "px"); }).observe($("#tlhead"));
+// The chat starts under both headers, whichever changes height (the resources row arrives or wraps); the Overview, one screen high, is fitted again.
+{ const o = new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--tlt", (($("header").offsetHeight || 0) + $("#tlhead").offsetHeight) + "px");
+    if (tl.day && tl.lo !== null && Math.abs($("#tlcols").getBoundingClientRect().top + scrollY - tl.dayTop) >= 1) layout();
+  }); o.observe($("header")); o.observe($("#tlhead")); }
 addEventListener("themechange", () => { CSSV.clear(); paint(); });

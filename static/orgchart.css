@@ -307,7 +307,7 @@
   body.tlday .lh .tb { display: flex; width: calc(100% - 4px); height: 5px; border-radius: 2px; overflow: hidden; flex: none; }
   body.tlday .lh .tk { font-size: 9px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   body.tlday .lh.lead { background: color-mix(in srgb, var(--agent) 14%, transparent); border-radius: 6px; }
-  body.tlday .lh.lead::after { content: "LEAD"; font-size: 8px; font-weight: 700; letter-spacing: .05em; color: var(--lead-ink); }
+  body.tlday .lh .ld { font-size: 8px; font-weight: 700; letter-spacing: .05em; color: var(--lead-ink); }
   body.tlday #tlcols { cursor: zoom-in; }
   .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
   .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }
