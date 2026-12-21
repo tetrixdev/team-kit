@@ -12,6 +12,8 @@ sid = max(projects.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime).stem
 fails, n = [], 0
 tmp = tempfile.TemporaryDirectory()
 FILE = Path(tmp.name) / ".claude/team-kit/net.json"
+FILE.parent.mkdir(parents=True)  # no checks of this machine or of Claude's usage: they have nothing to do with it
+FILE.with_name("resources.json").write_text(json.dumps({"sources": [{"name": x, "disabled": True} for x in ("local", "claude")]}))
 procs = []
 
 
