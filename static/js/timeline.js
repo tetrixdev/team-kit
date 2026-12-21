@@ -514,8 +514,15 @@ function paint() {
     const d = t.right ? 1 : -1, w = AH * 0.45; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * (AH + 2), t.y - w); g.lineTo(t.x2 - d * (AH + 2), t.y + w); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
+  // An agent's band under the pointer in a resource strip: its column stays, the others dim.
+  const hb = tl.hover?.type === "res" && tl.lanes[tl.hover.agent] != null ? tl.by[tl.hover.agent] : null;
+  if (hb) {
+    const k = tl.lanes[hb.id], xa = k ? Math.max(G.lo, G.lx(k)) : G.x0, xb = k ? Math.min(G.hi, G.lx(k) + G.lw) : G.split, ya = Y(Math.max(hb.first, tl.lo)) - 4, yb = Y(endOf(hb)) + 4;
+    g.globalAlpha = 0.45; g.fillStyle = bg; g.beginPath(); g.rect(G.x0, off, G.lanesR - G.x0, Hv); if (xb > xa) g.rect(xa, ya, xb - xa, yb - ya); g.fill("evenodd"); g.globalAlpha = 1;
+  }
   chatLinks(g, G, off, bx(0));
   laneHeads(G, off, Hv);
+  for (const el of document.querySelectorAll("#tllabels .sh, #tllanes .lh")) el.classList.toggle("dim", !!hb && el.dataset.agent !== hb.id);
   if (tl.ih === innerHeight && tl.iw === innerWidth) tl.tRef = tAt(refY()); else if (tl.ih === undefined) { tl.ih = innerHeight; tl.iw = innerWidth; tl.tRef = tAt(refY()); }
   detail();
 }
@@ -557,6 +564,13 @@ function chatLinks(g, G, off, leadL) {
 $("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); const i = el ? (tl.cels || []).findIndex(c => c.el === el) : null; if (i !== tl.chatHover) { tl.chatHover = i < 0 ? null : i; paint(); } });
 $("#tlchat").addEventListener("mouseleave", () => { tl.chatHover = null; paint(); });
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
+// The role's name under a column's icon, only where all of it fits ("" otherwise).
+const NAMEW = new Map();
+function laneName(a, w) {
+  const n = nameOf(a).replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
+  if (!NAMEW.has(n)) { const c = document.createElement("canvas").getContext("2d"); c.font = `10px ${getComputedStyle(document.body).fontFamily}`; NAMEW.set(n, c.measureText(n).width); }
+  return NAMEW.get(n) + 4 <= w ? `<span class="ln">${esc(n)}</span>` : "";
+}
 function laneHeads(G, off, Hv) {
   const tRef = tAt(off + Hv), tTop = tAt(off), who = [];
   for (const a of tl.agents) {
@@ -575,7 +589,7 @@ function laneHeads(G, off, Hv) {
     const a = w.a, ink = agentInk(a.id), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
     return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" data-prompt="${esc(a.id === "lead" ? "lead" : a.type)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick for its role instructions.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
-      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
+      ${agentBadge(a)}${tl.day ? `<span class="cap"></span>${T.html}` : laneName(a, G.lw - cut - rcut)}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
@@ -595,7 +609,7 @@ function hitTest(ev) {
   if (best) return { type: "msg", id: best.m.id, m: best.m };
   if (tl.day && x > G.lanesR && x < G.rx - 4) return heatHit(y);
   const st = G.strips.find(st => x >= G.rx + st.x - 3 && x <= G.rx + st.x + st.w + 3);
-  if (st) return { type: "res", t: tAt(y), g: st.g };
+  if (st) return { type: "res", t: tAt(y), g: st.g, agent: st.g.band && bandAt(st.g.band, tAt(y), (x - G.rx - st.x) / st.w * 100, 300 / st.w) || undefined };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
   const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.S);
@@ -620,14 +634,14 @@ function detail() {
     ${tokHour(a.id, s[0]) ? `<div class="muted" style="font-size:12px">${tokHour(a.id, s[0])}</div>` : ""}<div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
 }
 // The resources strip on hover: each line with its colour and value at that moment.
-function resPop(ev, t, grp) {
+function resPop(ev, t, grp, hot) {
   const rows = grp.lines.map(l => {
     let lo = 0, hi = l.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l.pts[m][0] < t) lo = m + 1; else hi = m; }
     const near = [l.pts[lo - 1], l.pts[lo]].filter(p => p && Math.abs(p[0] - t) < 120 && p[1][l.k] != null).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
-    return fill("t-respop-row", { ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
+    return fill("t-respop-row", { cls: "rrow", ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
   });
   const pop = $("#tlpop");
-  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || (grp.band ? "" : '<div class="muted">No resource checks at this time.</div>')}${grp.band ? bandRows(grp.band, t) : ""}`;
+  pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || (grp.band ? "" : '<div class="muted">No resource checks at this time.</div>')}${grp.band ? bandRows(grp.band, t, hot) : ""}`;
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
   let x = ev.clientX - pw - 16, y = ev.clientY + 14;
@@ -699,7 +713,7 @@ cols.addEventListener("mousemove", ev => {
   else if (h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
   else if (h?.type === "heat") heatPop(ev, h.b);
   else if (h?.type === "str") strPop(ev, h);
-  else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g); }
+  else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g, h.agent); }
   else if (h?.type === "seg") segPop(ev, h, false);
   else { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); }
   if (key !== old) { tl.hover = h; paint(); }

@@ -153,15 +153,29 @@ function paintBand(g, st, X, t0, t1) {
   });
   g.restore();
 }
+const bandSample = t => {  // the sample nearest to t
+  let lo = 0, hi = uh.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (uh.pts[m][0] < t) lo = m + 1; else hi = m; }
+  return [uh.pts[lo - 1], uh.pts[lo]].filter(p => p && Math.abs(p[0] - t) < (tl.day ? 90 : 25)).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+};
+// Whose band is under the pointer, v % across the strip (slack: 3 px in %)? Many bands are thinner
+// than a pixel, so a helper's band within the slack wins over the wide greys. Null: nobody's.
+function bandAt(kind, t, v, slack) {
+  const p = bandSample(t); if (!p) return null;
+  let c = 0, best = null, bd = slack;
+  for (const id of bandOrder()) {
+    if (!p[1][id]) continue; const a = c; c += bandVal(kind, p[1][id]); if (USE_GREY[id]) continue;
+    const d = v < a ? a - v : v > c ? v - c : -1; if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
 // Hover rows for a band strip: each agent's share at that moment, with its icon as in the column header.
 const bandBadge = id => USE_GREY[id] ? `<span class="tile sm" style="background:${USE_GREY[id]}"></span>` : agentBadge({ id, type: useType(id) || "?" }, "sm");
-function bandRows(kind, t) {
-  let lo = 0, hi = uh.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (uh.pts[m][0] < t) lo = m + 1; else hi = m; }
-  const p = [uh.pts[lo - 1], uh.pts[lo]].filter(p => p && Math.abs(p[0] - t) < (tl.day ? 90 : 25)).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+function bandRows(kind, t, hot) {
+  const p = bandSample(t);
   if (!p) return '<div class="muted" style="font-size:12px">No process sample at this time.</div>';
-  const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2]).sort((a, b) => b[2] - a[2]);
+  const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2] || r[0] === hot).sort((a, b) => b[2] - a[2]);
   const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
-  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
+  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { cls: id === hot ? "rrow hot" : "rrow", badge: bandBadge(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
     value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("");
 }
 // A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
