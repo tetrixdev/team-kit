@@ -289,6 +289,18 @@ NOTE_TAGS = (("<task-notification>", "Background task finished"), ("<command-nam
              ("<local-command", "Command output"), ("Another Claude session sent a message", "Report from a helper"))
 
 
+# A tag, not any "<": in "(`<` → `<\\`)" a plain <[^>]+> runs on into the text and takes its start away.
+TAG = re.compile(r"<[/\\]*[A-Za-z][^<>]*>")
+
+
+def send_failed(b):
+    """Whether a SendMessage result says it did not arrive: an unknown name comes back as
+    {"success":false,...} without is_error."""
+    c = b.get("content")
+    c = c if isinstance(c, str) else text_of(c)
+    return bool(b.get("is_error")) or bool(re.match(r'\s*\{\s*"success"\s*:\s*false\b', c or ""))
+
+
 def note_of(text):
     for mark, label in NOTE_TAGS:
         if mark in text[:200]:
@@ -299,7 +311,7 @@ def note_of(text):
             if mark == "<task-notification>":
                 m = re.search(r"<summary>(.*?)</summary>", text, re.S)
                 return (m.group(1).strip() if m else label), ""
-            body = re.sub(r"<[^>]+>", "", text).strip()
+            body = TAG.sub("", text).strip()
             return label, body
     return None
 
@@ -368,7 +380,7 @@ class Conversation:
                 r = b.get("content")
                 r = r if isinstance(r, str) else text_of(r)
                 call = calls[b["tool_use_id"]]
-                call["result"], call["error"] = clean(r)[:3000], bool(b.get("is_error"))
+                call["result"], call["error"] = clean(r)[:3000], send_failed(b) if call["name"] == "SendMessage" else bool(b.get("is_error"))
 
     def view(self, helper_of):
         """Copies of the rows, for the caller to change."""
@@ -496,7 +508,7 @@ def log_events(path):
     with LOGS_LOCK:
         c = LOGS.get(path)
         if c is None or size < c["off"]:
-            c = LOGS[path] = {"off": 0, "events": [], "lock": threading.Lock()}
+            c = LOGS[path] = {"off": 0, "events": [], "sends": set(), "lock": threading.Lock()}
     with c["lock"]:
         if size == c["off"]:
             return c["events"]
@@ -528,6 +540,7 @@ def log_events(path):
                         name, inp = b.get("name") or "", b.get("input") if isinstance(b.get("input"), dict) else {}
                         msg = None
                         if name == "SendMessage":
+                            c["sends"].add(b.get("id"))
                             msg = {"to": str(inp.get("to") or ""), "text": str(inp.get("message") or ""), "summary": str(inp.get("summary") or "")}
                         elif name in ("Agent", "Task"):
                             msg = {"to": None, "text": str(inp.get("prompt") or ""), "summary": str(inp.get("description") or "")}
@@ -543,7 +556,7 @@ def log_events(path):
                 results = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
                 said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
                 if results or said:
-                    errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and b.get("is_error")]
+                    errs = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result" and (b.get("is_error") or b.get("tool_use_id") in c["sends"] and send_failed(b))]
                     # rows that start no work by themselves: a task notification, a slash command, the summary after a compaction
                     note = not results and ((e.get("origin") or {}).get("kind") == "task-notification" or bool(e.get("isCompactSummary"))
                                             or all(QUIET_ROW.match(b.get("text") or "") for b in blocks if b.get("type") == "text"))
@@ -773,6 +786,7 @@ def timeline(sid, window, before=None):
         return None
 
     messages, seen = [], set()
+    failed = {i for evs in logs.values() for ev in evs if ev[0] == "u" for i in ev[4]}
     for who, evs in logs.items():
         for ev in evs:
             if ev[0] != "a":
@@ -791,7 +805,7 @@ def timeline(sid, window, before=None):
                     continue
                 seen.add(c["id"])
                 messages.append({"id": c["id"], "t": ev[1], "from": who, "to": to, "kind": kind,
-                                 "summary": c["msg"]["summary"][:200], "text": c["msg"]["text"][:30000]})
+                                 "summary": c["msg"]["summary"][:200], "text": c["msg"]["text"][:30000], "failed": c["id"] in failed})
     messages.sort(key=lambda m: m["t"])
     messages = [m for m in messages if start <= m["t"] <= end]
 

@@ -13,7 +13,7 @@ const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => 
 const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The whole day on one screen"]];
 const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 62, MAXLW = 110, MAXLW2 = 180, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
-  agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
+  agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, vk: 1, vkNow: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 const pad2 = n => String(n).padStart(2, "0");
 const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
@@ -70,7 +70,7 @@ async function ensureDay() {  // load back to the day's start (once; live update
   tl.early = false;
   if (tl.again) { tl.again = false; loadTimeline(); }
 }
-function tlReset() { Object.assign(tl, { res: null, resT: 0, resl: [], lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, hover: null, early: false }); }
+function tlReset() { Object.assign(tl, { res: null, resT: 0, resl: [], lo: null, end: null, agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", seen: {}, msg: null, pinned: true, hover: null, early: false }); }
 
 // ---- Data: windows of the run, merged; earlier windows load when the person scrolls up ----
 const api = (path, q) => fetch(`/api/${path}?id=${encodeURIComponent(sid)}&${q}`).then(r => r.json());
@@ -349,17 +349,18 @@ function layout() {
 // Messages between agents stand in it as rows of their own, by time: all of them in the lead's chat and
 // the call, in a helper's chat only its own. The rows that carried the same message go: the call that
 // sent it, the note or brief that delivered it, and "Agent … finished" when its report is there.
-const squash = s => String(s || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+const squash = s => String(s || "").replace(/<[/\\]*[A-Za-z][^<>]*>/g, "")  // tags only: a lone "<" stays, as TAG in orgchart.py
+  .replace(/\s+/g, " ").trim();
 function chatItems() {
   if (tl.msg) return [];
   const src = tl.src, all = src === "lead" || src === "call", me = all ? "lead" : src;
-  const msgs = [...tl.msgs.values()].filter(m => all || m.from === src || m.to === src), failed = new Set();
+  const msgs = [...tl.msgs.values()].filter(m => all || m.from === src || m.to === src);
   const heads = msgs.filter(m => m.to === me).map(m => m.head ??= squash(m.text).slice(0, 120)).filter(Boolean);
   const reports = msgs.filter(m => m.kind === "report"), told = new Map(), rows = [];
   const carried = it => { it.flat ??= squash(it.detail || it.text); return heads.some(h => it.flat.includes(h)); };
   for (const it of tl.conv[src] || []) {
     if (it.kind === "tools") {
-      const calls = it.calls.filter(c => { const sent = tl.msgs.has(c.id); if (sent && c.error) failed.add(c.id); return !sent; });
+      const calls = it.calls.filter(c => !tl.msgs.has(c.id));
       if (calls.length === it.calls.length) rows.push(it);
       else if (calls.length) rows.push({ ...it, calls, failed: calls.filter(c => c.error).length, running: calls.filter(c => c.result === null).length, helpers: calls.filter(c => c.helper).length });
       continue;
@@ -372,7 +373,7 @@ function chatItems() {
     } else if (it.kind === "user" && !all && carried(it)) continue;
     rows.push(it);
   }
-  return msgs.map(m => ({ kind: "agentmsg", t: m.t, m: failed.has(m.id) ? { ...m, failed: true } : m })).concat(rows).sort((a, b) => a.t - b.t);
+  return msgs.map(m => ({ kind: "agentmsg", t: m.t, m })).concat(rows).sort((a, b) => a.t - b.t);
 }
 function drawChat() {
   const src = tl.src, h = tl.by[src], box = $("#tlchatin"), chat = $("#tlchat");
@@ -388,9 +389,13 @@ function drawChat() {
   box.style.height = "";
   const items = tl.items = chatItems();  // kept: the rows are measured against what was drawn
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
+  // The keyboard focus stays on what it was on: the same place in the same row.
+  const fel = box.contains(document.activeElement) ? document.activeElement : null, frow = fel?.closest(".ci"), can = "a, button, summary";
+  const fkey = frow && tl.cels?.find(c => c.el === frow)?.key, fn = frow ? [...frow.querySelectorAll(can)].indexOf(fel) : -1;
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + chatHtml(items, src, (h, i) => `<div class="ci" data-i="${i}">${h}</div>`);
   const held = tl.cels?.[tl.chatHover];  // the row under the mouse stays the hovered one through a live redraw
   measureChat(items);
+  if (fkey && fn >= 0) tl.cels.find(c => c.key === fkey)?.el.querySelectorAll(can)[fn]?.focus({ preventScroll: true });
   const i = held ? tl.cels.findIndex(c => c.t === held.t && c.kind === held.kind && c.msg === held.msg) : -1; tl.chatHover = i < 0 ? null : i;
 }
 // Where each chat row stands, and the map from bar positions to chat positions. Again after any
@@ -443,18 +448,20 @@ function pAt(C) {
 // many of chat. Let go when the bars are scrolled; at the bottom of the chat the page is pinned again.
 const chatPad = px => { $("#tlchatin").style.paddingBottom = px > 0 ? px + "px" : ""; };
 const chatEnd = () => $("#tlchatin").offsetHeight - (parseFloat($("#tlchatin").style.paddingBottom) || 0);  // where the rows end
-function holdRow(c) { if (c) { tl.hold = { key: c.key, top: c.top - $("#tlchat").scrollTop, y: scrollY }; tl.pinned = false; } }
+function holdRow(c, click) { if (c) { tl.hold = { key: c.key, top: c.top - $("#tlchat").scrollTop, y: scrollY, click }; tl.pinned = false; } }
 function dropHold() { tl.hold = null; chatPad(0); }
 function applyHold() {
   const h = tl.hold; if (!h) return false;
   const c = tl.msg || tl.day ? null : tl.cels.find(c => c.key === h.key), chat = $("#tlchat"); if (!c) { dropHold(); return false; }
   const want = Math.max(0, c.top - h.top), short = want + chat.clientHeight - chatEnd();
-  if (Math.abs(short) <= 1 || (h.end && short < 0)) { dropHold(); tl.pinned = true; return false; }  // at the bottom (again)
-  // Closed so much that the rows end above the chat's bottom: room below, until new rows have filled it.
+  if (Math.abs(short) <= 1 || (h.end && short < 0) || (short > 0 && !h.click)) { dropHold(); tl.pinned = true; return false; }  // at the bottom (again)
+  // Closed so much that the rows end above the chat's bottom: just enough room below to hold the clicked
+  // row, until new rows have filled it or the person scrolls or clicks elsewhere (roomBelow).
   h.end = short > 0; chatPad(short); chat.scrollTop = want; tl.chatSet = chat.scrollTop;
   barsToChat();
   return true;
 }
+const roomBelow = () => !tl.day && !tl.msg && !!tl.hold?.end;
 function barsToChat() {  // the bars to the moment at the chat's bottom
   const chat = $("#tlchat"), p = pAt(chat.scrollTop + chat.clientHeight);
   p == null ? scrollTo(0, document.documentElement.scrollHeight) : scrollToY(p);
@@ -462,12 +469,42 @@ function barsToChat() {  // the bars to the moment at the chat's bottom
 }
 function pinChat() { dropHold(); tl.pinned = true; scrollTo(0, document.documentElement.scrollHeight); sync(); paint(); }
 // Before the row changes: a click (or Enter) on anything that opens in the chat.
-const holdClicked = el => holdRow((tl.cels || []).find(c => c.el === el.closest("#tlchat .ci")));
+const holdClicked = el => holdRow((tl.cels || []).find(c => c.el === el.closest("#tlchat .ci")), true);
 document.addEventListener("click", e => { const s = e.target.closest("#tlchat summary"); if (s) holdClicked(s); }, true);
 // Down, with the bars already at the end but the chat held above its own: to the bottom of both.
 const atPageEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
-addEventListener("wheel", e => { if (tl.hold && e.deltaY > 0 && !e.shiftKey && !e.target.closest?.("#tlchat, .open") && atPageEnd()) pinChat(); }, { passive: true });
-addEventListener("keydown", e => { if (tl.hold && e.key === "End" && e.target === document.body) pinChat(); });
+// Room below a closed row goes with the first scroll of the chat, any way it is scrolled: there is
+// often nothing left to scroll down, so no scroll event would come.
+const innerScroll = (el, dy) => { for (; el && el.id !== "tlchat"; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY) && (dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0)) return true; return false; };
+addEventListener("wheel", e => {
+  if (!tl.hold || !e.deltaY || e.shiftKey || e.ctrlKey) return;
+  if (e.target.closest?.("#tlchat")) { if (roomBelow() && !innerScroll(e.target, e.deltaY)) pinChat(); }
+  else if (e.deltaY > 0 && !e.target.closest?.(".open") && atPageEnd()) pinChat();
+}, { passive: true });
+addEventListener("keydown", e => {
+  if (!tl.hold || e.altKey || e.metaKey) return;
+  const inChat = !!e.target.closest?.("#tlchat"), down = ["End", "PageDown", "ArrowDown"].includes(e.key) || (e.key === " " && !e.shiftKey && !e.target.closest?.("button, summary, a"));
+  if (inChat ? e.key === "End" || (roomBelow() && (down || ["Home", "PageUp", "ArrowUp"].includes(e.key))) : e.target === document.body && down && (e.key === "End" || atPageEnd())) pinChat();
+});
+// (The click on a tool row has redrawn the chat by now: its target is no longer in the page, its path still is.)
+document.addEventListener("click", e => { if (roomBelow() && !(e.composedPath().includes($("#tlchat")) && e.target.closest("summary, [data-toggle]"))) pinChat(); }, true);
+// New messages below what the chat shows, while it does not follow: a button that goes to the newest.
+// Counted are words (the person's and the lead's; in a helper's chat the helper's own), not the lines
+// for messages between agents, which come in all the time. Per chat, tl.seen has the rows that were
+// there at first or have been above the chat's bottom edge.
+function newBelow() {
+  const b = $("#tlnew button"); let n = 0;
+  if (!tl.day && !tl.msg && tl.cels?.length) {
+    const chat = $("#tlchat"), end = chat.scrollTop + chat.clientHeight, first = !tl.seen[tl.src], seen = tl.seen[tl.src] ||= new Set(), helper = tl.src !== "lead" && tl.src !== "call";
+    for (const c of tl.cels) {
+      if (first || tl.pinned || c.top + Math.min(c.h, 40) <= end + 2) seen.add(c.key);
+      else if (!seen.has(c.key) && (c.kind === "assistant" || (c.kind === "user" && !helper))) n++;
+    }
+  }
+  if (b.hidden !== !n) b.hidden = !n;
+  const text = `${n} new message${n === 1 ? "" : "s"} ↓`; if (n && b.textContent !== text) b.textContent = text;
+}
+$("#tlnew button").onclick = () => pinChat();
 // The chat's rows changed height without a redraw: measure them again, keep a held row in place (else
 // a pinned page pinned, else the bars their moment and the chat follows) and repaint the links.
 // Called from the ResizeObserver (after layout, before the frame is drawn) and from a details toggle.
@@ -490,9 +527,9 @@ $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat:
   if (tl.msg || Math.abs(chat.scrollTop - tl.chatSet) < 1.5) return;
   if (performance.now() - (tl.chatUser || 0) > 1200) return sync();
   const short = chat.scrollTop + chat.clientHeight - chatEnd();
-  if (Math.abs(short) <= 1.5) return pinChat();
-  chatPad(short); tl.chatSet = chat.scrollTop;
-  holdRow(tl.cels.find(c => c.top + c.h > chat.scrollTop)); if (tl.hold) tl.hold.end = short > 0;
+  if (short >= -1.5) return pinChat();  // at the end of the rows, or in the room left below a closed one
+  chatPad(0); tl.chatSet = chat.scrollTop;
+  holdRow(tl.cels.find(c => c.top + c.h > chat.scrollTop));
   barsToChat();
 });
 for (const ev of ["wheel", "pointerdown", "touchmove", "keydown"]) $("#tlchat").addEventListener(ev, () => tl.chatUser = performance.now(), { passive: true });
@@ -641,7 +678,7 @@ function paint() {
   for (const el of document.querySelectorAll("#tllabels .sh, #tllanes .lh")) el.classList.toggle("dim", !!hb && el.dataset.agent !== hb.id);
   for (const el of document.querySelectorAll("#tllanes .lh")) { const on = !tl.msg && !tl.day && el.dataset.agent === tl.src; el.classList.toggle("sel", on); el.setAttribute("aria-pressed", on); }  // whose chat is shown
   if (tl.ih === innerHeight && tl.iw === innerWidth) tl.tRef = tAt(refY()); else if (tl.ih === undefined) { tl.ih = innerHeight; tl.iw = innerWidth; tl.tRef = tAt(refY()); }
-  detail();
+  newBelow(); detail();
 }
 // Which chat message belongs where: a short line from each message in view to its moment on the
 // lead's column. What the person said points into the lead; what the lead (or Claude on a call) said
