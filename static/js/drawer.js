@@ -39,6 +39,19 @@ function sides(src) {
   const n = short(h.type || "helper");
   return { you: { name: "Lead", av: badge("lead", "L", "av") }, claude: { name: n, av: badge(h.type, n.slice(0, 1).toUpperCase(), "av", agentInk(h.id)) } };
 }
+// A message between agents: one quiet line, its full text on a click. The text is only turned into
+// HTML once the row is opened (amBody): a day has hundreds of them, up to 30,000 characters each.
+const amAgent = id => tl.by[id] || { id, type: "?" };
+const amLine = m => (m.kind !== "report" && m.summary.trim()) || (m.text.split("\n").map(l => l.replace(/^[#>\s-]+|\*\*|`/g, "").trim()).find(Boolean) || "(no text)").slice(0, 200);
+function amBody(m) {
+  const links = [m.from, m.to].filter(id => id !== "lead" && id !== tl.src && tl.by[id]);
+  return `<div class="md">${md(m.text)}</div>${links.map(id => `<button type="button" class="link" data-agent="${esc(id)}">Open ${esc(nameOf(tl.by[id]))}'s chat →</button>`).join("")}`;
+}
+function amHtml(m) {
+  const A = amAgent(m.from), B = amAgent(m.to), key = "m:" + m.id, open = opened.has(key);
+  const what = { start: "started it", report: "report" }[m.kind] || "message";
+  return `<details class="am" data-open="${esc(key)}" data-am="${esc(m.id)}"${open ? " open" : ""}><summary title="${esc(`${nameOf(A)} → ${nameOf(B)} · ${what}${m.failed ? " · not delivered" : ""}`)}">${agentBadge(A)}<span class="ar">→</span>${agentBadge(B)}<span class="sm${m.failed ? " bad" : ""}">${esc(amLine(m))}</span><time>${clock(m.t)}</time></summary><div class="amb">${open ? amBody(m) : ""}</div></details>`;
+}
 // One row. prev is the speaker of the message before (tools and notes between keep a run together):
 // a run of messages from one speaker shows its name, logo and time once.
 function itemHtml(m, prev = null, S = sides()) {
@@ -50,6 +63,7 @@ function itemHtml(m, prev = null, S = sides()) {
     return `<div class="run ${open ? "open" : ""}"><button data-toggle="${esc(key)}">${chev}<span class="label">${runLabel(m)}</span></button>
       ${open ? `<div class="calls">${m.calls.map(callRow).join("")}</div>` : ""}</div>`;
   }
+  if (m.kind === "agentmsg") return amHtml(m.m);
   if (m.kind === "note") return `<div class="note">${m.detail ? `<details${detAttr(m)}><summary>${esc(m.text)}</summary><pre>${esc(m.detail)}</pre></details>` : esc(m.text)}</div>`;
   const who = speaker(m), voice = m.kind === "voice", t = m.t ? clock(+m.t) : "";
   if (who === "sys") return `<div class="note sys"><details${detAttr(m)}><summary>${esc((m.text || "").replace(/<[^>]*>/g, " ").trim().slice(0, 80))}</summary><div class="md">${md(m.text)}</div></details></div>`;
@@ -99,6 +113,7 @@ document.addEventListener("click", e => {
 // redraws; in the timeline's chat the rows moved, so they are measured again and the bars recoupled.
 document.addEventListener("toggle", e => {
   const d = e.target; if (!(d instanceof HTMLDetailsElement) || !d.dataset.open) return;
+  if (d.open && d.dataset.am) { const b = d.querySelector(".amb"), m = tl.msgs.get(d.dataset.am); if (m && !b.innerHTML) b.innerHTML = amBody(m); }
   d.open ? opened.add(d.dataset.open) : opened.delete(d.dataset.open);
   if (d.closest("#tlchat")) chatReflowed();
 }, true);

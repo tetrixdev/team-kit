@@ -311,7 +311,34 @@ function layout() {
 }
 
 // The chat column: the lead, the call, a helper, or one message that was clicked.
-function chatItems() { return tl.msg ? [] : (tl.conv[tl.src] || []); }
+// Messages between agents stand in it as rows of their own, by time: all of them in the lead's chat and
+// the call, in a helper's chat only its own. The rows that carried the same message go: the call that
+// sent it, the note or brief that delivered it, and "Agent … finished" when its report is there.
+const squash = s => String(s || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+function chatItems() {
+  if (tl.msg) return [];
+  const src = tl.src, all = src === "lead" || src === "call", me = all ? "lead" : src;
+  const msgs = [...tl.msgs.values()].filter(m => all || m.from === src || m.to === src), failed = new Set();
+  const heads = msgs.filter(m => m.to === me).map(m => m.head ??= squash(m.text).slice(0, 120)).filter(Boolean);
+  const reports = msgs.filter(m => m.kind === "report"), told = new Map(), rows = [];
+  const carried = it => { it.flat ??= squash(it.detail || it.text); return heads.some(h => it.flat.includes(h)); };
+  for (const it of tl.conv[src] || []) {
+    if (it.kind === "tools") {
+      const calls = it.calls.filter(c => { const sent = tl.msgs.has(c.id); if (sent && c.error) failed.add(c.id); return !sent; });
+      if (calls.length === it.calls.length) rows.push(it);
+      else if (calls.length) rows.push({ ...it, calls, failed: calls.filter(c => c.error).length, running: calls.filter(c => c.result === null).length, helpers: calls.filter(c => c.helper).length });
+      continue;
+    }
+    if (it.kind === "note") {
+      const fin = /^Agent "(.*)" (finished|completed)$/.exec(it.text), since = fin ? told.get(fin[1]) ?? -Infinity : 0;
+      if (fin) told.set(fin[1], it.t);
+      // Its report since the last time it finished: an agent woken again may finish without a new one.
+      if (fin ? reports.some(m => m.t > since && m.t <= it.t + 1 && tl.by[m.from]?.description === fin[1]) : it.text === "Report from a helper" && carried(it)) continue;
+    } else if (it.kind === "user" && !all && carried(it)) continue;
+    rows.push(it);
+  }
+  return msgs.map(m => ({ kind: "agentmsg", t: m.t, m: failed.has(m.id) ? { ...m, failed: true } : m })).concat(rows).sort((a, b) => a.t - b.t);
+}
 function drawChat() {
   const src = tl.src, h = tl.by[src], box = $("#tlchatin"), chat = $("#tlchat");
   $("#tlctitle").textContent = tl.msg ? `${nameOf(tl.by[tl.msg.from] || { id: tl.msg.from, type: "?" })} → ${nameOf(tl.by[tl.msg.to] || { id: tl.msg.to, type: "?" })}` : src === "lead" ? "Lead" : src === "call" ? "Voice call" : (h?.description || src);
@@ -324,22 +351,23 @@ function drawChat() {
   if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; tl.cels = []; return; }
   if (tl.day) return dayStory(box);
   box.style.height = "";
-  const items = chatItems();
+  const items = tl.items = chatItems();  // kept: the rows are measured against what was drawn
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + chatHtml(items, src, (h, i) => `<div class="ci" data-i="${i}">${h}</div>`);
   tl.cur = -1; tl.chatHover = null; measureChat(items);
 }
 // Where each chat row stands, and the map from bar positions to chat positions. Again after any
 // change of the rows' heights (a <details> opened, an image or font loaded): see chatReflowed().
-function measureChat(items = chatItems()) {
+function measureChat(items = tl.items || []) {
   const box = $("#tlchatin");
   // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
   // shows them together instead of jumping a whole message for a pixel of bar movement.
   let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = [];
+  tl.cur = -1;  // the highlight is placed anew: the same row may stand elsewhere now
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i]; if (!it) continue;
     const B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note" });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note", msg: it.kind === "agentmsg" ? it.m.id : null });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -563,7 +591,7 @@ function chatLinks(g, G, off, leadL) {
   const you = cssVar("--you"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;
   const head = (x, y, d, sz) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - d * sz, y - sz * 0.45); g.lineTo(x - d * sz, y + sz * 0.45); g.closePath(); g.fill(); };
   for (const i of vis) {
-    const c = cels[i], on = i === cur;
+    const c = cels[i], on = i === cur; if (c.msg && !on) continue;  // between agents: its arrow is on the bars; a line only when hovered or at the bottom
     const yc = Math.max(cr.top + 2, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
     if (!on && (yb < off || yb > off + (cr.bottom - cr.top))) continue;
     const dir = c.kind === "user" ? 1 : c.kind === "assistant" ? -1 : 0;
@@ -576,8 +604,14 @@ function chatLinks(g, G, off, leadL) {
   }
   g.globalAlpha = 1;
 }
-$("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); const i = el ? (tl.cels || []).findIndex(c => c.el === el) : null; if (i !== tl.chatHover) { tl.chatHover = i < 0 ? null : i; paint(); } });
-$("#tlchat").addEventListener("mouseleave", () => { tl.chatHover = null; paint(); });
+// A row under the mouse: its line drawn strong; a message between agents also lights its arrow.
+function chatHover(i) {
+  const id = tl.cels?.[i]?.msg || null, was = tl.hover?.chat ? tl.hover.id : null;
+  if (i === tl.chatHover && id === was) return;
+  tl.chatHover = i; if (id !== was) tl.hover = id ? { type: "msg", id, chat: true } : null; paint();
+}
+$("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"), i = el ? (tl.cels || []).findIndex(c => c.el === el) : -1; chatHover(i < 0 ? null : i); });
+$("#tlchat").addEventListener("mouseleave", () => chatHover(null));
 // Sticky lane headers: who holds each lane at the bottom line (else the latest one above it in view).
 // The role's name under a column's icon, only where all of it fits ("" otherwise).
 const NAMEW = new Map();
