@@ -34,11 +34,21 @@ def kpis(judge):
 FIELDS = ['Measured', 'How', 'Poor', 'Good', 'Excellent', 'Judge', 'Evidence', 'Gaming', 'Known so far']
 def find(sec, start): return next((v for k, v in sec.items() if k.startswith(start)), None)
 
+def mrows(p):  # the rows of a profile's table of models: job, model, effort, why, try against
+    ls = [l for l in find(sections(p), 'Model').splitlines() if l.startswith('|')][2:]
+    return [[c.strip() for c in l.strip()[1:-1].split('|')] for l in ls]
+def mtable(files, roles):
+    return '| Role | Job | Model | Effort | Why | Try against |\n|-|-|-|-|-|-|\n' + '\n'.join(
+        f'| {"**" + nm(r) + "**" if i == 0 else ""} | {" | ".join(x)} |' for r in roles for i, x in enumerate(mrows(split(files[r])[1])))
+
 def check(r, t):
     fm, p, j, _ = split(t); s = sections(p); bad = []
-    want = ['Minimum requirements', 'Rules for'] if r == 'shared' else ['Purpose', 'When', 'Primary goal', 'Secondary goals',
+    want = ['Minimum requirements', 'Rules for'] if r == 'shared' else ['Purpose', 'When', 'Model and effort', 'Primary goal', 'Secondary goals',
         'What you do', 'What you own', 'Minimum requirements', 'What you are judged on', 'What you hand over', 'Never']
     bad += [w for w in want if not find(s, w)]
+    if r != 'shared':
+        for w in ('One step up:', 'One step down:'): bad += [w] if w not in (find(s, 'Model') or '') else []
+        bad += [f'model row "{x[0]}"' for x in mrows(p) if len(x) != 5 or not re.match(r'inherit|opus|sonnet|haiku|fable|your choice|same|the model of', x[1]) or not re.match(r'(low|medium|high|xhigh|max|the same as that one)$', x[2])]
     ks = kpis(j); lo, hi = (2, 2) if r == 'shared' else (3, 5)
     if not lo <= len(ks) <= hi: bad.append(f'{len(ks)} measures')
     bad += [f'{k}: {f}' for k, v in ks for f in FIELDS if f not in v]
@@ -95,12 +105,40 @@ def role_html(r, t):
     h += f'<section class="role" id="{r}"><h2>{nm(r)} {tag}</h2><p class="lead">{inl(s["Purpose"])}</p><div class="note">{md(re.sub(r"^# .*", "", rev).strip())}</div>'
     def part(title, start): return f'<h3>{title}</h3>' + md(find(s, start))
     h += '<div class="two"><div>' + part('When to use', 'When') + '</div><div>' + part('Primary goal', 'Primary') + part('Secondary goals, in order', 'Secondary') + '</div></div>'
+    h += part('Model and effort', 'Model')
     n = len(re.findall(r'^- ', rules[1], re.M))
     h += f'<details><summary>What it does: {n} working rules</summary>{md(rules[1])}</details>'
     h += part('What it owns, may decide, must ask', 'What you own') + part('Minimum requirements, yes or no', 'Minimum')
     h += '<h3>Measures</h3>' + kpi_html(ks) + '<div class="two"><div>' + part('Hands over', 'What you hand') + '</div><div>' + part('Never', 'Never') + '</div></div>'
     h += f'<p class="file">File: <code>drafts/roles/{r}.md</code>. How the lead picks it: {inl(desc[1])}</p><a class="up" href="#top">Back to the overview</a></section>'
     return h
+
+# ---- the goal loop: a picture, then the text, one fold per part
+STEPS = [('You', 'Describe the goal', 'High level, in your own words.'), ('Lead', 'Parts and tests', 'Proposes a test for each part. Back and forth.'),
+    ('You', 'Say yes', 'Only then does the main work start.'), ('Team', 'Build and score', 'Each version is tested. Scores are kept.'),
+    ('Challengers', 'Slowing? Other ways', 'Two or three really different methods, with a limit.'), ('You and lead', 'Look together', 'Goal, scores and result side by side. Does the score match what you see?')]
+def loop_pic():
+    return '<ol class="loop">' + ''.join(f'<li class="s{i}"><span>{w}</span><b>{i}. {a}</b><em>{b}</em></li>' for i, (w, a, b) in enumerate(STEPS, 1)) + '''</ol>
+<p class="back"><b>After step 6:</b> the score matches and the goal is not reached: on with step 4. The score doesn't match what you see: back to step 2, the test gets better and older versions are scored again. No slowing: step 5 is skipped.</p>'''
+def folds(t, first=False):
+    top, *parts = re.split(r'^## ', re.sub(r'^# .*\n', '', t), flags=re.M)
+    return md(top) + ''.join(f'<details><summary>{inl(p.split(chr(10), 1)[0])}</summary>{md(p.split(chr(10), 1)[1])}</details>' for p in parts)
+
+BUILDS_ON = '''## New texts, and the present rules they build on
+
+The present rules stay. Where a new text says the same thing, it makes it checkable.
+
+| New | Was there already | What is new |
+|-|-|-|
+| Goal loop: goal in the person's words | lead.md, way of working step 1 | the lead always starts it; parts, a test per part, a date of agreement |
+| Goal loop: blind comparison | critic.md, "Doubting the tests" | swapped order, three judges, number of pairs, the person's own blind check |
+| Goal loop: slowing | "Beware of a local high" (an hour without gain), "Sunk cost" (tries in one structure) | figures for slow projects too, who notices, how many Challengers, their limit |
+| Goal loop: the wrong test | "If the person sees something the tests do not", "A test change is not progress" | the fixed order of steps, the log, regular looks together |
+| Goal loop: who decides on a test | "the breaker decides", "only the goal and acceptance tests change with the person" | the two put side by side: agreed tests the person, working tests the Breaker |
+| Goal loop: old work | "Sunk cost", "Nothing is sacred", `docs/tried.md` | the question the lead asks itself; what can be reused is written down |
+| Shared documentation | `docs/tried.md`, the tests' README, CLAUDE.md, the way-of-working document | one index, working agreements, the Flow watcher rewrites them and checks the effect |
+| Models and effort | "a quick-change Builder ... at low effort" | everything else |
+'''
 
 # ---- coverage: every bullet of today's files, looked up word for word
 CHANGED = {
@@ -146,6 +184,7 @@ def coverage(files):
             tot['stays'] += 1; s = norm(re.sub(r'^(- |\|)', '', l)).replace('|', '/')
             rows.append(f'| {s if len(s) < 110 else s[:s.rfind(" ", 0, 107)] + " ..."} | {cur} | stays |')
     out.append('## docs/way-of-working.md\n\nThis document stays as it is: it explains the method and carries the examples. The profiles don\'t replace it. Proposed after your yes: add the new roles to its table of roles, and change "eight roles" in its last part.\n\n| Rule or line | Its heading | How |\n|-|-|-|\n' + '\n'.join(rows))
+    out.append(BUILDS_ON)
     head = f'''# Where every rule went
 
 Made by `build.py`, which looks up each rule of the present files word for word in the drafts, and stops when one has no place. Present files: the version this branch started from.
@@ -158,6 +197,13 @@ Made by `build.py`, which looks up each rule of the present files word for word 
     return head + '\n' + '\n\n'.join(out) + '\n', tot
 
 CSS = '''
+.loop{list-style:none;padding:0;margin:14px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:34px}
+.loop li{position:relative;margin:0;border:2px solid var(--acc);border-radius:10px;padding:10px 14px;background:var(--accbg)}.loop li *{display:block;font-style:normal}.loop span{font-size:13px;color:var(--soft)}.loop b{font-size:18px}.loop em{font-size:15px}
+.loop .s4{grid-area:2/3}.loop .s5{grid-area:2/2;border-style:dashed;border-color:var(--new);background:var(--newbg)}.loop .s6{grid-area:2/1}
+.loop li::after{position:absolute;font-size:24px;line-height:1;color:var(--acc);font-weight:700}
+.loop .s1::after,.loop .s2::after{content:"\\2192";right:-30px;top:calc(50% - 12px)}.loop .s3::after{content:"\\2193";bottom:-31px;left:calc(50% - 8px)}.loop .s4::after,.loop .s5::after{content:"\\2190";left:-30px;top:calc(50% - 12px)}.loop .s6::after{content:"\\2197";top:-33px;right:-30px}
+@media(max-width:700px){.loop{grid-template-columns:1fr;gap:30px}.loop li.s4,.loop li.s5,.loop li.s6{grid-area:auto}.loop li.s1::after,.loop li.s2::after,.loop li.s3::after,.loop li.s4::after,.loop li.s5::after{content:"\\2193";top:auto;right:auto;bottom:-29px;left:calc(50% - 8px)}.loop li.s6::after{content:none}}
+.scroll td{min-width:90px}
 :root{--bg:#faf9f6;--card:#fff;--ink:#22252a;--soft:#5b616b;--line:#dcdad3;--acc:#1f5fa8;--accbg:#e8f0fa;--new:#8a3f0b;--newbg:#fdeedd;--p:#a3302a;--g:#7a5b00;--e:#1d6b3f}
 @media(prefers-color-scheme:dark){:root{--bg:#16181c;--card:#1f2228;--ink:#e8e9eb;--soft:#a9afb9;--line:#363a43;--acc:#8fbdf2;--accbg:#22324a;--new:#ffbd85;--newbg:#47301d;--p:#ff9d95;--g:#e8c766;--e:#83d6a4}}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:56px}
@@ -200,14 +246,18 @@ def main():
         rows += f'<tr><td><a href="#{r}"><b>{nm(r)}</b></a> {"<span class=\'tag new\'>new</span>" if r in NEW else ""}</td><td data-l="Why it exists">{inl(s["Purpose"])}</td><td data-l="Primary goal">{inl(s["Primary goal"])}</td><td data-l="Judged on">{k}</td></tr>'
     _, sp, sj, sr = split(files['shared']); ss = sections(sp); allk = [v['Measured'] for t in files.values() for _, v in kpis(split(t)[2])]
     count = {k: allk.count(k) for k in BADGE}
-    nav = '<nav><a href="#top">Decisions</a><a href="#ov">All roles</a>' + ''.join(f'<a href="#{r}">{nm(r)}</a>' for r in roles) + '<a href="#shared">Shared</a><a href="#more">Format and rules</a></nav>'
+    nav = '<nav><a href="#top">Goal loop</a><a href="#decs">Decisions</a><a href="#ov">All roles</a><a href="#models">Models</a><a href="#docs">Shared docs</a>' + ''.join(f'<a href="#{r}">{nm(r)}</a>' for r in roles) + '<a href="#shared">Shared</a><a href="#more">Format and rules</a></nav>'
     page = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Function profiles for the team: review</title><style>{CSS}</style></head><body id="top">{nav}<main>
 <h1>Function profiles for the team: review</h1>
-<p>Drafts for {len(roles)} roles: the lead, your 8 helpers and {len(NEW)} new ones. Nothing here is in use yet. First {nd} decisions; answer with codes such as "1A 2A". Then every role on one screen, then each role in full.</p>
+<p>Drafts for {len(roles)} roles: the lead, your 8 helpers and {len(NEW)} new ones. Nothing here is in use yet. First the goal loop, then {nd} decisions; answer with codes such as "1A 2A". Then all roles on one screen, models and effort, the shared documentation, and each role in full.</p>
 <p>No role is merged or dropped. The Breaker's work is split: reading a change goes to the Reviewer.</p>
-<h2>Your decisions</h2><div class="decs">{decs}</div>
+<section class="role" id="loop"><h2>The goal loop <span class="tag new">new</span></h2><p class="lead">You say what you want to reach. The lead turns it into tests you agree on, and starts this by itself for every larger piece of work.</p>{loop_pic()}
+{folds(rd(f"{D}/goal-loop.md"))}<h3>What the goal file looks like, with a made-up example</h3><details><summary>docs/goal.md, filled in</summary>{md(rd(f"{D}/goal-template.md").split(chr(10), 1)[1])}</details></section>
+<h2 id="decs">Your decisions</h2><div class="decs">{decs}</div>
 <section id="ov"><h2 style="margin-top:32px">All roles on one screen</h2><table><tr><th>Role</th><th>Why it exists</th><th>Primary goal</th><th>Judged on</th></tr>{rows}</table>
 <p>Every helper is also judged on two things: whether what it claims holds, and whether others' work was left unharmed. Of all {len(allk)} measures, {count["now"]} can be read from the logs now, {count["small tool"]} need a small tool first, and {count["rubric"]} are judged with a rubric (poor, good, excellent).</p></section>
+<section class="role" id="models"><h2>Models and effort <span class="tag new">proposal</span></h2><p><b>inherit</b> means: the model you picked for the session. The last column is what a trial compares it with.</p>{md(mtable(files, roles))}{folds(rd(f"{D}/models.md"))}</section>
+<section class="role" id="docs"><h2>The team's shared documentation <span class="tag new">new</span></h2>{folds(rd(f"{D}/team-docs.md"))}</section>
 {''.join(role_html(r, files[r]) for r in roles)}
 <section class="role" id="shared"><h2>Shared by every helper</h2><div class="note">{md(re.sub(r"^# .*", "", sr).strip())}</div><h3>Minimum requirements, yes or no</h3>{md(find(ss, "Minimum"))}<h3>Measures</h3>{kpi_html(kpis(sj))}<details><summary>The working rules</summary>{md(ss["Rules for every helper"])}</details></section>
 <section id="more" class="box"><h2>Format and rules</h2><details><summary>The format, and why the helper sees only part of it</summary>{md(rd(f"{D}/FORMAT.md"))}</details><details><summary>Where every present rule went ({tot["same"]} word for word, none dropped)</summary>{md(cov)}</details></section>
@@ -217,6 +267,8 @@ def main():
         out = sys.argv[sys.argv.index('--prompts') + 1]; os.makedirs(out, exist_ok=True)
         for r in roles:
             fm, p, *_ = split(files[r])
+            p = re.sub(r'^## Model and effort\n.*?(?=^## )', '', p, flags=re.S | re.M)  # for the lead, not the helper
+            if r == 'lead': p += '\n\n## Model and effort per role and job\n' + mtable(files, roles)
             txt = p if r == 'lead' else f'---\n{fm}---\n\n{p}\n\n' + re.sub(r'^# Shared.*?(?=^## )', '', sp, flags=re.S | re.M)
             assert 'Gaming' not in txt and '# For ' not in txt
             open(f'{out}/{r}.md', 'w', encoding='utf-8').write(txt + '\n')

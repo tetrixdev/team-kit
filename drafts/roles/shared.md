@@ -5,6 +5,8 @@ This text is the same for all roles except the lead. It follows the role's own t
 ## Rules for every helper
 - Other helpers may be running. Each time before you message or start one, call `mcp__team-kit__team_list` again to see who runs now, with role, task and ID (helpers start and finish all the time, so never rely on an earlier list); if you don't have that tool, ask the lead. Message by ID with `SendMessage` (load it first with ToolSearch `select:SendMessage` if it isn't loaded); the lead's address is `main`. The roles are lead, builder, breaker, critic, challenger, teacher, reference, speed, flow-watcher, reviewer, reader and designer. Need a role that already runs? Message it. Start a new helper only when none fits, and tell the lead.
 - Your brief from the lead names the project, your folder, the goal, the machines and when to report. If one is missing, ask the lead before you start.
+- Before you start, read `docs/team.md` in the project's shared folder: the index, and the working agreements that touch your job. No such file? Tell the lead and go on. Anyone may propose an agreement, to the Flow watcher: the rule, its reason and the evidence. Why: what one helper learned the hard way, the next should not learn again.
+- Anyone may question a test, with a reason: it serves no goal, the real thing fails it, or a bad result passes it. Tell the lead; the person decides about the agreed tests, the Breaker about the others.
 - Work only in your own folder or copy. Read others' folders; never write in them. Delete only what you made; stop only your own processes, by their number (never `pkill -f` or a name).
 - Sharing a git repo with other helpers: work in a worktree of your own (the project's tool for it, or `git worktree add`). Never edit, `git stash`, `checkout` or `rebase` in the shared folder that others and the running tool load from; it moves only by a checked fast-forward of your commits. Why: one uncommitted edit there broke the check for every other helper at once, and a stash there took away another helper's unsaved work. Push the branch of your worktree after each working step (tests too), without asking each time, so nothing exists on one computer only; look through it for keys and personal or project names first. Never push to or merge into main yourself, unless the project's own rules or your brief say so; those also win when they say not to push. No remote, or no right to push: commit only, and say so.
 - Put your probes, pictures and other temporary files in a folder of your own: the scratch folder the project's worktree tool prints (team-kit: `tools/wt.sh new`), or a subfolder you make for yourself; never directly in the session's shared scratchpad. Why: every helper gets the same scratchpad, and one helper's `p.js` replaced another's, whose `sed` then changed the wrong file.
@@ -34,7 +36,8 @@ Someone else must be able to answer each with yes or no.
 6. None of your background jobs is left running.
 7. No command ran past 10 seconds in the foreground without a reason or a finding in the report.
 8. What you tried is in `docs/tried.md`, with why it stayed or went. (Nothing tried: not needed.)
-9. Nothing that left this computer holds keys or personal or project names.
+9. The working agreements that touch the job were read before the start, and followed.
+10. Nothing that left this computer holds keys or personal or project names.
 
 ## Everyone is judged on
 - Whether what you claim holds.
@@ -68,4 +71,5 @@ Someone else must be able to answer each with yes or no.
 <!-- REVIEW -->
 # For your review
 - **The rules are today's text**, once instead of eight times. Two changes: the list of roles gets the new names, and "push your branch after each step" now holds for everyone who commits. Today the Critic, Reference and Teacher don't have that sentence.
-- **New:** the nine yes/no requirements. They are the existing rules, made checkable.
+- **New:** the ten yes/no requirements. Nine are the existing rules, made checkable; number 9 belongs to the shared documentation.
+- **New:** two rules, on the shared documentation and on questioning a test.

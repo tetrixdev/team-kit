@@ -300,3 +300,19 @@ This document stays as it is: it explains the method and carries the examples. T
 | What was tried, and where that is written: | For a new project | stays |
 | What the person has said that is not yet a test: | For a new project | stays |
 | Limits: machines, money, AI usage, what needs a yes: | For a new project | stays |
+
+## New texts, and the present rules they build on
+
+The present rules stay. Where a new text says the same thing, it makes it checkable.
+
+| New | Was there already | What is new |
+|-|-|-|
+| Goal loop: goal in the person's words | lead.md, way of working step 1 | the lead always starts it; parts, a test per part, a date of agreement |
+| Goal loop: blind comparison | critic.md, "Doubting the tests" | swapped order, three judges, number of pairs, the person's own blind check |
+| Goal loop: slowing | "Beware of a local high" (an hour without gain), "Sunk cost" (tries in one structure) | figures for slow projects too, who notices, how many Challengers, their limit |
+| Goal loop: the wrong test | "If the person sees something the tests do not", "A test change is not progress" | the fixed order of steps, the log, regular looks together |
+| Goal loop: who decides on a test | "the breaker decides", "only the goal and acceptance tests change with the person" | the two put side by side: agreed tests the person, working tests the Breaker |
+| Goal loop: old work | "Sunk cost", "Nothing is sacred", `docs/tried.md` | the question the lead asks itself; what can be reused is written down |
+| Shared documentation | `docs/tried.md`, the tests' README, CLAUDE.md, the way-of-working document | one index, working agreements, the Flow watcher rewrites them and checks the effect |
+| Models and effort | "a quick-change Builder ... at low effort" | everything else |
+

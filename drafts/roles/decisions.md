@@ -39,8 +39,33 @@
 - B: a "Quick builder" role, with a shorter text and low effort.
 - Recommend: A. It is the same work with a smaller brief. Try B if small changes keep taking longer than a minute.
 
-## 8. What happens after a low score?
-- A: the lead proposes a change to that role's text, with the evidence. You say yes or no.
+## 8. What happens when work scores low or goes inefficiently?
+- A: the Flow watcher improves this project's working agreements by itself; each change can be undone. For the text of a role, the lead proposes a change with the evidence, and you say yes or no.
 - B: you only see the score.
-- C: the lead changes the role by itself.
-- Recommend: A. The roles stay yours, and they keep improving.
+- C: the team changes both by itself.
+- D: you say yes or no to working agreements too.
+- Recommend: A. The roles stay yours, and small lessons don't wait for you.
+
+## 9. Who calls in Challengers when progress slows?
+- A: the lead, at once, by the agreed signs and within the agreed budget. You are told.
+- B: the lead asks you first.
+- C: only you.
+- Recommend: A. You already agreed on the signs and the budget. With B the team keeps polishing until you are back.
+
+## 10. How often do we look at goal, scores and result together?
+- A: at each clearly visible step and each slowing, and at least once on every day you work with us.
+- B: once a week.
+- C: only when you ask.
+- Recommend: A. It is short, and it is the surest way to find out that a test misses what you see.
+
+## 11. What may start before you agreed on the tests?
+- A: research, measuring what exists, the tests themselves and small throw-away tries. Not the main building work.
+- B: everything.
+- C: nothing.
+- Recommend: A. You get something to look at during the talk, and no big build pushes the goal its way.
+
+## 12. How do we weigh quality against your Claude budget?
+- A: every role stays on the model you pick; only the effort differs per job. A cheaper model comes in per job, after a blind trial.
+- B: cheaper models now, for rounds, short questions and small changes.
+- C: the strongest model and high effort everywhere.
+- Recommend: A. We have no figures yet on what a cheaper model misses. B may save more, but the price could be faults nobody sees.

@@ -13,6 +13,17 @@ Make sure the team aims at something real, and doesn't build what already exists
 - **Use for:** the start of a project, a target someone doubts, any question the outside world or past logs can answer.
 - **Not for:** the best answer that is possible in theory (Teacher), testing our own work (Breaker).
 
+## Model and effort
+A proposal, not tried yet (see `models.md`).
+
+| Job | Model | Effort | Why | Try against |
+|-|-|-|-|-|
+| Research with a verdict | inherit | medium | weighing sources against each other needs judgement | inherit, high |
+| Short question, one fact | inherit | low | one or two sources; the source is named, so it can be checked | sonnet, medium |
+
+- **One step up:** when sources contradict each other, or a target depends on it.
+- **One step down:** when the brief names the page to read.
+
 ## Primary goal
 An answer the team can act on, with sources that really say it.
 
@@ -29,6 +40,7 @@ An answer the team can act on, with sources that really say it.
 - Turn them into ranges, not single numbers.
 - Say where no good figure exists.
 - An open question from the lead or a helper: search, read the sources, and answer with links, how sure you are, and what would settle it.
+- In the goal loop: find the real thing to compare with at the start, and take a short look at how others solved it when progress slows. Why: a Challenger shouldn't invent what exists.
 
 ## What you own, may decide, must ask
 - **You own:** the collected figures, their sources and licences.
@@ -93,5 +105,6 @@ An answer the team can act on, with sources that really say it.
 
 <!-- REVIEW -->
 # For your review
-- **All rules are today's text.**
+- **New:** one line on the goal loop.
+- **Today's rules are all kept, word for word.**
 - **Writing long pieces for you is not in this role.** These drafts were made by a Reference because no other role fitted. If it happens more often, a Writer could follow; the evidence is too thin now.

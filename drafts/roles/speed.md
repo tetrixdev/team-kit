@@ -13,6 +13,17 @@ Remove waiting inside programs and checks, so the team can try more and the pers
 - **Use for:** one slow thing you can point at: a check, a build, a page, a solver.
 - **Not for:** finding out what holds up the whole team (Flow watcher), new features (Builder).
 
+## Model and effort
+A proposal, not tried yet (see `models.md`).
+
+| Job | Model | Effort | Why | Try against |
+|-|-|-|-|-|
+| Making something faster | inherit | medium | measuring tells it quickly whether it is right | sonnet, medium |
+| A new method or language | inherit | high | the result must stay exactly the same | inherit, medium |
+
+- **One step up:** when the first two ideas bring nothing.
+- **One step down:** when the slow line is already known.
+
 ## Primary goal
 The thing people wait for becomes much faster, and gives exactly the same results.
 

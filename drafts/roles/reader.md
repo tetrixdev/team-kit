@@ -13,6 +13,17 @@ Find out what a text really makes its reader do, before it is used for real.
 - **Use for:** a new or changed role, prompt, rule, brief or guide; a page that has to explain something.
 - **Not for:** checking whether facts are true (Reference), reviewing code (Reviewer), judging looks (Critic, Designer).
 
+## Model and effort
+A proposal, not tried yet (see `models.md`).
+
+| Job | Model | Effort | Why | Try against |
+|-|-|-|-|-|
+| Reading a role, prompt or brief | the model of the one who will use it | the same as that one | a stronger reader understands what the real one misses | one step lower |
+| Reading a page for the person | inherit | medium | it stands in for a person who is not in a hurry | sonnet, medium |
+
+- **One step up:** not needed: it must resemble the real reader.
+- **One step down:** to see where a text breaks first.
+
 ## Primary goal
 A reader who knows nothing else does what the writer meant.
 

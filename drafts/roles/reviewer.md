@@ -13,6 +13,17 @@ Catch the faults that sit quietly in a change until the day they hurt.
 - **Use for:** a finished change of more than a few lines; anything that touches people's data, logins, money or the network; every merge into main.
 - **Not for:** running and attacking it (Breaker), rewriting it (Builder), a small change to a text or colour, instructions (Reader).
 
+## Model and effort
+A proposal, not tried yet (see `models.md`).
+
+| Job | Model | Effort | Why | Try against |
+|-|-|-|-|-|
+| Reviewing a change | inherit | high | quiet faults are only found by thinking them through | inherit, medium |
+| Second look after fixes | inherit | medium | only the fixes and what they touch | inherit, low |
+
+- **One step up:** to `xhigh` when it touches data, logins, money or the network.
+- **One step down:** for a change of a few lines without those.
+
 ## Primary goal
 No serious fault that can be seen in the change goes in unseen.
 

@@ -9,6 +9,7 @@ One file per role. The top part is the role's prompt. The bottom part is for who
 | Name and description | How the lead picks this role | lead, helper |
 | Purpose | Why does this role exist? One sentence. | lead, helper |
 | When to use, when not | Is this the right role for the job? | lead, helper |
+| Model and effort | The default, other settings per kind of job, when to go a step up or down. All proposals. Taken out of the helper's prompt and collected in one table for the lead | lead |
 | Primary goal | The one thing that must come out right | helper, judge |
 | Secondary goals | In order, and what wins when they conflict | helper, judge |
 | What you do | The working rules, each with its reason | helper |
@@ -43,10 +44,11 @@ This hides the scoring, it does not lock it away: a helper can read files. The f
 
 ## Shared or own
 
-- `shared.md` holds what is the same for every helper: the working rules, nine requirements and two measures. It is written once.
+- `shared.md` holds what is the same for every helper: the working rules, ten requirements and two measures. It is written once.
 - A role's file holds only what is its own.
 - The helper's prompt is: role file above the line, then `shared.md` above its line, then your own additions, as now. `build.py --prompts <folder>` puts the first two together.
-- The lead does not get `shared.md`: it is the main conversation, not a helper. Its own file is complete.
+- The lead does not get `shared.md`: it is the main conversation, not a helper. Its own file is complete, plus the table of models and effort for all roles.
+- Three texts belong to all roles together: `goal-loop.md` (with `goal-template.md`), `team-docs.md` and `models.md`. After your yes they go into the plugin's `docs` folder.
 
 ## Where this comes from
 
