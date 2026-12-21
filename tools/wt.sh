@@ -57,7 +57,12 @@ land)
   tree=$(git -C "$D" rev-parse 'HEAD^{tree}')
   check & cpid=$!
   git -C "$D" fetch -q origin || { wait $cpid; die "fetch failed"; }
-  git -C "$D" rebase -q origin/main || { wait $cpid; die "rebase on origin/main stopped: resolve in $D (git -C $D status), then land again"; }
+  if ! git -C "$D" rebase -q origin/main > /dev/null 2>&1; then
+    # Never leave the worktree mid-rebase: its page server would serve files with conflict markers.
+    wait $cpid; bad=$(git -C "$D" diff --name-only --diff-filter=U | tr '\n' ' ')
+    git -C "$D" rebase --abort 2>/dev/null
+    die "rebase on origin/main conflicts in: ${bad:-?}. Rebase undone, nothing landed, $D is as before. Resolve by hand: git -C $D rebase origin/main, fix those files, git rebase --continue, check, then land again"
+  fi
   wait $cpid; rc=$?
   if [ "$(git -C "$D" rev-parse 'HEAD^{tree}')" != "$tree" ]; then check; rc=$?; fi
   [ $rc = 0 ] || { grep -v '^ *❯' "$ck" | tail -8; rm -f "$ck"; die "check.sh failed; nothing landed"; }
