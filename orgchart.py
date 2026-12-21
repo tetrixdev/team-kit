@@ -1010,6 +1010,11 @@ def tweak_write(sid, body):
 # read too (the project's entry wins on the same name) and only written when asked for.
 # Each entry is a machine (local, or {"ssh": "user@host"}) or a service ({"command": "..."} that
 # prints JSON {"used", "limit", "unit", "note", "reset"}, or a list of those, or {"items": [...]}).
+# Every source and meter is a "load" (goes up and down under a cap: CPU, a service's concurrency; the
+# strips over time) or a "budget" (only fills until a reset or a top-up: Claude usage, credits, a
+# monthly quota; the circles in the header). A service says so with "measure", on the entry or in its
+# JSON (the JSON wins); without it, a meter with a reset is a budget. "period" ("week", "5h", seconds)
+# is how long a budget's window lasts, for the mark on its ring. See measured().
 # Built in, with no entry: this machine ("local") and Claude's own usage ("claude"); an entry
 # {"name": "local", "disabled": true} hides one. Nothing is installed on a machine: one shell
 # command per check, its output read here. A command from a project file runs only once approved
@@ -1281,6 +1286,103 @@ def check_machine(src):
 METERS_MAX = 20  # meters shown per service card; the rest is counted
 
 
+MEASURES = ("load", "budget")
+PERIODS = {"hour": 3600, "day": 86400, "week": 7 * 86400, "month": 30 * 86400, "year": 365 * 86400}
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+RESET_TEXT = re.compile(r"^(?:([a-z]{3})[a-z]*\.? (\d{1,2})(?:,? (\d{4}))?)?(?:,| at)? *(?:(\d{1,2})(?::(\d\d))? ?(am|pm)?)? *(?:\(([\w/+-]+)\))?$", re.I)
+
+
+def reset_at(text, now):
+    """The moment a "reset" text names, as epoch seconds, or None: an ISO date or time, epoch seconds,
+    "Dec 27, 3pm (Europe/Amsterdam)", "Jan 1" or "3:59pm" (the next one after `now`)."""
+    text = str(text or "").strip()
+    try:
+        v = float(text)
+        return v / 1000 if v > 1e12 else v if v > 1e9 else None
+    except ValueError:
+        pass
+    try:
+        return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        pass
+    m = RESET_TEXT.match(text)
+    if not m or not (m[1] or m[4]) or (m[1] and m[1].lower() not in MONTHS) or (m[4] and not (m[5] or m[6])):
+        return None
+    try:
+        zone = None
+        if m[7]:
+            import zoneinfo
+            zone = zoneinfo.ZoneInfo(m[7])
+        base = dt.datetime.fromtimestamp(now, zone)
+        hour = int(m[4] or 0)
+        if m[6]:
+            hour = hour % 12 + (12 if m[6].lower() == "pm" else 0)
+        at = base.replace(hour=hour, minute=int(m[5] or 0), second=0, microsecond=0)
+        if not m[1]:
+            return (at if at.timestamp() >= now else at + dt.timedelta(days=1)).timestamp()
+        month, day = MONTHS.index(m[1].lower()) + 1, int(m[2])
+        if m[3]:
+            return at.replace(year=int(m[3]), month=month, day=day).timestamp()
+        at = at.replace(month=month, day=day)
+        return (at if at.timestamp() >= now - 86400 else at.replace(year=at.year + 1)).timestamp()
+    except (ValueError, KeyError, OverflowError, OSError):  # no such day, hour or time zone
+        return None
+
+
+def period_secs(v, reset=None):
+    """A budget's period in seconds: a number, "week", "monthly", "5h", "30 days"; None when it is not
+    one. A month is the calendar month before the reset, when that is known."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v) if 0 < v < 1e10 else None
+    m = re.match(r"^(\d+(?:\.\d+)?)? *(h|hour|d|day|dai|w|week|month|y|year)(?:s|ly)?$", str(v or "").strip().lower())
+    if not m:
+        return None
+    n, unit = float(m[1] or 1), {"h": "hour", "d": "day", "dai": "day", "w": "week", "y": "year"}.get(m[2], m[2])
+    if unit == "month" and n == 1 and reset:
+        end = dt.datetime.fromtimestamp(reset)
+        last = end.replace(day=1) - dt.timedelta(days=1)  # the last day of the month before
+        return reset - last.replace(day=min(end.day, last.day)).timestamp()
+    return n * PERIODS[unit] or None
+
+
+def measured(src, data, now):
+    """The check's answer with every meter told apart: measure (load or budget) and, for a budget, the
+    moment it resets and how long its period is, when known."""
+    if src["kind"] == "machine":
+        return {**data, "measure": "load"}
+    at = data.get("at") if isinstance(data.get("at"), (int, float)) else now
+    meters = []
+    for m in data.get("meters") or []:
+        m = dict(m)
+        if src["kind"] == "claude":
+            m["measure"] = "budget"
+            m["period"] = "week" if m["label"].startswith("week") else "5h" if m["label"].startswith("session") else None
+        elif m.get("measure") not in MEASURES:
+            m["measure"] = src.get("measure") or ("budget" if m.get("reset") else "load")
+        m["resetAt"] = reset_at(m.get("reset"), at)
+        m["period"] = period_secs(m.get("period"), m["resetAt"])
+        meters.append(m)
+    kinds = {m["measure"] for m in meters}
+    return {**data, "meters": meters, "measure": "budget" if kinds == {"budget"} else "load"}
+
+
+def series_measures(kind, data):
+    """measure per series of hist_point(): what the page draws over time and what it does not."""
+    if kind == "machine":
+        return {k: "load" for k in ("CPU", "GPU", "Mem", "Disk", "GPU W")}
+    return {str(m.get("label") or "")[:40]: m["measure"] for m in data.get("meters") or []}
+
+
+def source_measure(src, data, hist):
+    """load or budget for a whole source, also before (or without) an answer: what it said last."""
+    if src["kind"] in ("machine", "claude"):
+        return "load" if src["kind"] == "machine" else "budget"
+    if data:
+        return data.get("measure") or "load"
+    known = set(((hist or {}).get("measure") or {}).values())
+    return src.get("measure") or ("budget" if known == {"budget"} else "load")
+
+
 def meters_of(obj):
     """A service command's JSON as meters: one object, a list, or {"items": [...]}. A number may be
     given as a string ("12.5"); anything else that is not a number is an error, never a silent blank."""
@@ -1305,7 +1407,8 @@ def meters_of(obj):
             raise RuntimeError(f"{label or f'item {i + 1}'}: {k} is not a number: {json.dumps(it.get(k))[:60]}")
         out.append({"label": label, "used": num("used"), "limit": num("limit"),
                     "unit": str(it.get("unit") or "")[:20], "reset": str(it.get("reset") or it.get("resets") or "")[:80],
-                    "note": str(it.get("note") or "")[:200]})
+                    "note": str(it.get("note") or "")[:200],
+                    "measure": it.get("measure") if it.get("measure") in MEASURES else None, "period": it.get("period")})
     if not out:
         raise RuntimeError("the command printed no JSON object with used/limit")
     return out
@@ -1642,6 +1745,8 @@ def res_sources(cwd):
             s = {"name": name, "label": str(e.get("label") or name)[:60], "origin": scope, "file": str(d / RES_FILE),
                  "addedBy": str(e.get("added_by") or "")[:60], "addedAt": str(e.get("added_at") or "")[:40],
                  "note": str(e.get("note") or "")[:200], "every": e.get("every")}
+            if e.get("measure") in MEASURES:
+                s["measure"] = e["measure"]
             if e.get("command"):
                 # A project's command runs in the project's root (the folder holding .claude/team-kit), so
                 # ./usage.sh is the same file from any subfolder; a personal one in the home folder.
@@ -1717,6 +1822,8 @@ def hist_load():
                         USE["hist"] = sorted(USE["hist"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])[-USE_HIST_MAX:]
                 continue
             mine = RES["hist"].setdefault(name, {"label": h.get("label") or name, "kind": h.get("kind") or "", "points": []})
+            if isinstance(h.get("measure"), dict):
+                mine.setdefault("measure", h["measure"])
             have = {p[0] for p in mine["points"]}
             mine["points"] = sorted(mine["points"] + [p for p in pts if p[0] not in have], key=lambda p: p[0])
 
@@ -1762,7 +1869,7 @@ def hist_save(force=False):
         old = saved.get(name) if isinstance(saved.get(name), dict) else {}
         pts = {p[0]: p for p in old.get("points") or [] if isinstance(p, list) and len(p) == 2}
         pts.update({p[0]: p for p in h["points"]})
-        saved[name] = {"label": h["label"], "kind": h["kind"], "points": sorted((p for t, p in pts.items() if isinstance(t, (int, float)) and t >= cut), key=lambda p: p[0])}
+        saved[name] = {"label": h["label"], "kind": h["kind"], **({"measure": h["measure"]} if h.get("measure") else {}), "points": sorted((p for t, p in pts.items() if isinstance(t, (int, float)) and t >= cut), key=lambda p: p[0])}
     for name in list(saved):
         if not isinstance(saved[name], dict) or not saved[name].get("points"):
             del saved[name]
@@ -1783,12 +1890,13 @@ def res_run(src):
     try:
         data = check_machine(src) if kind == "machine" else check_claude(src) if kind == "claude" else check_service(src)
         now = time.time()
+        data = measured(src, data, now)
         pt = hist_point(kind, data)
         if pt:  # history for the timeline's resources column
             with RES["lock"]:
                 hist_load()
                 h = RES["hist"].setdefault(hist_key(src), {"label": src["label"], "kind": kind, "points": []})
-                h["label"], h["kind"] = src["label"], kind
+                h["label"], h["kind"], h["measure"] = src["label"], kind, series_measures(kind, data)
                 if not h["points"] or now - h["points"][-1][0] >= 5:
                     h["points"].append([round(now, 1), pt])
                 cut = now - HIST_DAYS * 86400
@@ -1856,12 +1964,14 @@ def resources_view(hist=False, after=None, before=None):
                 h = RES["hist"].get(hist_key(s))
                 pts = [p for p in h["points"] if lo <= p[0] < hi] if h else []
                 if pts and not s.get("blocked"):
-                    out[s["name"]] = {"label": s["label"], "kind": h["kind"], "points": pts}
+                    keys = {k for p in pts for k in p[1]}  # a series whose measure is not known yet is left out
+                    known = {k: source_measure(s, None, None) for k in keys} if s["kind"] != "service" else h.get("measure") or {}
+                    out[s["name"]] = {"label": s["label"], "kind": h["kind"], "measure": {k: known[k] for k in keys if k in known}, "points": pts}
             return {"hist": out}
         out = []
         for s in RES["sources"]:
             st = RES["state"].get(s["name"], {})
-            out.append({**{k: v for k, v in s.items() if k != "command"}, "every": res_every(s), "running": bool(st.get("running")),
+            out.append({**{k: v for k, v in s.items() if k != "command"}, "measure": source_measure(s, st.get("data"), RES["hist"].get(hist_key(s))), "every": res_every(s), "running": bool(st.get("running")),
                         "checked": st.get("checked"), "answered": st.get("answered"),
                         "error": s.get("blocked") or st.get("error"), "data": st.get("data")})
         return {"seq": RES["seq"], "sources": out, "errors": list(RES["errors"]), "now": time.time()}
@@ -2669,6 +2779,12 @@ def resources_edit(cwd, req):
             e[k] = True
     if isinstance(req.get("every"), (int, float)) and not isinstance(req.get("every"), bool) and req["every"] >= 10:
         e["every"] = req["every"]
+    if req.get("measure") not in (None, ""):
+        if req["measure"] not in MEASURES:
+            return {"ok": False, "error": "measure must be load (goes up and down under a cap) or budget (only fills until a reset or a top-up)"}
+        if not e.get("command"):
+            return {"ok": False, "error": "measure is for a service (command); a machine is always load"}
+        e["measure"] = req["measure"]
     kinds = [k for k in ("ssh", "command", "local", "disabled") if e.get(k)]
     if not (len(kinds) == 1 or kinds == ["ssh", "command"]):
         return {"ok": False, "error": "give one of: ssh (a machine), local: true (this machine), command (a service; with ssh it runs there), disabled: true (hide a built-in)"}
