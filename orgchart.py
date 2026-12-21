@@ -358,7 +358,11 @@ LEAD_WORDS = {"do", "then", "else", "!", "time", "nohup", "sudo", "exec"}
 
 def waits(cmd):
     """Whether a shell command mostly waits: a command starting with sleep, wait, watch, a loop, or tail -f."""
-    cmd = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", " Q ", cmd)
+    # a heredoc body is data, not commands: keep "cat <<EOF", drop the lines up to the end word
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
+    # quoted text becomes a placeholder word and a # comment (outside quotes, at a word start) goes
+    cmd = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?<![^\s;&|(])#[^\n]*",
+                 lambda m: "" if m.group(0)[0] == "#" else " Q ", cmd)
     for part in re.split(r"[;&|\n(){}`]+", cmd):
         words = part.split()
         while words and (words[0] in LEAD_WORDS or "=" in words[0] and not words[0].startswith("-")):
@@ -387,7 +391,8 @@ def call_kind(name, inp):
         return "edit"
     if name in READ_TOOLS or name.startswith("ListMcpResources"):
         return "read"
-    cmd = str((inp or {}).get("command") or "").lstrip() if name == "Bash" else ""
+    cmd = str((inp or {}).get("command") or "") if name == "Bash" else ""
+    cmd = re.sub(r"^(?:\s*#[^\n]*(?:\n|$))*", "", cmd).lstrip()  # leading comment lines say nothing
     if cmd and READ_SHELL.match(cmd) and not waits(cmd):
         return "read"
     return "run"
@@ -528,12 +533,14 @@ def agent_log(sid, aid):
 
 
 def cut_text(text, keep=OUT_SHOW):
-    """The start and the end of a long text, with how many lines were left out between them."""
+    """The start and the end of a long text, with how many characters (and lines) were left out between them."""
     if len(text) <= keep:
         return text
     head, tail = text[: keep // 2], text[-keep // 2:]
-    left = text[keep // 2: -keep // 2].count("\n")
-    return f"{head}\n… {left} line{'' if left == 1 else 's'} left out …\n{tail}"
+    mid = text[keep // 2: -keep // 2]
+    lines = mid.count("\n")
+    more = f" ({lines:,} line{'' if lines == 1 else 's'})" if lines else ""
+    return f"{head}\n… {len(mid):,} characters{more} left out …\n{tail}"
 
 
 def tool_result(sid, aid, use):

@@ -125,3 +125,7 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   change. Reading only the new part would fix that, but it is not done yet.
 - JSON (and every other reply from `send`) now carries `X-Content-Type-Options: nosniff`. Kept.
 | Recheck of popup fixes (17648c6), Breaker | every tool call in the lead log and the 4 biggest helper logs (1247 calls): output and duration right, 0 "no such call"; classifier 58 of 60 cases (heredoc body and a `#` comment line still count as run); nosniff on JSON, CSS, JS, HTML; written cache follows growth, a half-written line, shrink and same-size edits | pass; open, low: one-line cut says "0 lines left out" |
+- Breaker leftovers: heredoc bodies (`cat <<'EOF' … EOF`) and `#` comments (outside quotes, at a
+  word start) no longer count as commands in `waits()`, and leading comment lines are skipped
+  before the read test. The Breaker's cases plus 7 new ones: 67 cases, 0 misclassified. Cut tool
+  output now says "… N characters (M lines) left out …", so one long line no longer reads "0 lines". Kept.
