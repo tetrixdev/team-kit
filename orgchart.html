@@ -15,7 +15,8 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  @media (max-width: 640px) { header { padding: 10px 12px; } header #sub { display: none; } header select { max-width: 100%; min-width: 0; } .tl-row1 .kicker { display: none; } }
   header h1 { font-size: 16px; margin: 0; font-weight: 600; }
   header .spacer { flex: 1; }
   header select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink); max-width: 340px; }
@@ -123,14 +124,15 @@
   #tlhead { position: sticky; top: var(--hh, 57px); z-index: 12; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 0 4px; }
   .tl-row1 { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--muted); }
   .tl-row1 .kicker { letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .tl-row2, #tlwrap { display: grid; grid-template-columns: minmax(0, 1fr) var(--chatw); column-gap: 14px; }
+  .tl-row2, #tlwrap { display: grid; grid-template-columns: minmax(0, 1fr) var(--chatw); column-gap: 20px; }
   .tl-row2 { margin-top: 5px; }
   #tllanes { position: relative; height: 38px; min-width: 0; overflow: hidden; }
   #tlhs { height: 11px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; position: relative; }
   #tlhs[hidden] { display: none; }
   #tlhs > div { height: 1px; }
-  .lmore { position: absolute; top: 7px; z-index: 2; font: inherit; font-size: 11.5px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; cursor: pointer; box-shadow: 0 1px 6px rgba(0,0,0,.08); }
-  .lmore:hover { border-color: var(--accent); }
+  .lmore { position: absolute; top: 2px; width: 20px; height: 34px; padding: 0; font: 700 15px/1 system-ui, sans-serif; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .lmore:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .lmore:disabled { opacity: .35; cursor: default; }
   #tllanes .gut { position: absolute; left: 0; bottom: 2px; font-size: 10.5px; color: var(--muted); }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
   .lh { top: 0; height: 38px; padding-right: 6px; }
@@ -153,6 +155,8 @@
   .tl-edge { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-size: 12px; color: var(--muted); z-index: 2; }
   #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld)); overflow-y: auto; padding: 0 6px; scrollbar-width: thin; overscroll-behavior: contain; }
   #tlchat .msg.user { border-left: 3px solid var(--accent); }
+  #tlchat .ci { padding: 3px 6px; margin: 0 -6px; border-radius: 9px; }
+  #tlchat .ci.cur { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
   .tl-detail { position: sticky; bottom: 0; z-index: 12; height: var(--tld); background: var(--card); border-top: 1px solid var(--line); padding: 6px 14px; overflow: hidden; }
   .tl-detail .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; font-size: 12.5px; }
   .tl-detail .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
@@ -807,9 +811,9 @@ const KLABEL = Object.fromEntries(KINDS);
 const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", "#7f8a99", "#b59a2f", "#5aa0e0"];
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
-const ZOOMS = [[20, "Compact"], [40, "Normal"], [80, "Roomy"]];  // px per minute
-const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, LOADW = 30, BW = 14, QUIET = 600, FOLD = 30, CHUNK = 3600;
-const tl = { ppm: +(params.get("zoom") || 40), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
+const ZOOMS = [[50, "Compact"], [100, "Normal"], [200, "Roomy"]];  // px per minute
+const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, LOADW = 30, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const tl = { ppm: +(params.get("zoom") || 100), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
 let mode = params.get("view") === "timeline" ? "timeline" : "chart";
@@ -917,7 +921,7 @@ function buildScale() {
   for (const [a, b] of busy) { if (a - reach > QUIET) folds.push([reach + 30, a - 30]); reach = Math.max(reach, b); }
   tl.folds = folds.filter(([a, b]) => b > a && a >= tl.lo);
   // At the session's start, room above it so the bottom line (and the chat) can reach the very start.
-  tl.top = tl.lo <= tl.first + 0.5 ? Math.max(TOP, innerHeight - (parseFloat(cssVar("--tlt")) || 140) - ($("#tldetail").offsetHeight || 50)) : TOP;
+  tl.top = tl.lo <= tl.first + 0.5 ? Math.max(TOP, innerHeight - ($("#tldetail").offsetHeight || 50) - ($("#tlcols").getBoundingClientRect().top + scrollY)) : TOP;
   const bp = [[tl.lo, tl.top]];
   for (const [a, b] of tl.folds) { const ya = bp[bp.length - 1][1] + (a - bp[bp.length - 1][0]) * S; bp.push([a, ya], [b, ya + FOLD]); }
   const l = bp[bp.length - 1]; bp.push([tl.end, l[1] + (tl.end - l[0]) * S]);
@@ -954,21 +958,30 @@ function buildLanes() {
 const loadW = () => tl.load && Object.values(tl.load).some(m => m.points.some(p => p[0] >= tl.lo && p[0] <= tl.end)) ? LOADW : 0;
 // Lanes keep a readable width; when they do not all fit, the helpers' lanes scroll sideways
 // (scrollbar under the lane headers, or Shift + wheel) while the lead's column stays on the left.
+// When they scroll, a narrow arrow strip at each side of the helpers' lanes (lo..hi) leaves every
+// header readable.
+const ARW = 20;
 function laneGeo() {
   const W = $("#tlcols").clientWidth || 800, x0 = GUT + loadW(), avail = W - x0;
-  const lw = Math.max(Math.min(260, avail / tl.nl), Math.min(MINLW, avail / 2));
-  const range = Math.max(0, Math.ceil(tl.nl * lw - avail)), sx = tl.sx = Math.max(0, Math.min(tl.sx, range)), split = x0 + lw;
-  return { W, x0, lw, split, range, sx, lx: k => k ? x0 + k * lw - sx : x0 };
+  let lw = Math.max(Math.min(260, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
+  if (over) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
+  const pad = over ? ARW : 0, split = x0 + lw, lo = split + pad, hi = W - pad;
+  const range = over ? Math.ceil((tl.nl - 1) * lw - (hi - lo)) : 0, sx = tl.sx = Math.max(0, Math.min(tl.sx, range));
+  return { W, x0, lw, split, lo, hi, range, sx, bw: Math.max(14, Math.min(56, lw - 34)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
 }
 function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
   for (const el of document.querySelectorAll("#tllabels .sh")) {
-    const k = +el.dataset.k, left = G.lx(k) + 1, cut = k ? Math.max(0, G.split - left) : 0;
-    el.style.left = left + "px"; el.style.width = (G.lw - 6) + "px";
-    el.style.clipPath = cut ? `inset(0 0 0 ${cut}px)` : ""; el.style.visibility = cut >= G.lw - 6 ? "hidden" : "";
+    const k = +el.dataset.k, left = G.lx(k) + 1, w = G.lw - 6, cut = k ? Math.max(0, G.lo - left) : 0, rcut = k ? Math.max(0, left + w - G.hi) : 0;
+    el.style.left = left + "px"; el.style.width = w + "px";
+    el.style.clipPath = cut || rcut ? `inset(0 ${rcut}px 0 ${cut}px)` : ""; el.style.visibility = cut + rcut >= w ? "hidden" : "";
   }
   const hs = $("#tlhs"); hs.hidden = !G.range;
-  if (G.range) { hs.style.marginLeft = G.split + "px"; hs.firstElementChild.style.width = (G.W - G.split + G.range) + "px"; if (Math.abs(hs.scrollLeft - G.sx) > 1) hs.scrollLeft = G.sx; }
+  if (G.range) { hs.style.marginLeft = G.lo + "px"; hs.style.width = (G.hi - G.lo) + "px"; hs.firstElementChild.style.width = (G.hi - G.lo + G.range) + "px"; if (Math.abs(hs.scrollLeft - G.sx) > 1) hs.scrollLeft = G.sx; }
 }
+let snapT = 0;
+$("#tlhs").addEventListener("scroll", () => {  // settles on whole lanes once the sideways scrolling stops
+  clearTimeout(snapT); snapT = setTimeout(() => { const G = laneGeo(), x = Math.min(G.range, Math.round(G.sx / G.lw) * G.lw); if (Math.abs(x - G.sx) > 1) $("#tlhs").scrollLeft = x; }, 180);
+});
 $("#tlhs").addEventListener("scroll", () => { if (Math.abs(tl.sx - $("#tlhs").scrollLeft) < 1) return; tl.sx = $("#tlhs").scrollLeft; tl.headKey = ""; placeLanes(laneGeo()); paint(); });
 for (const el of [$("#tlcols"), $("#tllanes")]) el.addEventListener("wheel", e => {
   const dx = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
@@ -1003,7 +1016,7 @@ function layout() {
   drawChat();
   tl.headKey = "";
   if (wasPinned) scrollTo(0, document.documentElement.scrollHeight);
-  paint(); sync();
+  sync(); paint();
 }
 
 // The chat column: the lead, the call, a helper, or one message that was clicked.
@@ -1014,15 +1027,16 @@ function drawChat() {
   $("#tlcsub").textContent = tl.msg ? `${tl.msg.kind === "start" ? "started the helper" : tl.msg.kind === "report" ? "final report" : "message"} · ${new Date(tl.msg.t * 1000).toLocaleString()}`
     : src === "lead" ? "main conversation" : src === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "what was said aloud") : `${short(h?.type || "")} · ${h?.status || ""}`;
   const back = $("#tlback"); back.hidden = auto && !tl.msg; back.textContent = lastData?.call?.open ? "Back to the call" : "Back to the lead";
-  if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; return; }
+  if (tl.msg) { box.style.paddingTop = "0"; box.innerHTML = `<div class="msg md" style="padding-top:8px">${md(tl.msg.text)}</div>`; tl.cmap = []; tl.cels = []; return; }
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
   box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + items.map((it, i) => `<div class="ci" data-i="${i}">${itemHtml(it)}</div>`).join("");
   // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
   // shows them together instead of jumping a whole message for a pixel of bar movement.
-  let P = -Infinity, prev = -Infinity; tl.cmap = [];
+  let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = []; tl.cur = -1; tl.chatHover = null;
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i], B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: it.kind === "voice" ? (/^user/i.test(it.who) ? "user" : "assistant") : it.kind });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -1058,26 +1072,36 @@ function sync() {
 }
 $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat: the bars follow
   const chat = $("#tlchat");
+  // Only the person's own scrolling of the chat moves the bars, not a chat that reflowed (resize, new rows).
   if (mode !== "timeline" || tl.msg || Math.abs(chat.scrollTop - tl.chatSet) < 1.5) return;
+  if (performance.now() - (tl.chatUser || 0) > 1200) return sync();
   const p = pAt(chat.scrollTop + chat.clientHeight); if (p == null) return;
   tl.chatSet = chat.scrollTop; scrollToY(p);
 });
+for (const ev of ["wheel", "pointerdown", "touchmove", "keydown"]) $("#tlchat").addEventListener(ev, () => tl.chatUser = performance.now(), { passive: true });
 let raf = 0;
 addEventListener("scroll", () => {
   if (mode !== "timeline") return;
   tl.pinned = innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
-  if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); sync(); if ($("#tlcols").getBoundingClientRect().top > -900) loadEarlier(); });
+  if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); paint(); if ($("#tlcols").getBoundingClientRect().top > -900) loadEarlier(); });
 }, { passive: true });
-addEventListener("resize", () => { if (mode === "timeline") layout(); });
+// A resize keeps the time at the bottom line (paint remembers it while the window size is unchanged).
+addEventListener("resize", () => {
+  if (mode !== "timeline" || tl.lo === null) return;
+  const t = tl.tRef, pinned = tl.pinned; tl.ih = -1;
+  layout(); if (!pinned && t != null) scrollToY(Y(t));
+  tl.ih = innerHeight; tl.iw = innerWidth; paint();
+});
 
 // ---- Painting: only what is in view, on a canvas that stays put while the page scrolls ----
 function paint() {
   if (mode !== "timeline" || tl.lo === null) return;
   const cols = $("#tlcols"), cv = $("#tlcanvas"), G = laneGeo(), dpr = Math.min(devicePixelRatio || 1, 2);
   const top = parseFloat(getComputedStyle(cv.parentElement).top) || 0, Hv = Math.max(50, innerHeight - top - $("#tldetail").offsetHeight);
-  if (cv.width !== Math.round(G.W * dpr) || cv.height !== Math.round(Hv * dpr)) { cv.width = Math.round(G.W * dpr); cv.height = Math.round(Hv * dpr); cv.style.width = G.W + "px"; cv.style.height = Hv + "px"; }
+  const CW = G.W + GAP;  // reaches across the gap to the chat, for the lines from the messages
+  if (cv.width !== Math.round(CW * dpr) || cv.height !== Math.round(Hv * dpr)) { cv.width = Math.round(CW * dpr); cv.height = Math.round(Hv * dpr); cv.style.width = CW + "px"; cv.style.height = Hv + "px"; }
   const off = cv.getBoundingClientRect().top - cols.getBoundingClientRect().top;  // column y at the canvas top
-  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, -off * dpr); g.clearRect(0, off, G.W, Hv);
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, -off * dpr); g.clearRect(0, off, CW, Hv);
   const vis = (a, b) => b >= off - 2 && a <= off + Hv + 2;
   const col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
   const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
@@ -1125,37 +1149,28 @@ function paint() {
   }
   g.globalAlpha = 1; g.setLineDash([]);
   // Messages between agents: arrows from the sender's bar to the receiver's, behind the bars.
-  const hm = tl.hover?.type === "msg" ? tl.hover.id : null, bx = k => G.lx(k) + 6;
+  const hm = tl.hover?.type === "msg" ? tl.hover.id : null, BW = G.bw, bx = k => G.lx(k) + Math.round((G.lw - BW) / 2);
   tl.geo = [];
   for (const m of tl.msgs.values()) {
     const a = tl.lanes[m.from], b = tl.lanes[m.to]; if (a == null || b == null || a === b) continue;
     const y = Math.round(Y(m.t)) + 0.5, right = b > a; if (!vis(y, y)) continue;
-    const cx = (k, x) => k ? Math.max(G.split, Math.min(G.W - 2, x)) : x;  // a lane scrolled out of view: to the edge
-    const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 6) continue;
+    const cx = (k, x) => k ? Math.max(G.lo, Math.min(G.hi - 2, x)) : x;  // a lane scrolled out of view: to the edge
+    const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
     tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
   }
   const alpha = t => hm && t.m.id !== hm ? 0.15 : 1;
-  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 2 : 1.4; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -4 : 4), t.y); g.stroke(); }
+  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -8 : 8), t.y); g.stroke(); }
   g.globalAlpha = 1;
-  // The bars, and what each stretch was, beside it where there is room.
-  g.textBaseline = "alphabetic";
+  // The bars (what each stretch was shows on hover, in the bar below).
   for (const a of tl.agents) {
     const k = tl.lanes[a.id]; if (k == null) continue;
     const y0 = Y(Math.max(a.first, tl.lo)), y1 = Y(endOf(a)); if (!vis(y0, y1)) continue;
-    const x = bx(k), tx = x + BW + 6, tw = G.lw - BW - 16;
-    if (k && (x + G.lw < G.split || x > G.W)) continue;
-    g.save(); if (k) { g.beginPath(); g.rect(G.split, off, G.W - G.split, Hv); g.clip(); }
+    const x = bx(k);
+    if (k && (x + G.lw < G.lo || x > G.hi)) continue;
+    g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
     g.save(); g.beginPath(); g.roundRect(x, y0, BW, Math.max(2, y1 - y0), 4); g.fillStyle = track; g.fill(); g.clip();
     for (const s of a.segs || []) { const s0 = Y(s[0]), s1 = Y(s[1]); if (!vis(s0, s1)) continue; const h = s1 - s0; g.fillStyle = col[s[2]] || col.run; g.fillRect(x, s0, BW, h > 3 ? h - 1 : Math.max(h, 0.6)); }
     g.restore();
-    if (tw < 30) { g.restore(); continue; }
-    g.fillStyle = muted;
-    for (const s of a.segs || []) {
-      if (s[2] === "idle" || !s[3]) continue;
-      const s0 = Y(s[0]), s1 = Y(s[1]); if (s1 - s0 < 14 || !vis(s0, s1)) continue;
-      const ty = Math.min(Math.max(s0, off + 2) + 11, s1 - 3);
-      g.save(); g.beginPath(); g.rect(tx, s0, tw, s1 - s0); g.clip(); g.fillText(fit(g, s[3], tw), tx, ty); g.restore();
-    }
     g.restore();
   }
   if (tl.hover?.type === "seg") {
@@ -1165,13 +1180,43 @@ function paint() {
   // Arrow ends: a dot at the sender, a small arrowhead at the receiver.
   for (const t of tl.geo) {
     g.globalAlpha = alpha(t); g.fillStyle = t.color;
-    g.beginPath(); g.arc(t.x1, t.y, 3, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
-    const d = t.right ? 1 : -1; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * 5, t.y - 3.5); g.lineTo(t.x2 - d * 5, t.y + 3.5); g.closePath(); g.fill();
+    g.beginPath(); g.arc(t.x1, t.y, 4, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
+    const d = t.right ? 1 : -1; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * 10, t.y - 4.5); g.lineTo(t.x2 - d * 10, t.y + 4.5); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
+  chatLinks(g, G, off, bx(0) + BW);
   laneHeads(G, off, Hv);
+  if (tl.ih === innerHeight && tl.iw === innerWidth) tl.tRef = tAt(refY()); else if (tl.ih === undefined) { tl.ih = innerHeight; tl.iw = innerWidth; tl.tRef = tAt(refY()); }
   detail();
 }
+// Which chat message belongs where: a line from each message in view to its moment on the bars.
+// The message at the bottom line (or the hovered one) is highlighted and its line runs on to the
+// lead's column; the others get a faint short line. Off screen, nothing.
+function chatLinks(g, G, off, leadX) {
+  const chat = $("#tlchat"), cels = tl.cels || [];
+  if (tl.msg || !cels.length) return;
+  const cr = chat.getBoundingClientRect(), ct = $("#tlcols").getBoundingClientRect().top, st = chat.scrollTop, vh = chat.clientHeight;
+  let lo = 0, hi = cels.length;  // first one whose bottom is below the chat's top
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cels[m].top + cels[m].h <= st) lo = m + 1; else hi = m; }
+  const vis = []; for (let i = lo; i < cels.length && cels[i].top < st + vh; i++) vis.push(i);
+  let cur = tl.chatHover != null && vis.includes(tl.chatHover) ? tl.chatHover : -1;
+  if (cur < 0) for (const i of vis) if (cels[i].top + cels[i].h <= st + vh + 2) cur = i;
+  if (cur !== tl.cur) { cels[tl.cur]?.el.classList.remove("cur"); cels[cur]?.el.classList.add("cur"); tl.cur = cur; }
+  const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xr = G.W + GAP;
+  for (const i of vis) {
+    const c = cels[i], on = i === cur;
+    const yc = Math.max(cr.top, Math.min(cr.bottom - 4, cr.top + c.top - st + Math.min(14, c.h / 2))) - ct, yb = Math.round(Y(c.t)) + 0.5;
+    if (!on && (yb < off || yb > off + (cr.bottom - cr.top) + 200)) continue;
+    g.strokeStyle = c.kind === "user" ? accent : c.kind === "assistant" ? lead : muted;
+    g.globalAlpha = on ? 0.9 : 0.28; g.lineWidth = on ? 1.8 : 1;
+    g.beginPath(); g.moveTo(xr, yc); g.bezierCurveTo(xr - GAP * 0.6, yc, G.W - 8, yb, G.W - GAP * 0.2 - 6, yb);
+    g.lineTo(on ? leadX + 2 : G.W - 22, yb); g.stroke();
+    if (on) { g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(leadX + 2, yb, 3, 0, Math.PI * 2); g.fill(); }
+  }
+  g.globalAlpha = 1;
+}
+$("#tlchat").addEventListener("mouseover", e => { const el = e.target.closest(".ci"); const i = el ? (tl.cels || []).findIndex(c => c.el === el) : null; if (i !== tl.chatHover) { tl.chatHover = i < 0 ? null : i; paint(); } });
+$("#tlchat").addEventListener("mouseleave", () => { tl.chatHover = null; paint(); });
 const fitCache = new Map();
 function fit(g, s, w) {
   const key = s + "|" + Math.round(w); let r = fitCache.get(key); if (r !== undefined) return r;
@@ -1191,32 +1236,32 @@ function laneHeads(G, off, Hv) {
   const key = G.lw + "|" + G.sx + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut">${LOADW && loadW() ? "time · CPU" : "time"}</span>` + Array.from({ length: tl.nl }, (_, k) => {
-    const x = G.lx(k), cut = k ? Math.max(0, G.split - x) : 0; if (cut >= G.lw || x > G.W) return "";
-    const clip = cut ? `;clip-path:inset(0 0 0 ${cut}px)` : "";
+    const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= G.lw) return "";
+    const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return `<div class="lh none" style="left:${x}px;width:${G.lw}px${clip}"><span class="ds" style="font-size:11px">free</span></div>`;
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     return `<div class="lh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
       <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
       <span class="txt"><span class="nm"><i class="dot ${a.status}" style="display:inline-block;margin-right:4px;vertical-align:middle"></i>${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("") + (() => {
-    if (!G.range) return "";  // lanes out of view: a button on each side that has more
-    const left = Math.round(G.sx / G.lw), right = Math.round((G.range - G.sx) / G.lw);
-    return (G.sx > 1 ? `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split + 4}px" title="Scroll the lanes left">← ${left || 1} more</button>` : "") +
-      (G.range - G.sx > 1 ? `<button type="button" class="lmore" data-lanes="1" style="right:4px" title="Scroll the lanes right (or Shift + wheel over the columns)">${right || 1} more →</button>` : "");
+    if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
+    const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
+    return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
+      `<button type="button" class="lmore" data-lanes="1" style="left:${G.hi}px" ${G.range - G.sx > 1 ? `title="${right} more lane${right === 1 ? "" : "s"} to the right (or Shift + wheel over the columns)"` : "disabled"}>›</button>`;
   })();
 }
-$("#tllanes").addEventListener("click", e => { const b = e.target.closest("[data-lanes]"); if (!b) return; const G = laneGeo(); $("#tlhs").scrollLeft += +b.dataset.lanes * Math.max(G.lw, G.W - G.split - G.lw); });
+$("#tllanes").addEventListener("click", e => { const b = e.target.closest("[data-lanes]"); if (!b) return; const G = laneGeo(); $("#tlhs").scrollLeft = Math.round(G.sx / G.lw) * G.lw + b.dataset.lanes * Math.max(1, Math.round((G.hi - G.lo) / G.lw) - 1) * G.lw; });
 
 function hitTest(ev) {
   if (tl.lo === null) return null;
   const r = $("#tlcols").getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, G = laneGeo();
-  let best = null, bd = 5;
+  let best = null, bd = 7;
   for (const t of tl.geo || []) {
     const lo = Math.min(t.x1, t.x2) - 4, hi = Math.max(t.x1, t.x2) + 4, dy = Math.abs(y - t.y);
     if (x >= lo && x <= hi && dy < bd) { best = t; bd = dy; }
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
-  if (x < G.x0 || x > G.W) return null;
-  const k = x < G.split ? 0 : Math.floor((x + G.sx - G.x0) / G.lw); if (k < 0 || k >= tl.nl) return null;
+  if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
+  const k = x < G.split ? 0 : 1 + Math.floor((x + G.sx - G.lo) / G.lw); if (k < 0 || k >= tl.nl) return null;
   const t = tAt(y), slack = 2 / (tl.ppm / 60);
   const a = tl.agents.find(a => tl.lanes[a.id] === k && a.first - slack <= t && endOf(a) + slack >= t); if (!a) return null;
   const segs = a.segs || []; let lo = 0, hi = segs.length - 1, i = -1;
@@ -1262,16 +1307,17 @@ async function tlShow(src, msg) {
 }
 const cols = $("#tlcols");
 cols.addEventListener("mousemove", ev => {
-  if (ev.target.closest(".sh")) return;
-  const h = hitTest(ev), key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
+  let h = hitTest(ev);
+  if (ev.target.closest(".sh") && h?.type !== "msg") h = null;  // over a header card only an arrow wins
+  const key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
   cols.style.cursor = h ? "pointer" : "default";
   if (h?.type === "msg") showPop(ev, h.m); else $("#tlpop").classList.remove("show");
   if (key !== old) { tl.hover = h; paint(); }
 });
 cols.addEventListener("mouseleave", () => { $("#tlpop").classList.remove("show"); if (tl.hover) { tl.hover = null; paint(); } });
 cols.addEventListener("click", ev => {
-  if (ev.target.closest(".sh")) return;
-  const h = hitTest(ev); if (!h) return;
+  const h = hitTest(ev); if (!h || (ev.target.closest(".sh") && h.type !== "msg")) return;
+  ev.stopPropagation();
   auto = false; $("#tlpop").classList.remove("show");
   if (h.type === "seg") tlShow(h.agent); else tlShow(null, h.m);
 });
