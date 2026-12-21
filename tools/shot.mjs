@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fast page screenshot over the DevTools protocol, waiting until the page is really drawn.
 // node tools/shot.mjs <url> <out.png> [--size 1270x1100] [--wait CSS] [--eval JS] [--expect JS] [--quiet 400] [--timeout 30] [--full] [--keep]
+// --scheme dark|light: the prefers-color-scheme the page sees (default light).
 // --expect JS: evaluated after drawing; its value is printed, and a false/0/empty value exits 3.
 //
 // Why: `msedge --headless --screenshot --virtual-time-budget=N` never finishes on a page with an
@@ -136,6 +137,8 @@ async function serverVersion(url) {
 // One shot in a tab that is open (fresh, navigated or reused): settle, --eval, --wait, --expect, capture.
 async function take(b, tab, o) {
   const { s } = tab, quiet = Number(o.quiet)
+  const scheme = o.scheme === 'dark' ? 'dark' : 'light'  // prefers-color-scheme for this shot (the page repaints on the change)
+  if (tab.scheme !== scheme) { await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, s); tab.scheme = scheme }
   const settle = async () => {
     while (!tab.loaded || tab.inflight.size || Date.now() - tab.lastNet < quiet) await sleep(50)
     await b.send('Runtime.evaluate', { expression: 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, s)
@@ -250,9 +253,9 @@ async function viaDaemon(o) {
 }
 
 if (opt.daemon) { await daemon() } else {
-  if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--full] [--keep]'); process.exit(2) }
+  if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--scheme dark] [--full] [--keep]'); process.exit(2) }
   const [url, outArg] = pos
-  const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout }
+  const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout, scheme: opt.scheme }
   setTimeout(() => die(`gave up after ${opt.timeout}s`), opt.timeout * 1000).unref()
   let r
   if (opt.keep) {

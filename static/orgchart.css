@@ -154,6 +154,12 @@
   #tlchatin { position: relative; }
   #tlcur { --hk: var(--muted); position: absolute; left: -8px; right: -8px; top: 0; pointer-events: none; border-radius: 10px; display: none; background: color-mix(in srgb, var(--hk) 7%, transparent); box-shadow: inset 3px 0 0 var(--hk), inset 0 0 0 1px color-mix(in srgb, var(--hk) 28%, transparent); transition: transform .12s ease-out, height .12s ease-out; }
   @media (prefers-reduced-motion: reduce) { #tlcur { transition: none; } }
+  /* A narrow chat column gives the text the room the indents took. */
+  #tlchat { container-type: inline-size; }
+  @container (max-width: 300px) {
+    .msg.claude > .md { padding-left: 0; } .msg.claude.voice > .md { margin: 0; }
+    .msg.you { margin-left: 16px; } .run, .note { margin-left: 4px; }
+  }
   .tl-detail { position: sticky; bottom: 0; z-index: 12; height: var(--tld); background: var(--card); border-top: 1px solid var(--line); padding: 6px 14px; overflow: hidden; }
   .tl-detail .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; font-size: 12.5px; }
   .tl-detail .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
