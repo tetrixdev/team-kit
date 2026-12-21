@@ -5,7 +5,8 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 // 3. The show_in_chart tool lets Claude choose what the open page shows.
 // 4. Team tweaks: lead.md and <role>.md in ~/.claude/team-kit/ (personal) and
 //    <project>/.claude/team-kit/ (project) are added to the lead's system prompt and
-//    to each team-kit helper's task, read fresh every time. See README "Tweaking the prompts".
+//    to each team-kit helper's task (lead: at a session's start; role: at each helper's start).
+//    See README "Tweaking the prompts".
 // The page server's state: one server per session, ended by the stream's loop.
 let chartUrl: string | undefined
 let chartStop: (() => void) | undefined
@@ -46,43 +47,91 @@ async function ensureChart($: Engine): Promise<string> {
   try { return await starting } finally { starting = undefined }
 }
 
-// One tweak file: its text without frontmatter, and whether it replaces the plugin's text.
-type Tweak = { label: string; text: string; replace: boolean }
+// One tweak file: its text without frontmatter, whether it replaces the plugin's text,
+// and notes about it the model and the person should see (cut, mode not understood).
+type Tweak = { label: string; text: string; replace: boolean; notes: string[] }
+
+// The most of one tweak file that is read; the rest is cut, with a note.
+const TWEAK_MAX_BYTES = 20 * 1024
 
 function parseTweak(label: string, raw: string): Tweak | undefined {
-  let text = raw.replace(/^\uFEFF/, '')
+  // Leading BOMs, blank lines and spaces before the frontmatter are allowed.
+  let text = raw.replace(/^[\s\uFEFF]+/, '')
   let replace = false
-  const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/)
+  const notes: string[] = []
+  const fm = text.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/)
   if (fm) {
-    replace = /^\s*mode\s*:\s*["']?replace["']?\s*$/m.test(fm[1] ?? '')
+    const m = (fm[1] ?? '').match(/^\s*mode\s*:\s*(.*?)\s*$/im)
+    const mode = (m?.[1] ?? '').replace(/^["']|["']$/g, '').trim().toLowerCase()
+    if (mode === 'replace') replace = true
+    else if (mode && !['add', 'addition', 'append'].includes(mode)) {
+      notes.push(`${label}: "mode: ${m?.[1]}" was not understood (use "replace", or leave mode out to add); it was added as an addition.`)
+    }
     text = text.slice(fm[0].length)
   }
   text = text.trim()
   if (!text) return undefined
-  return { label, text, replace }
+  return { label, text, replace, notes }
 }
 
-// Reads `<file>` from the personal folder, then the project folder (the order they apply in).
-// A missing or unreadable file is simply no tweak.
-async function readTweaks($: Engine, file: string): Promise<Tweak[]> {
+// The project tweak folder: the nearest `.claude/team-kit/` from the session's root upward,
+// stopping at the git root (a folder with `.git`) or before the home folder.
+async function projectTweakDir($: Engine, home: string | undefined): Promise<string | undefined> {
+  let dir: string
+  try { dir = (await $.session.root()).replace(/[\\/]+$/, '') } catch { return undefined }
+  const homeDir = home?.replace(/[\\/]+$/, '')
+  for (let i = 0; i < 64 && dir; i++) {
+    if (dir === homeDir) return undefined
+    const tk = `${dir}/.claude/team-kit`
+    if ((await $.fs.stat(tk).catch(() => undefined))?.kind === 'dir') return tk
+    if (await $.fs.exists(`${dir}/.git`).catch(() => false)) return undefined
+    const up = dir.replace(/[\\/][^\\/]*$/, '')
+    if (up === dir) return undefined
+    dir = up
+  }
+  return undefined
+}
+
+// The tweak folders in the order they apply: personal, then project. `label` names each in the text.
+async function tweakDirs($: Engine): Promise<{ dir: string; label: string }[]> {
   const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
-  let project: string | undefined
-  try { project = await $.session.root() } catch { project = undefined }
-  const places: [string, string][] = []
-  if (home) places.push([`${home}/.claude/team-kit/${file}`, `personal, ~/.claude/team-kit/${file}`])
-  if (project) {
-    const path = `${project}/.claude/team-kit/${file}`
-    if (!places.some(([p]) => p === path)) places.push([path, `this project, .claude/team-kit/${file}`])
+  const dirs: { dir: string; label: string }[] = []
+  if (home) dirs.push({ dir: `${home}/.claude/team-kit`, label: 'personal, ~/.claude/team-kit' })
+  const project = await projectTweakDir($, home)
+  if (project && !dirs.some((d) => d.dir === project)) dirs.push({ dir: project, label: `this project, ${project}` })
+  return dirs
+}
+
+// Reads one tweak file, at most TWEAK_MAX_BYTES of it; undefined when missing or empty.
+async function readTweakFile($: Engine, path: string, label: string): Promise<Tweak | undefined> {
+  const st = await $.fs.stat(path).catch(() => undefined)
+  if (!st || st.kind !== 'file') return undefined
+  const cut = st.size > TWEAK_MAX_BYTES
+  let raw = await $.fs.read(path, cut ? { length: TWEAK_MAX_BYTES } : {}).catch(() => undefined)
+  if (typeof raw !== 'string') return undefined
+  if (cut) raw = raw.slice(0, Math.max(raw.lastIndexOf('\n'), 0) || raw.length).replace(/\uFFFD$/, '')
+  const t = parseTweak(label, raw)
+  if (!t) return undefined
+  if (cut) {
+    t.notes.push(`${label} is ${Math.round(st.size / 1024)} KB; team-kit read only its first ${TWEAK_MAX_BYTES / 1024} KB and cut the rest.`)
   }
-  const found: Tweak[] = []
-  for (const [path, label] of places) {
-    let raw: unknown
-    try { raw = await $.fs.read(path) } catch { continue }
-    if (typeof raw !== 'string') continue
-    const t = parseTweak(label, raw)
-    if (t) found.push(t)
+  return t
+}
+
+// Reads `<file>` from each tweak folder in order, plus notes about leftovers there.
+// A missing or unreadable file is simply no tweak.
+async function readTweaks($: Engine, file: string): Promise<{ tweaks: Tweak[]; notes: string[] }> {
+  const tweaks: Tweak[] = []
+  const notes: string[] = []
+  for (const { dir, label } of await tweakDirs($)) {
+    const t = await readTweakFile($, `${dir}/${file}`, `${label}/${file}`)
+    if (t) { tweaks.push(t); notes.push(...t.notes) }
+    // The Explorer role was renamed to Challenger: an old explorer.md is read by nobody.
+    if ((file === 'lead.md' || file === 'challenger.md') && (await $.fs.exists(`${dir}/explorer.md`).catch(() => false))) {
+      notes.push(`${label}/explorer.md is not read: the Explorer role was renamed to Challenger. Rename the file to challenger.md.`)
+    }
   }
-  return found
+  return { tweaks, notes }
 }
 
 // The last `mode: replace` file wins as the base; additions after it are kept, earlier ones dropped.
@@ -99,6 +148,20 @@ function additionsText(additions: Tweak[]): string {
   return additions.map((t) => `### From ${t.label}\n\n${t.text}`).join('\n\n')
 }
 
+function notesText(notes: string[]): string {
+  return `## Notes from team-kit about these files\n\nTell the person, they may not know:\n${notes.map((n) => `- ${n}`).join('\n')}`
+}
+
+// Shows each tweak note once per session as a toast, so the person sees it too.
+const toasted = new Set<string>()
+function toastNotes($: Engine, notes: string[]): void {
+  for (const n of notes) {
+    if (toasted.has(n)) continue
+    toasted.add(n)
+    try { $.ui.toast(`team-kit: ${n}`, { timeoutMs: 15000 }) } catch { /* no screen */ }
+    try { $.ui.log(`team-kit: ${n}`) } catch { /* no log */ }
+  }
+}
 
 export const register: Register = (on) => {
   let lead: string | undefined
@@ -111,13 +174,14 @@ export const register: Register = (on) => {
       const raw = await $.fs.read(`${$.plugin.root}/lead.md`)
       lead = (typeof raw === 'string' ? raw : '').split('{{root}}').join($.plugin.root)
     }
-    let tweaks: Tweak[] = []
-    try { tweaks = await readTweaks($, 'lead.md') } catch { tweaks = [] }
-    const { base, additions } = splitTweaks(tweaks)
+    let read: { tweaks: Tweak[]; notes: string[] } = { tweaks: [], notes: [] }
+    try { read = await readTweaks($, 'lead.md') } catch { /* no tweaks */ }
+    const { base, additions } = splitTweaks(read.tweaks)
     let text = base ? `${base.text}\n\n(These lead instructions come from ${base.label}, which replaces team-kit's own.)` : lead
     if (additions.length) {
       text += `\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n${additionsText(additions)}`
     }
+    if (read.notes.length) { text += `\n\n${notesText(read.notes)}`; toastNotes($, read.notes) }
     if (!text) return result
     return {
       sections: [...result.sections, { id: 'team-kit:lead', text, scope: 'session' as const }],
@@ -128,21 +192,22 @@ export const register: Register = (on) => {
   on('agent.spawn', async ($, e, next) => {
     const role = e.subagentType.startsWith('team-kit:') ? e.subagentType.slice('team-kit:'.length) : ''
     if (!/^[a-z][a-z0-9-]*$/.test(role) || e.resume || e.fork) return next(e)
-    let tweaks: Tweak[] = []
+    let read: { tweaks: Tweak[]; notes: string[] } = { tweaks: [], notes: [] }
     // A tweak that cannot be read must never stop a helper from starting.
-    try { tweaks = await readTweaks($, `${role}.md`) } catch { tweaks = [] }
-    const { base, additions } = splitTweaks(tweaks)
-    if (!base && !additions.length) return next(e)
+    try { read = await readTweaks($, `${role}.md`) } catch { /* no tweaks */ }
+    const { base, additions } = splitTweaks(read.tweaks)
+    if (!base && !additions.length && !read.notes.length) return next(e)
     let block = '\n\n---\n\n# Standing instructions from this team\n\n' +
       `These are not part of the task above. They are this team's standing instructions for the ${role} role, ` +
       'added by team-kit from the team\'s own files.'
     if (base) {
       block += ` The first set replaces your role's built-in instructions: where they differ, these take precedence.\n\n` +
         `## Your role's instructions (from ${base.label})\n\n${base.text}`
-    } else {
+    } else if (additions.length) {
       block += ' They add to your role\'s built-in instructions.'
     }
     if (additions.length) block += `\n\n## Additions from this team\n\n${additionsText(additions)}`
+    if (read.notes.length) { block += `\n\n${notesText(read.notes)}`; toastNotes($, read.notes) }
     return next({ ...e, prompt: e.prompt + block })
   })
 
