@@ -102,7 +102,7 @@ Small project: Lead, Builder, Breaker and Critic are enough. Add Reference at th
 - **Measure what helpers wait for** (`pace.py name=transcript ...`: share of the last hour spent in tools). Over half is a warning: the machine or the queue is the limit, not the thinking. (Once it was 89% for the builder and nobody had noticed.) Tests pause long calculations instead of queueing behind them.
 - **A full context is no reason to replace a helper.** What it knows of the work is worth more than a clean start. Replace it when its work gets worse (repeating tries, forgetting agreements) or the job really is another one.
 - **Short loops:** no single step over a minute in the foreground; a first usable version within 30 minutes; a report after about 60.
-- **Helpers may talk to each other directly,** and report to the lead. Each finds the others with `ListAgents` when it needs them (a list in a brief is stale as soon as the next helper starts), and messages one in the right role before starting a new one.
+- **Helpers may talk to each other directly,** and report to the lead. Each finds the others with the plugin's `team_list` tool (or by asking the lead) when it needs them (a list in a brief is stale as soon as the next helper starts), and messages one in the right role before starting a new one.
 - **Merge quickly or drop:** finished branches do not linger.
 - **End side quests cleanly,** with a note where they were left.
 - **Watch the budget:** computer time, disk and AI usage. Agree on a limit for unattended work.
