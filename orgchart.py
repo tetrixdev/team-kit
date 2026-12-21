@@ -348,6 +348,9 @@ READ_TOOLS = {"Read", "WebFetch", "WebSearch", "Grep", "Glob", "ToolSearch", "Sk
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 TALK_TOOLS = {"Agent", "Task", "SendMessage", "SubagentHandback", "Workflow", "VoiceCallRecord"}
 READ_SHELL = re.compile(r"^(?:cd\s+[^;&|]+?\s*(?:&&|;)\s*)*(grep|rg|find|cat|ls|head|tail|sed\s+-n)\b")
+# A shell command that mostly waits (sleep N, wait, tail -f, a polling loop) is running, not reading,
+# even when it ends by reading a file: "sleep 100; cat out" is a long wait with a short read.
+WAIT_SHELL = re.compile(r"\bsleep\s+\d|\bwait\b|\btail\s+-\w*[fF]|\b(?:until|while)\b[^;]*;\s*do\b")
 
 
 def call_kind(name, inp):
@@ -360,7 +363,8 @@ def call_kind(name, inp):
         return "edit"
     if name in READ_TOOLS or name.startswith("ListMcpResources"):
         return "read"
-    if name == "Bash" and READ_SHELL.match(str((inp or {}).get("command") or "").lstrip()):
+    cmd = str((inp or {}).get("command") or "").lstrip() if name == "Bash" else ""
+    if cmd and READ_SHELL.match(cmd) and not WAIT_SHELL.search(cmd):
         return "read"
     return "run"
 
@@ -433,7 +437,7 @@ def log_events(path):
 
 
 def segments(events, end):
-    """Time segments [start, end, kind, title] from the events, up to `end` (None: the last event).
+    """Time segments [start, end, kind, title, call id or None] from the events, up to `end` (None: the last event).
     Between an input and the model's next output it thinks; while a call is out it has that call's
     kind (the call it waits on longest); after it ends its turn it is idle until something arrives."""
     out, pending, prev, prev_kind = [], {}, None, None
@@ -446,20 +450,20 @@ def segments(events, end):
     def state(reply):
         if pending:
             c = max(pending.values(), key=lambda c: result_at.get(c["id"], float("inf")))
-            return c["kind"], c["title"]
+            return c["kind"], c["title"], c["id"]
         # After a tool result or a call it is surely working; after words said to it only if a
         # reply follows (a local command such as /voice is said to no one).
         if prev_kind in ("result", "out") or (prev_kind == "said-to" and reply):
-            return "thinking", ""
-        return "idle", ""
+            return "thinking", "", None
+        return "idle", "", None
 
     def push(t, reply):
         if prev is not None and t > prev:
-            k, title = state(reply)
-            if out and out[-1][2] == k and out[-1][3] == title and out[-1][1] == prev:
+            k, title, cid = state(reply)
+            if out and out[-1][2] == k and out[-1][3] == title and out[-1][4] == cid and out[-1][1] == prev:
                 out[-1][1] = t
             else:
-                out.append([prev, t, k, title])
+                out.append([prev, t, k, title, cid])
 
     msg_id = None
     for ev in events:
@@ -481,6 +485,82 @@ def segments(events, end):
     if end is not None and prev is not None and end > prev:
         push(end, True)  # still open at the end: what it is doing now
     return out
+
+
+OUT_SHOW = 4096  # what a bar's popup shows of a tool's output: about this much of its start and end
+
+
+def agent_log(sid, aid):
+    """The log file of an agent of this session (the lead's, or a helper's by its id); None if unknown."""
+    s = find_session(sid)
+    if not s or (aid != "lead" and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", aid or "")):
+        return None
+    p = Path(s["path"]) if aid == "lead" else Path(s["path"]).with_suffix("") / "subagents" / f"agent-{aid}.jsonl"
+    return p if p.is_file() else None
+
+
+def cut_text(text, keep=OUT_SHOW):
+    """The start and the end of a long text, with how many lines were left out between them."""
+    if len(text) <= keep:
+        return text
+    head, tail = text[: keep // 2], text[-keep // 2:]
+    left = text[keep // 2: -keep // 2].count("\n")
+    return f"{head}\n… {left} line{'' if left == 1 else 's'} left out …\n{tail}"
+
+
+def tool_result(sid, aid, use):
+    """What a tool call of this agent returned: its text (cut to OUT_SHOW), whether it failed and
+    how long it took. Only ids found in this agent's own log; the page sends ids, never paths."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", use or ""):
+        return {"error": "bad id"}
+    path = agent_log(sid, aid)
+    if not path:
+        return {"error": "no such agent"}
+    data = path.read_bytes()
+    key, started, row = f'"tool_use_id":"{use}"'.encode(), None, None
+    i = data.find(f'"id":"{use}"'.encode())
+    if i >= 0:  # the call itself, for its start time
+        ln = data[data.rfind(b"\n", 0, i) + 1: data.find(b"\n", i) if data.find(b"\n", i) >= 0 else len(data)]
+        try:
+            started = ts(json.loads(ln).get("timestamp") or "")
+        except ValueError:
+            pass
+    j = data.find(key)
+    if j < 0:
+        return {"pending": i >= 0, "error": None if i >= 0 else "no such call"}
+    ln = data[data.rfind(b"\n", 0, j) + 1: data.find(b"\n", j) if data.find(b"\n", j) >= 0 else len(data)]
+    try:
+        row = json.loads(ln)
+    except ValueError:
+        return {"error": "unreadable"}
+    for b in (row.get("message") or {}).get("content") or []:
+        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == use:
+            c = b.get("content")
+            text = c if isinstance(c, str) else "\n".join(x.get("text", "") if x.get("type") == "text" else f"[{x.get('type')}]" for x in c or [] if isinstance(x, dict))
+            done = ts(row.get("timestamp") or "")
+            return {"text": cut_text(text), "chars": len(text), "isError": bool(b.get("is_error")),
+                    "secs": round(done - started, 1) if done and started else None}
+    return {"error": "no such call"}
+
+
+def written_text(sid, aid, t0, t1):
+    """What the agent wrote (its text, not tool calls) from t0 to just after t1: the words a
+    thinking stretch ended with."""
+    path = agent_log(sid, aid)
+    if not path:
+        return {"error": "no such agent"}
+    out = []
+    for e in read_jsonl(str(path)):
+        if e.get("type") != "assistant":
+            continue
+        t = ts(e.get("timestamp") or "")
+        if t is None or t < t0 or t > t1 + 2:
+            continue
+        for b in (e.get("message") or {}).get("content") or []:
+            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
+                out.append(b["text"].strip())
+    text = "\n\n".join(out)
+    return {"text": cut_text(text), "chars": len(text)}
 
 
 def helper_metas(folder):
@@ -568,8 +648,8 @@ def timeline(sid, window, before=None):
         done = bool(md.get("finished"))
         segs = segments(evs, None if done else edge)
         segs = [x for x in segs if x[1] > start and x[0] <= end]
-        busy = sum(min(b, end) - max(a, start) for a, b, k, _ in segs if k != "idle")
-        think = sum(min(b, end) - max(a, start) for a, b, k, _ in segs if k == "thinking")
+        busy = sum(min(b, end) - max(a, start) for a, b, k, *_ in segs if k != "idle")
+        think = sum(min(b, end) - max(a, start) for a, b, k, *_ in segs if k == "thinking")
         calls = [x for x in segs if x[2] not in ("idle", "thinking")]
         longest = max(calls, key=lambda x: x[1] - x[0], default=None)
         recent = evs[-1][1] if evs else None
@@ -1942,6 +2022,12 @@ class H(BaseHTTPRequestHandler):
             self.send(timeline(q.get("id") or DEFAULT, window, before))
         elif u.path == "/api/prompt":
             self.send(role_prompt(q.get("id") or DEFAULT, q.get("role", "lead")))
+        elif u.path == "/api/toolresult":  # a bar's output in the timeline: ids only, looked up in this session's logs
+            self.send(tool_result(q.get("id") or DEFAULT, q.get("agent") or "lead", q.get("use") or ""))
+        elif u.path == "/api/written":
+            num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
+            t0, t1 = num("t0"), num("t1")
+            self.send(written_text(q.get("id") or DEFAULT, q.get("agent") or "lead", t0, t1) if t0 is not None and t1 is not None and 0 <= t1 - t0 < 86400 else {"error": "bad range"})
         elif u.path == "/api/conversation":
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
             self.send(conversation(q.get("id") or DEFAULT, q.get("agent", "lead"), num("after"), num("before")))

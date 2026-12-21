@@ -552,6 +552,40 @@ function showPop(ev, m) {
   if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
   pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
 }
+// A bar's popup: what the agent was doing, and (loaded after a short hover, kept per call) what the
+// call returned, or for a thinking stretch the words it wrote. Text only. Clicking the bar pins it.
+const segOut = new Map();
+function segKey(a, s) { return s[4] ? `${a.id}|${s[4]}` : s[2] === "thinking" ? `${a.id}|${s[0]}-${s[1]}` : ""; }
+function segFetch(a, s) {
+  const key = segKey(a, s); if (!key || segOut.has(key)) return;
+  segOut.set(key, null);  // loading
+  const q = s[4] ? api("toolresult", `agent=${encodeURIComponent(a.id)}&use=${encodeURIComponent(s[4])}`) : api("written", `agent=${encodeURIComponent(a.id)}&t0=${s[0]}&t1=${s[1]}`);
+  q.then(r => segOut.set(key, r), () => segOut.set(key, { error: "could not load" })).then(() => { if (tl.segPop === key) segPopDraw(); });
+}
+function segPop(ev, h, pin) {
+  const a = tl.by[h.agent], s = a?.segs[h.index]; if (!s) return;
+  const key = segKey(a, s) || `${a.id}|${s[0]}`, pop = $("#tlpop");
+  if (tl.segPop !== key || pin) { tl.segPop = key; tl.segAt = { a, s, x: ev.clientX, y: ev.clientY }; clearTimeout(tl.segT); if (segKey(a, s)) tl.segT = setTimeout(() => segFetch(a, s), pin ? 0 : 150); }
+  pop.classList.toggle("pinned", !!pin); segPopDraw();
+}
+function segPopDraw() {
+  const { a, s, x: cx, y: cy } = tl.segAt || {}; if (!a) return;
+  const r = segOut.get(segKey(a, s)), pop = $("#tlpop"), think = s[2] === "thinking";
+  const out = !segKey(a, s) ? "" : r === undefined || r === null ? "loading…" : r.error ? r.error : r.pending ? "(still running: no output yet)" : (r.text || (think ? "(no text written here: the stretch ended in a tool call)" : "(no output)"));
+  pop.innerHTML = fill("t-segpop", { badge: badge(a.type, nameOf(a).slice(0, 1).toUpperCase(), "sm"), name: esc(nameOf(a)), what: `· ${KLABEL[s[2]] || s[2]}`,
+    when: `${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}${r?.secs != null && !think ? ` · the call took ${dur(r.secs)}` : ""}`,
+    cmd: s[3] || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""), outhead: segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
+    out, outcls: `out${r?.isError ? " err" : ""}`, hint: pop.classList.contains("pinned") ? "Pinned: select or scroll the text; Esc or a click elsewhere closes it." : "Click the bar to pin this." });
+  pop.classList.add("show", "seg");
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = cx + 16, y = cy + 14;
+  if (x + pw > innerWidth - 8) x = cx - pw - 16;
+  if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
+  pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
+}
+function segUnpin() { const pop = $("#tlpop"); if (!pop.classList.contains("pinned")) return false; pop.classList.remove("pinned", "show", "seg"); tl.segPop = null; return true; }
+document.addEventListener("keydown", e => { if (e.key === "Escape") segUnpin(); });
+document.addEventListener("click", e => { if (!e.target.closest("#tlpop") && !e.target.closest("#tlcols")) segUnpin(); });
 // Choose what the chat column shows (timeline view): an agent's chat, the call, or one message.
 async function tlShow(src, msg) {
   const tRef = tAt(refY());
@@ -566,15 +600,22 @@ cols.addEventListener("mousemove", ev => {
   if (ev.target.closest(".sh") && h?.type !== "msg") h = null;  // over a header card only an arrow wins
   const key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
   cols.style.cursor = h ? "pointer" : "default";
-  if (h?.type === "msg") showPop(ev, h.m); else if (h?.type === "res") resPop(ev, h.t, h.g); else $("#tlpop").classList.remove("show");
+  if ($("#tlpop").classList.contains("pinned")) { /* a pinned popup stays until Esc or a click elsewhere */ }
+  else if (h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
+  else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g); }
+  else if (h?.type === "seg") segPop(ev, h, false);
+  else { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); }
   if (key !== old) { tl.hover = h; paint(); }
 });
-cols.addEventListener("mouseleave", () => { $("#tlpop").classList.remove("show"); if (tl.hover) { tl.hover = null; paint(); } });
+cols.addEventListener("mouseleave", () => { if (!$("#tlpop").classList.contains("pinned")) { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); } if (tl.hover) { tl.hover = null; paint(); } });
 cols.addEventListener("click", ev => {
-  const h = hitTest(ev); if (!h || h.type === "res" || (ev.target.closest(".sh") && h.type !== "msg")) return;
+  const h = hitTest(ev); if (!h) segUnpin();
+  if (!h || h.type === "res" || (ev.target.closest(".sh") && h.type !== "msg")) return;
   ev.stopPropagation();
-  auto = false; $("#tlpop").classList.remove("show");
-  if (h.type === "seg") tlShow(h.agent); else tlShow(null, h.m);
+  auto = false;
+  if (h.type === "seg") { segPop(ev, h, true); tlShow(h.agent); return; }  // pins the bar's popup, and shows the agent's chat beside
+  segUnpin(); $("#tlpop").classList.remove("show");
+  tlShow(null, h.m);
 });
 $("#tlback").onclick = () => { auto = true; tl.msg = null; tlShow(lastData?.call?.open ? "call" : "lead"); };
 new ResizeObserver(() => { const t = $("#tlhead"); document.documentElement.style.setProperty("--tlt", (($("header").offsetHeight || 0) + t.offsetHeight) + "px"); }).observe($("#tlhead"));

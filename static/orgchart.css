@@ -179,6 +179,13 @@
   #tlpop .sm { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
   #tlpop .md { max-height: 270px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 85%, transparent); mask-image: linear-gradient(#000 85%, transparent); }
   #tlpop .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  /* A bar's popup: the call, then what it returned (or what was written); clicking the bar pins it. */
+  #tlpop.seg { width: min(560px, 92vw); max-height: none; }
+  #tlpop.pinned { pointer-events: auto; box-shadow: 0 10px 34px rgba(0,0,0,.28); }
+  #tlpop .cmd { font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 64px; overflow: hidden; margin: 2px 0 4px; }
+  #tlpop .outhead { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  #tlpop pre.out { font: 11.5px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; margin: 3px 0 0; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--line) 35%, transparent); }
+  #tlpop pre.out.err { background: color-mix(in srgb, #d9453b 16%, transparent); }
   .pill { font-size: 10.5px; font-weight: 600; border-radius: 999px; padding: 1px 7px; border: 1px solid var(--line); color: var(--muted); }
   /* Setup panel and the additions editor */
   .hbtn { font: inherit; font-size: 12.5px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 11px; cursor: pointer; }
