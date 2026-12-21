@@ -139,7 +139,11 @@
   #tllanes .rh b { display: block; font-size: 11px; color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tllanes .rh .sc { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 1px; }
   .lh, .sh { position: absolute; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; cursor: pointer; }
-  .lh { top: 0; height: 38px; padding-right: 6px; }
+  .lh { top: 0; height: 38px; padding-right: 4px; gap: 4px; }
+  .lh .tile, .sh .tile { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
+  .lh .nm { font-size: 11.5px; }
+  .lh.done .tile { opacity: .5; } .lh.working .tile { box-shadow: 0 0 0 2px color-mix(in srgb, var(--work) 55%, transparent); }
+  .sh { gap: 4px; padding: 2px 4px; }
   .lh.none { opacity: .45; cursor: default; }
   .tile { width: 22px; height: 22px; border-radius: 6px; font-weight: 700; font-size: 11px; display: flex; align-items: center; justify-content: center; flex: none; }
   .lh .txt, .sh .txt { min-width: 0; line-height: 1.22; }
@@ -816,7 +820,7 @@ const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", 
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [[50, "Compact"], [100, "Normal"], [200, "Roomy"]];  // px per minute
-const HDR = 40, TOP = 52, MINLW = 130, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const HDR = 40, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: +(params.get("zoom") || 100), win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
@@ -953,7 +957,8 @@ function tAt(y) {
 function buildLanes() {
   const lanes = {}, ends = [Infinity];
   lanes.lead = 0;
-  for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) {
+  // Only helpers alive somewhere in the loaded time get a lane, so lanes nobody used here take no room.
+  for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null && endOf(a) >= tl.lo - 60).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) {
     const y0 = Y(a.first) - HDR; let k = ends.findIndex((e, i) => i > 0 && e + 10 <= y0);
     if (k < 0) { k = ends.length; ends.push(0); }
     lanes[a.id] = k; ends[k] = Y(endOf(a));
@@ -1000,11 +1005,11 @@ function resGeo(W) {  // strips' x (from the resources column's left) and widths
 const ARW = 20;
 function laneGeo() {
   const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0;
-  let lw = Math.max(Math.min(260, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
+  let lw = Math.max(Math.min(MAXLW, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
   if (over) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
   const pad = over ? ARW : 0, split = x0 + lw, lo = split + pad, hi = lanesR - pad;
   const range = over ? Math.ceil((tl.nl - 1) * lw - (hi - lo)) : 0, sx = tl.sx = Math.max(0, Math.min(tl.sx, range));
-  return { W, x0, lw, split, lo, hi, range, sx, lanesR, rx: lanesR + GUT, RW, strips: RG.strips, bw: Math.max(14, Math.min(56, lw - 34)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
+  return { W, x0, lw, split, lo, hi, range, sx, lanesR, rx: lanesR + GUT, RW, strips: RG.strips, bw: Math.max(14, Math.min(46, lw - 22)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
 }
 function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
   for (const el of document.querySelectorAll("#tllabels .sh")) {
@@ -1278,11 +1283,11 @@ function laneHeads(G, off, Hv) {
     G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${st.g.lines.map(l => l.name).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
     const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= G.lw - 24) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
-    const w = who[k]; if (!w) return `<div class="lh none" style="left:${x}px;width:${G.lw}px${clip}"><span class="ds" style="font-size:11px">free</span></div>`;
+    const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    return `<div class="lh" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
+    return `<div class="lh ${a.status}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
       <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
-      <span class="txt"><span class="nm"><i class="dot ${a.status}" style="display:inline-block;margin-right:4px;vertical-align:middle"></i>${esc(nameOf(a))}</span><span class="ds">${esc(sub || a.status)}</span></span></div>`; }).join("") + (() => {
+      <span class="txt"><span class="nm">${esc(nameOf(a))}</span></span></div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
     return `<button type="button" class="lmore" data-lanes="-1" style="left:${G.split}px" ${G.sx > 1 ? `title="${left} more lane${left === 1 ? "" : "s"} to the left"` : "disabled"}>‹</button>` +
