@@ -58,33 +58,29 @@ document.addEventListener("click", e => {
   const k = tg.dataset.toggle;
   opened.has(k) ? opened.delete(k) : opened.add(k);
   e.stopPropagation();
-  if (mode !== "timeline") return drawConversation(false);
+  if (e.target.closest("#drawer")) return drawConversation(false);
   const t = tAt(refY()), pin = tl.pinned; layout(); if (!pin) scrollToY(Y(t));
 }, true);
 
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-agent]");
   if (!c) return;
-  if (mode === "timeline") { auto = false; tlShow(c.dataset.agent); return; }
-  auto = false; openAgent = c.dataset.agent; $("#drawer").classList.add("open"); closeLabel();
-  loadConversation(openAgent); if (lastData) render(lastData);
+  if (c.closest("#drawer")) { openAgent = c.dataset.agent; closeLabel(); loadConversation(openAgent); return; }  // a helper's link in the drawer: its conversation there
+  auto = false; tlShow(c.dataset.agent);
 });
-$("#call").onclick = () => { if (mode === "timeline") { auto = false; return tlShow("call"); } auto = false; openAgent = "call"; $("#drawer").classList.add("open"); closeLabel(); loadConversation("call", true); };
+$("#call").onclick = () => { auto = false; tlShow("call"); };
 // The header's height, so the timeline's sticky rows start under it.
 const headH = () => document.documentElement.style.setProperty("--hh", $("header").offsetHeight + "px");
 new ResizeObserver(headH).observe($("header"));
 // In the timeline the column stays: its button goes back to following the lead or the call.
 // (In the timeline the drawer only opens over the page for role instructions; its chat column has its own Back button.)
 function closeLabel() { const b = $("#close"); b.textContent = "Close"; b.hidden = false; }
-$("#close").onclick = () => {
-  if (mode === "timeline") { $("#drawer").classList.remove("open"); return; }
-  auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData);
-};
+$("#close").onclick = () => { openAgent = null; $("#drawer").classList.remove("open"); };
 $("#sessions").onchange = e => { sid = e.target.value; const p = new URLSearchParams(location.search); p.set("id", sid); history.replaceState(null, "", "?" + p); tlReset(); loadIcons().then(refresh); openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
 
 // ---- Role instructions in the drawer ----
 async function openPrompt(role) {
-  auto = false; openAgent = null; $("#drawer").classList.add("open"); closeLabel();
+  openAgent = null; $("#drawer").classList.add("open"); closeLabel();
   $("#drawer").classList.toggle("over", $("#setup").classList.contains("open"));
   $("#dtitle").textContent = role === "lead" ? "Lead instructions" : `${short(role)} instructions`; $("#dsub").textContent = "loading…"; $("#dbody").innerHTML = "";
   const d = await (await fetch(`/api/prompt?id=${encodeURIComponent(sid)}&role=${encodeURIComponent(role)}`)).json();
@@ -92,7 +88,6 @@ async function openPrompt(role) {
   $("#dbody").innerHTML = d.error ? "" : `<div id="addsbox"></div><div class="plugin-head">The plugin's instructions</div><div class="msg md">${md(d.text)}</div>`;
   $("#dbody").scrollTop = 0;
   if (!d.error) drawAdditions(role, $("#addsbox"));
-  if (lastData) render(lastData);
 }
 document.addEventListener("click", e => {
   const p = e.target.closest("[data-prompt]");

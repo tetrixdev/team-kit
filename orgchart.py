@@ -2410,8 +2410,8 @@ SHOTS = HOME / ".cache" / "team-kit" / "shots"
 def resolve_view(sid, want):
     """'lead', 'close', an agent id, a role ('builder': its latest helper) or words from a task."""
     w = (want or "").strip().lower()
-    if w in ("", "close", "none", "chart"):
-        return None, "chart"
+    if w in ("", "close", "none", "chart", "timeline"):
+        return None, "the timeline alone (drawer closed)"
     if w in ("call", "voice", "voice call"):
         return "call", "Voice call"
     if w in ("lead", "main", "me"):

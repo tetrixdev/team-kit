@@ -218,3 +218,18 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
     3 min), from that stretch's start. An agent that is merely still open doesn't count.
   - Skill bodies and "[Request interrupted by user]" are not the person's words.
 - **Breaker batch fixes: usage folders, command lines, sleep hook** (stayed). (4) `own_dirs` now gives a folder to an agent only when that agent alone named it or something inside it (3+ calls, no other agent), it still exists (removed worktrees drop out), and it is not broad: fewer than 3 levels (a mounted drive counts from its root, so /mnt/c and /mnt/c/Users/name are out), system folders, hidden folders (~/.claude, ~/.ssh), the home and session folders and everything above them, the shared plugin checkout and everything inside it. On this session: 3 folders kept (two helper worktrees and one lead project), /mnt/c, the plugin folder and ~/.claude/* gone; a fake case (/mnt/c, home, shared checkout, removed folder, a folder two agents share) gives only the one-agent folder. (5) Command lines go out only for processes matched to an agent, through `redact()` (`--*key*/token/secret/password*=`, `KEY=`, `Bearer`/`Basic`/`token x`, `user:pw@`, `sk-`/`ghp_`-style keys, 32+ runs of hex or mixed letters and digits); "other" and "claude" carry totals only (no `top`). 8 secret cases masked, 3 ordinary command lines unchanged; live /api/usage: other 161 processes, no command lines. (6) The sleep hook allows `sleep 30 && cmd &` and `sleep 30 || cmd &` (the whole and-or list runs in the background); `sleep 30; cmd &` and `sleep 30 && a; b &` still wait in front and stay refused. 23 cases in tools/test-sleep.mjs (run by check.sh; Node's own type stripping on the function cut out of register.ts); 4 of them fail on the old hook. Live `claude -p`: the hook passed `sleep 11 && echo bg-ok &` (Claude Code's own rule then asks for run_in_background), refused `sleep 11; echo fg &`.
+- The Chart view is gone, as the person asked; the timeline is the page.
+  - What was useful from the chart moved onto it:
+    - The resources are a compact strip in the header: CPU, memory, GPU and disk per machine,
+      and each service's meters with their reset. Details and the load by agent show on hover.
+    - Tokens and status per agent are in the lane headers' hover, and Overview shows them as totals.
+    - Clicking a lane header opens that role's instructions in the drawer.
+  - `show_in_chart` now opens an agent's conversation in the drawer beside the timeline, and
+    'close' closes it. Checked on a live page server with 'breaker', 'close' and a lane-header click.
+  - chart.js became live.js (session list, refresh, live connection). The card templates and the
+    card CSS are removed.
+  - check.sh --page checks the timeline only.
+- Found while doing it: on the first load, `convSrcs()` was called twice around an await. When the
+  voice call opened in between (tl.src changed), the timeline died with "reading 'items'" and said
+  "Can't reach the org chart server". Now the list is taken once. A drawing error now shows its own
+  message instead of "can't reach".

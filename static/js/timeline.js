@@ -15,7 +15,6 @@ const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MIN
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
-let mode = params.get("view") === "timeline" ? "timeline" : "chart";
 const pad2 = n => String(n).padStart(2, "0");
 const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
 const dur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad2(Math.round(s % 60))}s` : `${Math.floor(s / 3600)}h ${pad2(Math.round(s % 3600 / 60))}m`;
@@ -24,16 +23,11 @@ const nameOf = a => a.id === "lead" ? "Lead" : short(a.type);
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const endOf = a => a.done ? (a.last ?? a.first) : tl.end;
 
-function setMode(m) {
-  mode = m;
-  document.body.classList.toggle("timeline", m === "timeline");
-  document.documentElement.classList.toggle("tlv", m === "timeline");
-  document.querySelectorAll(".modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
-  const p = new URLSearchParams(location.search); m === "timeline" ? p.set("view", "timeline") : p.delete("view"); history.replaceState(null, "", "?" + p);
-  if (m === "timeline") { $("#drawer").classList.remove("open"); auto = true; tl.pinned = true; loadTimeline(true); if (lastData) refresh(); }
-  closeLabel();
+function startTimeline() {
+  document.body.classList.add("timeline"); document.documentElement.classList.add("tlv");
+  const p = new URLSearchParams(location.search); if (p.has("view")) { p.delete("view"); history.replaceState(null, "", "?" + p); }  // old links: there is only this view now
+  loadTimeline(true);
 }
-document.querySelectorAll(".modes button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $("#tlzoom").innerHTML = ZOOMS.map(([v, l, t]) => `<button type="button" data-zoom="${v}" title="${t}">${l}</button>`).join("");
 $("#tlzoom").onclick = e => { const b = e.target.closest("[data-zoom]"); if (b && tl.lo !== null) setDay(b.dataset.zoom === "day"); };
 // Overview: the whole day (from local midnight, or from the start of an agent still at work after it)
@@ -86,7 +80,6 @@ function mergeSegs(d, dropFrom) {
 }
 const convSrcs = () => [...new Set(["lead", tl.src])].filter(s => s && !tl.msg);
 async function loadTimeline(force) {
-  if (mode !== "timeline") return;
   if (tl.busy || tl.early) { tl.again = true; return; }
   const wait = force ? 0 : Math.max(0, 2000 - (Date.now() - tl.lastFetch));  // live updates come in bursts
   tl.busy = true;
@@ -97,8 +90,8 @@ async function loadTimeline(force) {
       const d = await api("timeline", `window=${tl.day ? Math.ceil(Date.now() / 1000 - dayStart() + 60) : tl.win}`);
       if (d.error) { $("#tledge").textContent = d.error; throw 0; }
       takeAgents(d); tl.lo = d.start; tl.end = d.end; tl.prev = d.prev; tl.msgs = new Map(d.messages.map(m => [m.id, m])); mergeSegs(d, null);
-      const cs = await Promise.all(convSrcs().map(s => convQ(s, tl.lo)));
-      convSrcs().forEach((s, i) => tl.conv[s] = cs[i].items || []);
+      const srcs = convSrcs(), cs = await Promise.all(srcs.map(s => convQ(s, tl.lo)));  // the list once: tl.src may change while waiting
+      srcs.forEach((s, i) => tl.conv[s] = cs[i].items || []);
     } else {  // live: the tail again, from a little before the last end
       const cut = Math.max(tl.lo, tl.end - 300), d = await api("timeline", `window=${Math.ceil(Date.now() / 1000 - cut + 5)}`);
       if (d.error) throw 0;
@@ -110,7 +103,7 @@ async function loadTimeline(force) {
     }
     await loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
     layout(); if (tl.day && tl.lo > dayStart() + 0.5) setTimeout(ensureDay);
-  } catch (e) { if (e !== 0) $("#tldetail").innerHTML = `<div class="muted">Can't reach the org chart server.</div>`; }
+  } catch (e) { if (e !== 0) { console.error(e); window.tlError = String(e?.stack || e); $("#tldetail").innerHTML = `<div class="muted">${e instanceof TypeError && /fetch/i.test(e.message) ? "Can't reach the org chart server." : "The timeline could not be drawn: " + esc(String(e.message || e))}</div>`; } }
   tl.busy = false;
   if (tl.again) { tl.again = false; loadTimeline(); }
 }
@@ -134,7 +127,7 @@ async function loadEarlier() {
   } catch {}
   tl.early = false; edgeText();
   if (tl.again) { tl.again = false; loadTimeline(); }
-  if (mode === "timeline" && !tl.day && $("#tlcols").getBoundingClientRect().top > -900) setTimeout(loadEarlier, 50);  // an empty hour adds no height: keep going
+  if (!tl.day && $("#tlcols").getBoundingClientRect().top > -900) setTimeout(loadEarlier, 50);  // an empty hour adds no height: keep going
 }
 
 // ---- The time scale: linear, with folded empty stretches ----
@@ -276,7 +269,7 @@ function edgeText() {
   $("#tledge").textContent = tl.lo === null ? "" : tl.lo <= tl.first + 0.5 ? `Session started ${new Date(tl.first * 1000).toLocaleString()}` : "Scroll up for earlier";
 }
 function layout() {
-  if (mode !== "timeline" || tl.lo === null) return;
+  if (tl.lo === null) return;
   const wasPinned = tl.pinned;
   buildScale(); buildLanes();
   const H = Y(tl.end) + BOT, G = laneGeo();
@@ -352,7 +345,7 @@ function pAt(C) {
   return null;  // past the last message: the bars are free
 }
 function sync() {
-  if (mode !== "timeline" || tl.msg || !tl.cmap.length) return;
+  if (tl.msg || !tl.cmap.length) return;
   const chat = $("#tlchat"), want = Math.max(0, cAt(refY()) - chat.clientHeight);
   if (Math.abs(chat.scrollTop - want) >= 0.5) chat.scrollTop = want;
   tl.chatSet = chat.scrollTop;
@@ -360,7 +353,7 @@ function sync() {
 $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat: the bars follow
   const chat = $("#tlchat");
   // Only the person's own scrolling of the chat moves the bars, not a chat that reflowed (resize, new rows).
-  if (mode !== "timeline" || tl.msg || Math.abs(chat.scrollTop - tl.chatSet) < 1.5) return;
+  if (tl.msg || Math.abs(chat.scrollTop - tl.chatSet) < 1.5) return;
   if (performance.now() - (tl.chatUser || 0) > 1200) return sync();
   const p = pAt(chat.scrollTop + chat.clientHeight); if (p == null) return;
   tl.chatSet = chat.scrollTop; scrollToY(p);
@@ -368,13 +361,12 @@ $("#tlchat").addEventListener("scroll", () => {  // the person scrolls the chat:
 for (const ev of ["wheel", "pointerdown", "touchmove", "keydown"]) $("#tlchat").addEventListener(ev, () => tl.chatUser = performance.now(), { passive: true });
 let raf = 0;
 addEventListener("scroll", () => {
-  if (mode !== "timeline") return;
   tl.pinned = innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); paint(); if ($("#tlcols").getBoundingClientRect().top > -900) loadEarlier(); });
 }, { passive: true });
 // A resize keeps the time at the bottom line (paint remembers it while the window size is unchanged).
 addEventListener("resize", () => {
-  if (mode !== "timeline" || tl.lo === null) return;
+  if (tl.lo === null) return;
   const t = tl.tRef, pinned = tl.pinned; tl.ih = -1;
   layout(); if (!pinned && t != null) scrollToY(Y(t));
   tl.ih = innerHeight; tl.iw = innerWidth; paint();
@@ -382,7 +374,7 @@ addEventListener("resize", () => {
 
 // ---- Painting: only what is in view, on a canvas that stays put while the page scrolls ----
 function paint() {
-  if (mode !== "timeline" || tl.lo === null) return;
+  if (tl.lo === null) return;
   const cols = $("#tlcols"), cv = $("#tlcanvas"), G = laneGeo(), dpr = Math.min(devicePixelRatio || 1, 2);
   const top = parseFloat(getComputedStyle(cv.parentElement).top) || 0, Hv = Math.max(50, innerHeight - top - $("#tldetail").offsetHeight);
   const CW = G.W + GAP;  // reaches across the gap to the chat, for the lines from the messages
@@ -552,7 +544,7 @@ function laneHeads(G, off, Hv) {
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
     const T = tl.day ? dayTotals(a) : { html: "", tip: "" };
-    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : ""))}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}${a.id === "lead" ? " lead" : ""}" data-agent="${esc(a.id)}" data-prompt="${esc(a.id === "lead" ? "lead" : a.type)}" role="button" tabindex="0" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status + (T.tip ? "\n" + T.tip : "") + (useOf(a.id) ? "\n" + useTip(a.id) : "") + "\nClick for its role instructions.")}" style="left:${x}px;width:${G.lw}px;--agent:${ink}${clip}">
       ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}${tl.day ? `<span class="cap"></span>${T.html}` : ""}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);

@@ -10,8 +10,8 @@
 #    7-14 s and the type check was silently skipped. Started first, in the background.
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
-#  5 --page: screenshots of chart and timeline via tools/shot.mjs; fails on page errors or if
-#    the page does not draw one card / one timeline row per agent
+#  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
+#    the page does not draw one lane header card per agent
 # Fixture: $TK_FIXTURE (a folder shaped like ~/.claude/projects) or, made once, a copy of
 # the local session with the most helpers, at ${TMPDIR:-/tmp}/team-kit-fixture. Delete it to refresh.
 set -u
@@ -138,9 +138,9 @@ PY
   # 5
   if [ $PAGE = 1 ]; then
     NH=$(ls "$(dirname "$SJ")/$SID/subagents/"agent-*.meta.json | wc -l); WANT=$((NH + 1))
-    for v in chart timeline; do
-      if [ $v = chart ]; then X="document.querySelectorAll('#chart .card[data-agent]').length === $WANT"; else X="document.querySelectorAll('#tllabels > *').length === $WANT"; fi
-      out=$(timeout 60 node "$HERE/shot.mjs" "$URL/?id=$SID&view=$v&win=0" "${TMPDIR:-/tmp}/team-kit-check-$v.png" --expect "$X" 2>&1); rc=$?
+    for v in timeline; do
+      X="document.querySelectorAll('#tllabels > *').length === $WANT"
+      out=$(timeout 60 node "$HERE/shot.mjs" "$URL/?id=$SID&win=0" "${TMPDIR:-/tmp}/team-kit-check-$v.png" --expect "$X" 2>&1); rc=$?
       if [ $rc = 0 ] && ! grep -q 'page error' <<<"$out"; then ok "page $v ($WANT agents drawn): $out"; else bad "page $v, want $WANT agents drawn: $out"; fi
     done
   fi

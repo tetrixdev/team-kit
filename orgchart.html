@@ -10,20 +10,15 @@
 <body>
 <header>
   <h1>Team org chart</h1>
-  <div class="modes" role="group" aria-label="View"><button type="button" data-mode="chart" aria-pressed="true">Chart</button><button type="button" data-mode="timeline" aria-pressed="false">Timeline</button></div>
   <span class="muted" id="sub"></span>
   <div class="spacer"></div>
-  <div class="legend">
-    <span><i class="dot working"></i>working</span>
-    <span><i class="dot idle"></i>idle</span>
-    <span><i class="dot done"></i>done</span>
-  </div>
   <button id="call" type="button" title="A voice call is open: show it"><i class="dot"></i> <span id="calltext">On a call</span></button>
   <button id="setupbtn" class="hbtn" type="button" title="Set up team-kit: your preferences for the lead">Setup</button>
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <select id="sessions" title="Session"></select>
+  <div id="hres" aria-label="Resources"></div>
 </header>
-<main><section id="resources" aria-label="Resources"></section><div class="chart" id="chart"></div>
+<main>
 <section id="timeline" aria-label="Timeline">
   <div id="tlhead">
     <div class="tl-row1"><span class="kicker" id="tlkick"></span><div class="wins" role="group" aria-label="Zoom" id="tlzoom"></div></div>
@@ -68,34 +63,10 @@
 <aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close" type="button">Close</button></div><div class="body" id="dbody"></div></aside>
 <!-- Markup filled by fill() in static/js/core.js: data-text = text (escaped), data-html = HTML made by
      the page itself (data-swap: that HTML in place of the element), data-attr="attr:key ..." = attributes, data-if = left out when its value is empty. -->
-<template id="t-lead"><div data-attr="class:cls" data-agent="lead">
-      <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px" data-text="title"></span></div>
-      <div class="desc" data-text="ask"></div>
-      <div class="step" data-text="step"></div>
-      <div class="use" data-if="use" data-attr="title:usetip" data-text="use"></div>
-      <div class="meta"><span data-text="ago"></span><span data-text="steps"></span><span data-text="context"></span><span data-text="helpers"></span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
-    </div></template>
-<template id="t-role"><div data-attr="class:cls">
-        <div class="role-head" data-attr="data-prompt:type" role="button" tabindex="0" title="Read this role's instructions">
-          <div class="name" data-text="name"></div>
-          <div class="desc" data-text="desc"></div>
-          <div class="count" data-text="count"></div>
-        </div>
-        <div class="instances" data-if="cards" data-html="cards"></div>
-      </div></template>
-<template id="t-helper"><div data-attr="class:cls data-agent:id">
-    <div class="top"><i class="dot"></i><i data-swap="badge"></i><span class="name" data-text="name"></span></div>
-    <div class="step" data-text="step"></div>
-    <div class="use" data-if="use" data-attr="title:usetip" data-text="use"></div>
-    <div class="meta"><span data-text="status"></span><span data-text="ago"></span><span data-text="steps"></span><span data-text="out"></span></div>
-  </div></template>
 <template id="t-legend"><div class="tl-legend"><i data-swap="kinds"></i>
       <span><svg width="30" height="10" viewBox="0 0 30 10" aria-hidden="true"><line x1="4" y1="5" x2="24" y2="5" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="5" r="3" fill="currentColor"/><path d="M29 5l-5-3.5v7z" fill="currentColor"/></svg>message, sender's colour</span>
       <span><i style="height:2px;width:18px;background:var(--accent);border-radius:0"></i>you wrote (dotted: said on a call)</span></div>
       <div class="line muted" style="font-family:inherit">Hover a bar to see what an agent was doing, an arrow to read the message; click to open it beside.</div></template>
-<template id="t-res"><div data-attr="class:cls style:style title:tip"><div class="rt"><i data-attr="class:dot"></i><b data-text="label"></b><span class="h" data-text="host"></span></div><i data-swap="body"></i><i data-swap="foot"></i></div></template>
-<template id="t-meter"><div class="meter" data-attr="title:tip"><span class="ml" data-text="label"></span><span class="bar"><i data-attr="class:cls style:width"></i></span><span class="mv" data-text="value"></span></div></template>
-<template id="t-smeter"><div class="meter" data-attr="title:tip"><span class="ml" data-text="label"></span><span class="mv" data-text="value"></span><span class="bar" data-if="bar"><i data-attr="class:cls style:width"></i></span><span class="rs" data-if="when" data-text="when"></span></div></template>
 <template id="t-msgpop"><div class="ph"><i data-swap="fromBadge"></i><i data-swap="from"></i> → <i data-swap="toBadge"></i><i data-swap="to"></i> <span class="t" data-text="when"></span> <i data-swap="kind"></i></div>
     <div class="sm" data-if="summary" data-text="summary"></div><div class="md" data-html="body"></div><div class="hint">Click to read all of it</div></template>
 <template id="t-segpop"><div class="ph"><i data-swap="badge"></i><i data-swap="name"></i> <span class="t" data-text="what"></span></div>
@@ -104,7 +75,7 @@
     <div class="hint" data-text="hint"></div></template>
 <template id="t-respop-row"><div style="display:flex;align-items:center;gap:7px;font-size:12.5px"><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" data-attr="stroke:ink" stroke-width="2"/></svg><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-text="name"></span><b style="font-variant-numeric:tabular-nums" data-text="value"></b></div></template>
 <script src="/static/js/core.js"></script>
-<script src="/static/js/chart.js"></script>
+<script src="/static/js/live.js"></script>
 <script src="/static/js/resources.js"></script>
 <script src="/static/js/usage.js"></script>
 <script src="/static/js/markdown.js"></script>

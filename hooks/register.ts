@@ -455,10 +455,10 @@ export const register: Register = (on) => {
       name: 'show_in_chart',
       title: 'Show in org chart',
       description:
-        "Choose what the team org chart page in the person's browser shows: 'lead' for the main conversation, " +
-        "a role ('builder', 'breaker', ...: its most recent helper), a helper's id or words from its task, " +
-        "or 'close' for the chart alone. Starts the page if it is not running and returns its link. " +
-        'Use when the person asks to see or look at an agent, a chat or the chart.',
+        "Choose which conversation the team org chart page (a timeline of the team) shows in its drawer, next to " +
+        "the timeline: 'lead' for the main conversation, 'call' for the voice call, a role ('builder', 'breaker', ...: " +
+        "its most recent helper), a helper's id or words from its task, or 'close' to close the drawer. Starts the page " +
+        'if it is not running and returns its link. Use when the person asks to see or look at an agent, a chat or the chart.',
       inputSchema: {
         type: 'object',
         properties: { agent: { type: 'string', description: "'lead', 'close', a role, a helper id, or words from its task" } },
@@ -471,7 +471,7 @@ export const register: Register = (on) => {
       name: 'chart_screenshot',
       title: 'Screenshot the org chart',
       description:
-        "Takes a screenshot of the team org chart page as it is in the person's browser right now (the page draws " +
+        "Takes a screenshot of the team org chart page (the team's timeline) as it is in the person's browser right now (the page draws " +
         'itself and sends the picture back) and returns the PNG file path; read that file to see it. For checking ' +
         'or debugging the page. Needs the page open in a browser.',
       inputSchema: { type: 'object', properties: {} },

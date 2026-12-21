@@ -40,4 +40,4 @@ function byAgentTip() {
     rows.map(([id, p]) => `${cpuText(p.cpu).padStart(6)} CPU · ${MB(p.rss).padStart(7)} · ${useName(id)}${p.gpuProcs ? " · GPU" : ""}`).join("\n");
 }
 async function loadUsage() { try { use = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
-function useDrawn() { if (lastData && mode !== "timeline") render(lastData); if (res) drawResources(); if (typeof tl !== "undefined") tl.headKey = ""; }
+function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint(); }
