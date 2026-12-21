@@ -139,6 +139,8 @@ claude plugin install team-kit --marketplace tetrixdev/team-kit
 
 In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `tetrixdev/team-kit`, then Add plugin.
 
+You get the `main` branch. New work lands on `dev` first and goes to `main` as a release.
+
 ## Credits
 
 Logos: [Font Awesome Free](https://fontawesome.com) 7.3.1 by Fonticons, Inc.: icons CC BY 4.0, fonts SIL OFL 1.1, code MIT (`vendor/fontawesome/LICENSE.txt`).
