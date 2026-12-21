@@ -242,6 +242,7 @@
   <div class="tl-legend" id="tllegend"></div>
   <div class="tl-grid"><div></div><div class="tl-axis" id="tlaxis"></div><div></div></div>
   <div class="tl-grid" id="tlbody"><div id="tllabels"></div><div class="tl-canvas"><canvas id="tlcanvas" aria-label="Timeline bars: hover for details"></canvas></div><div id="tlstats"></div></div>
+  <div class="tl-grid" id="tlload" hidden><div class="lane stat" id="tlloadlab" style="--pitch:40px;padding-top:2px"></div><div class="tl-canvas"><canvas id="tlloadcv" aria-label="CPU load per machine over the same time"></canvas></div><div></div></div>
   <div class="tl-detail" id="tldetail" aria-live="polite"></div>
 </section></main>
 <div id="tlpop" role="tooltip"></div>
@@ -813,6 +814,7 @@ async function loadTimeline(force) {
   try {
     tl.lastFetch = Date.now();
     tl.data = await (await fetch(`/api/timeline?id=${encodeURIComponent(sid)}&window=${tl.win}`)).json();
+    try { tl.load = (await (await fetch("/api/resources?hist=1")).json()).hist; } catch { tl.load = null; }
     drawTimeline();
   } catch (e) { $("#tldetail").innerHTML = `<div class="muted">Can't reach the org chart server.</div>`; }
   tl.busy = false;
@@ -897,7 +899,36 @@ function paintTimeline() {
     g.beginPath(); g.moveTo(t.x, tip); g.lineTo(t.x - 3.5, base); g.lineTo(t.x + 3.5, base); g.closePath(); g.fill();
   }
   g.globalAlpha = 1;
+  paintLoad();
   detail();
+}
+
+// Under the rows: each machine's CPU % over the same time, one thin line each (only what the page
+// server saw while a page was open). Dashed: the busiest GPU.
+const LOAD_INKS = ["#4c8dff", "#d98a2b", "#9a7bff", "#2aa5b0", "#e0646c"];
+function paintLoad() {
+  const d = tl.data, L = tl.load || {}, box = $("#tlload");
+  const span = Math.max(1, d.end - d.start);
+  const ms = Object.entries(L).map(([n, m], i) => ({ n, label: m.label, ink: LOAD_INKS[i % LOAD_INKS.length], pts: m.points.filter(p => p[0] >= d.start - 60 && p[0] <= d.end + 60) })).filter(m => m.pts.length > 1);
+  box.hidden = !ms.length; if (!ms.length) return;
+  $("#tlloadlab").innerHTML = `<span class="muted" style="display:block">Machine CPU</span>` + ms.map(m => { const last = m.pts[m.pts.length - 1];
+    return `<span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(m.label)}: CPU ${last[1] ?? "?"}%${last[2] != null ? `, GPU ${last[2]}%` : ""} at ${clock(last[0], true)}"><i style="display:inline-block;width:10px;height:2px;vertical-align:middle;background:${m.ink};margin-right:5px"></i>${esc(m.label)} ${last[1] != null ? Math.round(last[1]) + "%" : ""}</span>`; }).join("");
+  const cv = $("#tlloadcv"), W = cv.parentElement.clientWidth, H = 40, dpr = Math.min(devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== H * dpr) { cv.width = Math.round(W * dpr); cv.height = H * dpr; cv.style.height = H + "px"; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const X = t => (t - d.start) / span * W, Y = v => H - 2 - v / 100 * (H - 4);
+  g.fillStyle = cssVar("--track"); g.fillRect(0, 0, W, H);
+  for (const m of ms) for (const [k, dash] of [[1, []], [2, [3, 3]]]) {
+    g.strokeStyle = m.ink; g.lineWidth = 1.5; g.setLineDash(dash); g.beginPath(); let on = false;
+    for (let i = 0; i < m.pts.length; i++) {
+      const p = m.pts[i], gap = i && p[0] - m.pts[i - 1][0] > 120;  // no line across a time nobody watched
+      if (p[k] == null || gap) on = false;
+      if (p[k] == null) continue;
+      on ? g.lineTo(X(p[0]), Y(p[k])) : g.moveTo(X(p[0]), Y(p[k])); on = true;
+    }
+    g.stroke();
+  }
+  g.setLineDash([]);
 }
 
 function hitTest(ev) {

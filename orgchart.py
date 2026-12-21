@@ -1066,7 +1066,8 @@ def res_cwd():
     return RES["cwd"] or None
 
 
-RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None}
+RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None, "hist": {}}
+HIST_MAX = 2880  # 24 h of checks every 30 s, kept in memory while the server runs
 
 
 def res_publish(name, **kv):
@@ -1079,7 +1080,14 @@ def res_run(src):
     kind, name = src["kind"], src["name"]
     try:
         data = check_machine(src) if kind == "machine" else check_claude(src) if kind == "claude" else check_service(src)
-        res_publish(name, running=False, checked=time.time(), answered=time.time(), data=data, error=None)
+        now = time.time()
+        if kind == "machine":  # a short history for the timeline's load lines: CPU and the busiest GPU
+            gpu = max((g["util"] for g in data.get("gpus") or []), default=None)
+            with RES["lock"]:
+                h = RES["hist"].setdefault(name, [])
+                h.append([round(now, 1), data.get("cpu"), gpu])
+                del h[:-HIST_MAX]
+        res_publish(name, running=False, checked=now, answered=now, data=data, error=None)
     except Exception as err:  # a failing source shows its error and keeps its last answer
         res_publish(name, running=False, checked=time.time(), error=str(err)[:400] or type(err).__name__)
 
@@ -1129,8 +1137,10 @@ def res_start():
             RES["thread"].start()
 
 
-def resources_view():
+def resources_view(hist=False):
     with RES["lock"]:
+        if hist:
+            return {"hist": {s["name"]: {"label": s["label"], "points": list(RES["hist"].get(s["name"], []))} for s in RES["sources"] if s["kind"] == "machine"}}
         out = []
         for s in RES["sources"]:
             st = RES["state"].get(s["name"], {})
@@ -1430,7 +1440,7 @@ class H(BaseHTTPRequestHandler):
             self.send({"app": "team-kit-orgchart", "session": DEFAULT, "pid": os.getpid(), "token": TOKEN if self.headers.get("X-Team-Kit-Plugin") == "1" else None})
         elif u.path == "/api/resources":
             RES["wanted"] = time.time(); res_start()
-            self.send(resources_view())
+            self.send(resources_view(q.get("hist") == "1"))
         elif u.path == "/api/sessions":
             self.send([{**s, "path": None} for s in sessions()[:40]])
         elif u.path == "/api/session":
