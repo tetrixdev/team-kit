@@ -29,7 +29,9 @@ def fresh(d, mode):
 starts = lambda: len((W.DIR / "log").read_text().split())
 state = lambda: json.loads((W.DIR / "winload.state").read_text())
 with tempfile.TemporaryDirectory() as d:
-    ok("off unless switched on", os.environ.get("TK_WINLOAD") == "1" or not W.here())
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import orgchart as o; print(o.WinLoad.ON)"
+    on = lambda **e: subprocess.run([sys.executable, "-B", "-c", code, str(here.parent)], capture_output=True, text=True, timeout=8, env={**{k: v for k, v in os.environ.items() if k != "TK_WINLOAD"}, **e}).stdout.strip()
+    ok("on by default, off with TK_WINLOAD=0", (on(), on(TK_WINLOAD="0")) == ("True", "False"))
     fresh(d, "ok")
     a = W.latest(); b = W.latest()
     ok("values", o.activity(a, b, 150) == {"diskIO": {"busy": 50.0, "read": 10.0, "write": 20.0}, "net": {"in": 100.0, "out": 1.0, "link": 1000}})

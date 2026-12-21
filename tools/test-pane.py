@@ -36,7 +36,7 @@ os.mkfifo(S / "pipe.txt")
 
 def start(port):
     p = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(port)], stdout=subprocess.PIPE, text=True,
-                         env={**os.environ, "HOME": str(T / "home"), "TEAM_CHART_PROJECTS": str(projects)})
+                         env={**os.environ, "HOME": str(T / "home"), "TEAM_CHART_PROJECTS": str(projects), "TK_WINLOAD": "0"})
     return p, int(re.search(r"127\.0\.0\.1:(\d+)", p.stdout.readline())[1])
 
 

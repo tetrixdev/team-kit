@@ -1573,8 +1573,8 @@ class WinLoad:
     others read that. Nothing waits for Windows: it is asked in a thread and a check takes the newest
     sample. After no answer nothing new starts before the old process is gone, on Linux (poll) and on
     Windows (the script's own name lock: "busy"), and never sooner than 10 minutes, doubling to 12 hours.
-    Off until it is tried on a real Windows with this guard: TK_WINLOAD=1 switches it on."""
-    ON = os.environ.get("TK_WINLOAD") == "1"
+    TK_WINLOAD=0 switches it off (the tests do)."""
+    ON = os.environ.get("TK_WINLOAD") != "0"
     DIR = HOME / ".cache" / "team-kit"  # winload.lock, winload.json (the last sample), winload.state (pause)
     ANSWER = 12  # seconds; the script stops itself after 8 s in one sample
     LOCK = threading.Lock()

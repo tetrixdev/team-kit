@@ -28,7 +28,8 @@ bad()  { printf '  FAIL  %s\n' "$1"; FAIL=1; }
 cleanup() { [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
 # Never the real nvidia-smi in a check, nor its guard's real state: with a hung driver each one started stays forever.
-export PATH="$HERE/fake:$PATH" TK_GPU_DIR="$W/gpu"
+# Nor a real PowerShell on Windows (TK_WINLOAD=0).
+export PATH="$HERE/fake:$PATH" TK_GPU_DIR="$W/gpu" TK_WINLOAD=0
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
