@@ -7,13 +7,13 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, time, re, glob, base64, threading, datetime as dt
+import json, sys, os, time, re, glob, base64, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 HOME = Path.home()
-PROJECTS = HOME / ".claude" / "projects"
+PROJECTS = Path(os.environ.get("TEAM_CHART_PROJECTS") or HOME / ".claude" / "projects")  # override: to look at a copied session
 HERE = Path(__file__).resolve().parent
 
 
@@ -126,7 +126,7 @@ def definitions(cwd):
             fm = frontmatter(f)
             if fm and fm.get("name"):
                 key = prefix + fm["name"]
-                defs[key] = {"type": key, "name": fm["name"], "description": fm.get("description", ""), "source": str(folder)}
+                defs[key] = {"type": key, "name": fm["name"], "description": fm.get("description", ""), "source": str(folder), "file": f}
     return defs
 
 
@@ -332,6 +332,296 @@ def conversation(sid, aid):
     return {"items": items[-300:], "total": len(items)}
 
 
+# ---- Timeline: what each agent spent its time on, and who messaged whom ----
+
+READ_TOOLS = {"Read", "WebFetch", "WebSearch", "Grep", "Glob", "ToolSearch", "Skill"}
+EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
+TALK_TOOLS = {"Agent", "Task", "SendMessage", "SubagentHandback", "Workflow", "VoiceCallRecord"}
+READ_SHELL = re.compile(r"^(?:cd\s+[^;&|]+?\s*(?:&&|;)\s*)*(grep|rg|find|cat|ls|head|tail|sed\s+-n)\b")
+
+
+def call_kind(name, inp):
+    """What sort of work a tool call is: read, edit, run, talk or ask."""
+    if name == "AskUserQuestion":
+        return "ask"
+    if name in TALK_TOOLS:
+        return "talk"
+    if name in EDIT_TOOLS:
+        return "edit"
+    if name in READ_TOOLS or name.startswith("ListMcpResources"):
+        return "read"
+    if name == "Bash" and READ_SHELL.match(str((inp or {}).get("command") or "").lstrip()):
+        return "read"
+    return "run"
+
+
+LOGS = {}  # path -> what was read of it so far; the logs only grow, so each read picks up where the last stopped
+LOGS_LOCK = threading.Lock()
+
+
+def log_events(path):
+    """The log as compact events, read incrementally: ('a', t, message id, [calls]) for the model's
+    output, ('u', t, [tool result ids], said) for what came back or was said to it."""
+    path = str(path)
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return []
+    with LOGS_LOCK:
+        c = LOGS.get(path)
+        if c is None or size < c["off"]:
+            c = LOGS[path] = {"off": 0, "events": [], "lock": threading.Lock()}
+    with c["lock"]:
+        if size == c["off"]:
+            return c["events"]
+        with open(path, "rb") as fh:
+            fh.seek(c["off"])
+            data = fh.read(size - c["off"])
+        end = data.rfind(b"\n") + 1  # a line still being written is read next time
+        c["off"] += end
+        for line in data[:end].splitlines():
+            if line.startswith(b'{"type":"') and not line.startswith((b'{"type":"user"', b'{"type":"assistant"')):
+                continue  # the large request copies and bookkeeping rows say nothing about time spent
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            kind = e.get("type")
+            if kind not in ("user", "assistant"):
+                continue
+            t = ts(e.get("timestamp") or "")
+            m = e.get("message") or {}
+            cont = m.get("content")
+            blocks = [{"type": "text", "text": cont}] if isinstance(cont, str) else (cont or [])
+            if t is None:
+                continue
+            if kind == "assistant":
+                calls, out = [], False
+                for b in blocks:
+                    if b.get("type") == "tool_use":
+                        name, inp = b.get("name") or "", b.get("input") if isinstance(b.get("input"), dict) else {}
+                        msg = None
+                        if name == "SendMessage":
+                            msg = {"to": str(inp.get("to") or ""), "text": str(inp.get("message") or ""), "summary": str(inp.get("summary") or "")}
+                        elif name in ("Agent", "Task"):
+                            msg = {"to": None, "text": str(inp.get("prompt") or ""), "summary": str(inp.get("description") or "")}
+                        elif name == "SubagentHandback":
+                            msg = {"to": None, "text": str(inp.get("message") or ""), "summary": "report"}
+                        calls.append({"id": b.get("id"), "name": name, "kind": call_kind(name, inp), "title": call_title(name, inp), "msg": msg})
+                        out = True
+                    elif b.get("type") == "text" and (b.get("text") or "").strip():
+                        out = True
+                if out:  # a row with only thinking in it is part of the thinking
+                    c["events"].append(("a", t, m.get("id"), calls))
+            else:
+                results = [b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"]
+                said = not results and any(b.get("type") == "text" and (b.get("text") or "").strip() for b in blocks)
+                if results or said:
+                    c["events"].append(("u", t, results, said))
+        c["events"].sort(key=lambda ev: ev[1])
+        return c["events"]
+
+
+def segments(events, end):
+    """Time segments [start, end, kind, title] from the events, up to `end` (None: the last event).
+    Between an input and the model's next output it thinks; while a call is out it has that call's
+    kind (the call it waits on longest); after it ends its turn it is idle until something arrives."""
+    out, pending, prev, prev_kind = [], {}, None, None
+    result_at = {}
+    for ev in events:
+        if ev[0] == "u":
+            for rid in ev[2]:
+                result_at.setdefault(rid, ev[1])
+
+    def state(reply):
+        if pending:
+            c = max(pending.values(), key=lambda c: result_at.get(c["id"], float("inf")))
+            return c["kind"], c["title"]
+        # After a tool result or a call it is surely working; after words said to it only if a
+        # reply follows (a local command such as /voice is said to no one).
+        if prev_kind in ("result", "out") or (prev_kind == "said-to" and reply):
+            return "thinking", ""
+        return "idle", ""
+
+    def push(t, reply):
+        if prev is not None and t > prev:
+            k, title = state(reply)
+            if out and out[-1][2] == k and out[-1][3] == title and out[-1][1] == prev:
+                out[-1][1] = t
+            else:
+                out.append([prev, t, k, title])
+
+    msg_id = None
+    for ev in events:
+        t = ev[1]
+        if ev[0] == "a":
+            push(t, True)
+            if ev[2] != msg_id:
+                pending.clear()  # a new reply: calls still out were abandoned
+                msg_id = ev[2]
+            for c in ev[3]:
+                pending[c["id"]] = c
+            prev_kind = "out" if ev[3] else "said"
+        else:
+            push(t, False)
+            for rid in ev[2]:
+                pending.pop(rid, None)
+            prev_kind = "result" if ev[2] else "said-to"
+        prev = t
+    if end is not None and prev is not None and end > prev:
+        push(end, True)  # still open at the end: what it is doing now
+    return out
+
+
+def helper_metas(folder):
+    out = {}
+    for meta in sorted((folder / "subagents").glob("agent-*.meta.json")):
+        try:
+            md = json.loads(meta.read_text())
+        except (OSError, ValueError):
+            md = {}
+        out[meta.name[len("agent-"):-len(".meta.json")]] = md
+    return out
+
+
+def timeline(sid, window):
+    """Per agent its time segments in the window, and the messages between agents."""
+    s = find_session(sid)
+    if not s:
+        return {"error": f"no session {sid}"}
+    folder = Path(s["path"]).with_suffix("")
+    metas = helper_metas(folder)
+    logs = {"lead": log_events(s["path"])}
+    for aid in metas:
+        logs[aid] = log_events(folder / "subagents" / f"agent-{aid}.jsonl")
+    now = time.time()
+    last = max((ev[-1][1] for ev in logs.values() if ev), default=now)
+    first = min((ev[0][1] for ev in logs.values() if ev), default=now)
+    live = now - last < 3600  # an old session ends at its last event, not now
+    end = now if live else last
+    start = max(first, end - window) if window else first
+
+    # Who started whom: the Agent call that started a helper is in its caller's log.
+    started_by = {}
+    by_call = {md.get("toolUseId"): aid for aid, md in metas.items() if md.get("toolUseId")}
+    for who, evs in logs.items():
+        for ev in evs:
+            if ev[0] == "a":
+                for c in ev[3]:
+                    if c["id"] in by_call:
+                        started_by[by_call[c["id"]]] = who
+    parent = {aid: (md.get("parentAgentId") if md.get("parentAgentId") in metas else started_by.get(aid, "lead")) for aid, md in metas.items()}
+
+    def resolve(to):
+        to = (to or "").strip()
+        if to.lower() in ("main", "lead", "team-lead", "user"):
+            return "lead"
+        if to in metas:
+            return to
+        for aid, md in metas.items():  # a name or a role instead of an id
+            if to and to.lower() in ((md.get("description") or "").lower(), (md.get("agentType") or "").lower()):
+                return aid
+        return None
+
+    messages, seen = [], set()
+    for who, evs in logs.items():
+        for ev in evs:
+            if ev[0] != "a":
+                continue
+            for c in ev[3]:
+                if not c["msg"] or c["id"] in seen:
+                    continue
+                if c["name"] in ("Agent", "Task"):
+                    to = by_call.get(c["id"])
+                    kind = "start"
+                elif c["name"] == "SubagentHandback":
+                    to, kind = parent.get(who, "lead"), "report"
+                else:
+                    to, kind = resolve(c["msg"]["to"]), "message"
+                if not to or to == who:
+                    continue
+                seen.add(c["id"])
+                messages.append({"id": c["id"], "t": ev[1], "from": who, "to": to, "kind": kind,
+                                 "summary": c["msg"]["summary"][:200], "text": c["msg"]["text"][:30000]})
+    messages.sort(key=lambda m: m["t"])
+    messages = [m for m in messages if start <= m["t"] <= end]
+
+    agents = []
+    for aid, evs in logs.items():
+        md = metas.get(aid, {})
+        done = bool(md.get("finished"))
+        segs = segments(evs, None if done else end)
+        segs = [[max(a, start), min(b, end), k, ti] for a, b, k, ti in segs if b > start and a < end]
+        busy = sum(b - a for a, b, k, _ in segs if k != "idle")
+        think = sum(b - a for a, b, k, _ in segs if k == "thinking")
+        calls = [x for x in segs if x[2] not in ("idle", "thinking")]
+        longest = max(calls, key=lambda x: x[1] - x[0], default=None)
+        recent = evs[-1][1] if evs else None
+        status = "done" if done else ("working" if recent and now - recent < 120 else "idle")
+        agents.append({
+            "id": aid, "type": "lead" if aid == "lead" else (md.get("agentType") or "general-purpose"),
+            "description": md.get("description", ""), "parent": None if aid == "lead" else parent.get(aid, "lead"),
+            "first": evs[0][1] if evs else None, "last": recent, "status": status,
+            "busy": busy, "thinking": think,
+            "longest": {"secs": longest[1] - longest[0], "title": longest[3], "kind": longest[2]} if longest else None,
+            "segs": segs, "active": busy > 0 or any(m["from"] == aid or m["to"] == aid for m in messages),
+        })
+    # Tree order: the lead, then each helper under whoever started it, in order of starting.
+    kids = {}
+    for a in agents:
+        if a["parent"]:
+            kids.setdefault(a["parent"] if a["parent"] in logs else "lead", []).append(a)
+    order, by_id = [], {a["id"]: a for a in agents}
+
+    def walk(a, depth):
+        a["depth"] = depth
+        order.append(a)
+        for k in sorted(kids.get(a["id"], []), key=lambda x: x["first"] or 0):
+            walk(k, depth + 1)
+    walk(by_id["lead"], 0)
+    # Show the agents that did something in the window, with whoever started them for context.
+    keep = {"lead"}
+    for a in order:
+        if a["active"]:
+            x = a
+            while x and x["id"] not in keep:
+                keep.add(x["id"])
+                x = by_id.get(x["parent"])
+    order = [a for a in order if a["id"] in keep]
+    for a in order:
+        a.pop("active", None)
+    messages = [m for m in messages if m["from"] in keep and m["to"] in keep]
+    return {"start": start, "end": end, "now": now, "live": live, "window": window, "first": first,
+            "agents": order, "messages": messages, "hidden": len(agents) - len(order)}
+
+
+def role_prompt(sid, role):
+    """A role's instructions as written: the lead's from lead.md, a helper role's from its definition file."""
+    if role == "lead":
+        try:
+            text = (HERE / "lead.md").read_text(encoding="utf-8").replace("{{root}}", str(HERE))
+        except OSError:
+            return {"error": "lead.md not found"}
+        return {"role": "lead", "name": "Lead", "source": str(HERE / "lead.md"), "text": text}
+    s, cwd = find_session(sid), None
+    if s:
+        with open(s["path"], encoding="utf-8", errors="replace") as fh:
+            for line, _ in zip(fh, range(200)):  # the folder it runs in is on its first rows
+                m = re.search(r'"cwd":"((?:[^"\\]|\\.)*)"', line)
+                if m:
+                    cwd = json.loads('"' + m.group(1) + '"')
+                    break
+    d = definitions(cwd).get(role)
+    if not d or not d.get("file"):
+        return {"role": role, "name": role, "source": "built-in", "text": "This is a built-in agent type: its instructions are part of Claude Code and not on disk."}
+    try:
+        t = Path(d["file"]).read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "definition file not readable"}
+    body = re.sub(r"\A---\n.*?\n---\n?", "", t, flags=re.S)
+    return {"role": role, "name": d["name"], "description": d["description"], "source": d["file"], "text": body.strip()}
+
+
 PAGE = HERE / "orgchart.html"
 
 
@@ -339,6 +629,32 @@ def version():
     """Changes whenever the server's or the page's code changes; the page reloads itself on a new one."""
     return "-".join(str(f.stat().st_mtime_ns) for f in (Path(__file__), PAGE) if f.exists())
 DEFAULT = None
+PORT = None  # the port this server listens on, set at start
+TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events
+
+
+def open_page(sid):
+    """Opens the page in the person's default browser when no tab has it open; at most once per 30 s."""
+    with TABS["lock"]:
+        if TABS["open"] > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
+            return False
+        TABS["opened_at"] = time.time()
+    url = f"http://127.0.0.1:{int(PORT)}/?id={re.sub(r'[^A-Za-z0-9_-]', '', sid or '')}"
+    try:
+        wsl = "microsoft" in Path("/proc/version").read_text().lower()
+    except OSError:
+        wsl = False
+    if wsl:  # explorer.exe would open File Explorer, not the browser
+        cmd, cwd = ["powershell.exe", "-NoProfile", "-Command", f"Start-Process '{url}'"], "/mnt/c"
+    elif platform.system() == "Darwin":
+        cmd, cwd = ["open", url], None
+    else:
+        cmd, cwd = ["xdg-open", url], None
+    try:
+        subprocess.run(cmd, cwd=cwd, timeout=15, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
 VIEW = {"agent": None, "seq": 0}  # what the page should show; set by POST /api/view
 SNAP = {"seq": 0, "done": threading.Condition(), "file": None, "size": None}  # screenshots the page takes of itself
 SHOTS = HOME / ".cache" / "team-kit" / "shots"
@@ -392,6 +708,14 @@ class H(BaseHTTPRequestHandler):
             self.send(session_view(q.get("id") or DEFAULT))
         elif u.path == "/api/events":
             self.events(q.get("id") or DEFAULT)
+        elif u.path == "/api/timeline":
+            try:
+                window = max(0, int(float(q.get("window") or 3600)))
+            except ValueError:
+                window = 3600
+            self.send(timeline(q.get("id") or DEFAULT, window))
+        elif u.path == "/api/prompt":
+            self.send(role_prompt(q.get("id") or DEFAULT, q.get("role", "lead")))
         elif u.path == "/api/conversation":
             self.send(conversation(q.get("id") or DEFAULT, q.get("agent", "lead")))
         else:
@@ -419,6 +743,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         last, beat, ver = None, 0.0, None
+        with TABS["lock"]:
+            TABS["open"] += 1
         try:
             while True:
                 if version() != ver:
@@ -432,6 +758,9 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(0.2)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
+        finally:
+            with TABS["lock"]:
+                TABS["open"] -= 1
 
     def snap(self):
         """Asks the open page for a picture of itself and waits for it: the saved file's path."""
@@ -477,7 +806,8 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             return self.send({"ok": False, "error": "bad request"})
         VIEW.update(agent=agent, seq=VIEW["seq"] + 1)
-        self.send({"ok": True, "showing": label})
+        opened = open_page(body.get("session") or DEFAULT)
+        self.send({"ok": True, "showing": label, "openedTab": opened, "tabsOpen": TABS["open"]})
 
 
 if __name__ == "__main__":
@@ -492,6 +822,7 @@ if __name__ == "__main__":
     for p in range(port, port + 20):  # next free port if this one is taken
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", p), H)
+            PORT = p
             break
         except OSError:
             continue

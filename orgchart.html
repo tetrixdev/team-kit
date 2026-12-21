@@ -96,11 +96,64 @@
   .tag { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
   .link { all: unset; cursor: pointer; color: var(--accent); font-size: 11.5px; }
   .err { padding: 40px; text-align: center; }
+  #sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+  header select { max-width: 280px; }
+  .modes { display: inline-flex; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px; flex: none; }
+  .modes button, .wins button { font: inherit; font-size: 12.5px; color: var(--muted); background: transparent; border: 0; border-radius: 6px; padding: 4px 11px; cursor: pointer; }
+  .modes button[aria-pressed="true"], .wins button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  body.timeline .legend, body.timeline #chart { display: none; }
+  body:not(.timeline) #timeline { display: none; }
+  .role-head[data-prompt] { cursor: pointer; }
+  .role-head[data-prompt]:hover { border-color: var(--accent); }
+  .role-head .read { font-size: 11.5px; color: var(--accent); margin-top: 4px; }
+  /* Timeline: kinds of work, one row per agent, messages as threads behind the bars */
+  :root { --k-thinking: #3fb37f; --k-read: #4c8dff; --k-edit: #9a7bff; --k-run: #2bb3c0; --k-talk: #e06fa8; --k-ask: #f08c3c; --k-idle: #dedbd2; --track: #ecebe5; }
+  @media (prefers-color-scheme: dark) { :root { --k-idle: #3a3833; --track: #23221f; } }
+  #timeline { max-width: 1400px; margin: 0 auto; }
+  .tl-top { display: flex; align-items: flex-end; gap: 16px; }
+  .tl-top .kicker { font-size: 11.5px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+  .tl-top h2 { margin: 2px 0 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+  .wins { display: inline-flex; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 3px; margin-left: auto; }
+  .wins button { padding: 6px 12px; }
+  .tl-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
+  .tl-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .tl-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .tl-grid { display: grid; grid-template-columns: 210px minmax(0, 1fr) 128px; column-gap: 14px; }
+  .tl-axis { position: relative; height: 18px; font: 11px ui-monospace, Menlo, monospace; color: var(--muted); }
+  .tl-axis span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
+  .tl-axis span.first { transform: none; } .tl-axis span.last { transform: translateX(-100%); }
+  .lane { height: var(--pitch); display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .lane .who { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; border-radius: 6px; padding: 2px 4px 2px 0; }
+  .lane .who:hover .nm { color: var(--accent); }
+  .lane .elbow { width: 9px; height: 12px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: -10px; flex: none; }
+  .lane .tile { width: 24px; height: 24px; border-radius: 7px; font-weight: 700; font-size: 11.5px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .lane .nm { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+  .lane .ds { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane .txt { min-width: 0; line-height: 1.25; }
+  .lane.stat { font-size: 11.5px; line-height: 1.3; display: block; padding-top: calc((var(--pitch) - 30px) / 2); color: var(--ink); }
+  .lane.stat .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .tl-canvas { position: relative; min-width: 0; }
+  .tl-canvas canvas { display: block; width: 100%; cursor: default; }
+  .tl-detail { position: sticky; bottom: 0; margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 11px 16px; min-height: 70px; box-shadow: 0 -6px 18px color-mix(in srgb, var(--bg) 80%, transparent); }
+  .tl-detail .k { font-size: 10.5px; letter-spacing: .08em; color: var(--muted); }
+  .tl-detail .row1 { display: flex; align-items: center; gap: 10px; margin-top: 5px; flex-wrap: wrap; }
+  .tl-detail .sw { width: 12px; height: 12px; border-radius: 3px; }
+  .tl-detail .line { font: 12.5px ui-monospace, Menlo, monospace; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tlpop { position: fixed; z-index: 20; pointer-events: none; width: min(440px, 90vw); max-height: 360px; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 10px 14px 12px; display: none; font-size: 13px; }
+  #tlpop.show { display: block; }
+  #tlpop .ph { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
+  #tlpop .ph .t { font-weight: 400; color: var(--muted); }
+  #tlpop .sm { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+  #tlpop .md { max-height: 270px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 85%, transparent); mask-image: linear-gradient(#000 85%, transparent); }
+  #tlpop .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .pill { font-size: 10.5px; font-weight: 600; border-radius: 999px; padding: 1px 7px; border: 1px solid var(--line); color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 <header>
   <h1>Team org chart</h1>
+  <div class="modes" role="group" aria-label="View"><button type="button" data-mode="chart" aria-pressed="true">Chart</button><button type="button" data-mode="timeline" aria-pressed="false">Timeline</button></div>
   <span class="muted" id="sub"></span>
   <div class="spacer"></div>
   <div class="legend">
@@ -112,7 +165,18 @@
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <select id="sessions" title="Session"></select>
 </header>
-<main><div class="chart" id="chart"></div></main>
+<main><div class="chart" id="chart"></div>
+<section id="timeline" aria-label="Timeline">
+  <div class="tl-top">
+    <div><div class="kicker" id="tlkick"></div><h2>Where the team's time goes</h2></div>
+    <div class="wins" role="group" aria-label="Time window"><button type="button" data-win="900">15 min</button><button type="button" data-win="3600">1 hour</button><button type="button" data-win="0">Whole run</button></div>
+  </div>
+  <div class="tl-legend" id="tllegend"></div>
+  <div class="tl-grid"><div></div><div class="tl-axis" id="tlaxis"></div><div></div></div>
+  <div class="tl-grid" id="tlbody"><div id="tllabels"></div><div class="tl-canvas"><canvas id="tlcanvas" aria-label="Timeline bars: hover for details"></canvas></div><div id="tlstats"></div></div>
+  <div class="tl-detail" id="tldetail" aria-live="polite"></div>
+</section></main>
+<div id="tlpop" role="tooltip"></div>
 <aside id="drawer"><div class="head"><div><h2 id="dtitle"></h2><div class="muted" id="dsub"></div></div><button id="close">Close</button></div><div class="body" id="dbody"></div></aside>
 <script>
 const $ = s => document.querySelector(s);
@@ -172,14 +236,14 @@ function render(d) {
       <div class="top"><i class="dot"></i><span class="name">Lead</span><span class="muted" style="margin-left:auto;font-size:12px">${esc(d.title || "")}</span></div>
       <div class="desc">${esc(L.ask)}</div>
       <div class="step">${esc(L.lastStep || "")}</div>
-      <div class="meta"><span>${ago(L.last)}</span><span>${L.steps} steps</span><span>${k(L.context)} context</span><span>${d.helpers.length} helpers</span></div>
+      <div class="meta"><span>${ago(L.last)}</span><span>${L.steps} steps</span><span>${k(L.context)} context</span><span>${d.helpers.length} helpers</span><button class="link" type="button" data-prompt="lead" style="margin-left:auto">Lead instructions</button></div>
     </div>
     <div class="vline"></div>
     <div class="roles">${used.length ? "" : `<div class="muted">No helpers started in this session yet.</div>`}${used.map(r => {
       const hs = byType[r.type] || [];
       const active = hs.filter(h => h.status !== "done").length;
       return `<div class="role ${hs.length ? "" : "empty"}">
-        <div class="role-head" title="${esc(r.source)}">
+        <div class="role-head" data-prompt="${esc(r.type)}" role="button" tabindex="0" title="Read this role's instructions">
           <div class="name">${esc(short(r.name))}</div>
           <div class="desc">${esc(r.description)}</div>
           <div class="count">${hs.length ? `${active} active · ${hs.length} total` : "none started"}</div>
@@ -203,7 +267,9 @@ async function refresh() {
     if (call.open && call.since) $("#calltext").textContent = `On a call · ${Math.max(1, Math.round((Date.now() - Date.parse(call.since)) / 60000))} min`;
     // Until someone picks a view, the side shows the voice call while one is open, else the lead's chat.
     const want = call.open ? "call" : "lead";
-    if (auto && !(v && viewSeq !== null && v.seq !== viewSeq) && openAgent !== want) {
+    if (auto && mode === "timeline" && !(v && viewSeq !== null && v.seq !== viewSeq)) {
+      // On the timeline the drawer stays shut until someone opens it: it would cover half the rows.
+    } else if (auto && !(v && viewSeq !== null && v.seq !== viewSeq) && openAgent !== want) {
       openAgent = want; $("#drawer").classList.add("open"); await loadConversation(openAgent, true);
     } else if (v && viewSeq !== null && v.seq !== viewSeq) {
       auto = false;
@@ -215,6 +281,7 @@ async function refresh() {
     if (snapSeq !== null && d.snap !== snapSeq && document.visibilityState === "visible") takeShot(d.snap);
     snapSeq = d.snap;
     render(d);
+    loadTimeline();
   } catch (e) { $("#chart").innerHTML = `<div class="err">Can't reach the org chart server. Run /team-chart in Claude Code to start it again.</div>`; }
   busy = false;
   if (again) { again = false; refresh(); }
@@ -324,9 +391,217 @@ document.addEventListener("click", e => {
 });
 $("#call").onclick = () => { auto = false; openAgent = "call"; $("#drawer").classList.add("open"); loadConversation("call", true); };
 $("#close").onclick = () => { auto = false; openAgent = null; $("#drawer").classList.remove("open"); if (lastData) render(lastData); };
-$("#sessions").onchange = e => { sid = e.target.value; history.replaceState(null, "", `?id=${sid}`); openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
+$("#sessions").onchange = e => { sid = e.target.value; const p = new URLSearchParams(location.search); p.set("id", sid); history.replaceState(null, "", "?" + p); tl.data = null; tl.hover = null; openAgent = null; $("#drawer").classList.remove("open"); refresh(); connect(); };
 
-loadSessions().then(() => { refresh(); connect(); });
+// ---- Role instructions in the drawer ----
+async function openPrompt(role) {
+  auto = false; openAgent = null; $("#drawer").classList.add("open");
+  $("#dtitle").textContent = role === "lead" ? "Lead instructions" : `${short(role)} instructions`; $("#dsub").textContent = "loading…"; $("#dbody").innerHTML = "";
+  const d = await (await fetch(`/api/prompt?id=${encodeURIComponent(sid)}&role=${encodeURIComponent(role)}`)).json();
+  $("#dsub").textContent = d.error || d.source || "";
+  $("#dbody").innerHTML = d.error ? "" : `<div class="msg md">${md(d.text)}</div>`;
+  $("#dbody").scrollTop = 0;
+  if (lastData) render(lastData);
+}
+document.addEventListener("click", e => {
+  const p = e.target.closest("[data-prompt]");
+  if (!p) return;
+  e.stopPropagation(); openPrompt(p.dataset.prompt);
+}, true);
+document.addEventListener("keydown", e => { const p = e.target.closest?.("[data-prompt]"); if (p && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openPrompt(p.dataset.prompt); } });
+
+// ---- Timeline: one row per agent, what it spent its time on, and who messaged whom ----
+const KINDS = [["thinking", "Thinking"], ["read", "Reading, searching"], ["edit", "Editing"], ["run", "Running a command or tool"], ["talk", "Messaging, delegating"], ["ask", "Asking the person"], ["idle", "Idle"]];
+const KLABEL = Object.fromEntries(KINDS);
+const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", "#7f8a99", "#b59a2f", "#5aa0e0"];
+const ROLE_INK = { lead: "#5b8def" };
+const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
+const PITCH = 36, BAR = 22;
+const tl = { win: +(params.get("win") ?? 3600), data: null, hover: null, geo: [], busy: false, again: false, lastFetch: 0 };
+let mode = params.get("view") === "timeline" ? "timeline" : "chart";
+const pad2 = n => String(n).padStart(2, "0");
+const clock = (t, secs) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${secs ? ":" + pad2(d.getSeconds()) : ""}`; };
+const dur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${pad2(Math.round(s % 60))}s` : `${Math.floor(s / 3600)}h ${pad2(Math.round(s % 3600 / 60))}m`;
+const nameOf = a => a.id === "lead" ? "Lead" : short(a.type);
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle("timeline", m === "timeline");
+  document.querySelectorAll(".modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+  const p = new URLSearchParams(location.search); m === "timeline" ? p.set("view", "timeline") : p.delete("view"); history.replaceState(null, "", "?" + p);
+  if (m === "timeline") { if (auto) { openAgent = null; $("#drawer").classList.remove("open"); } loadTimeline(true); }
+}
+document.querySelectorAll(".modes button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll(".wins button").forEach(b => b.onclick = () => {
+  tl.win = +b.dataset.win; const p = new URLSearchParams(location.search); p.set("win", tl.win); history.replaceState(null, "", "?" + p); tl.hover = null; loadTimeline(true);
+});
+
+async function loadTimeline(force) {
+  if (mode !== "timeline") return;
+  if (tl.busy) { tl.again = true; return; }
+  // Live updates come in bursts; the whole run can be a few MB, so at most one fetch every 2 s.
+  const wait = force ? 0 : Math.max(0, 2000 - (Date.now() - tl.lastFetch));
+  tl.busy = true;
+  if (wait) await new Promise(r => setTimeout(r, wait));
+  try {
+    tl.lastFetch = Date.now();
+    tl.data = await (await fetch(`/api/timeline?id=${encodeURIComponent(sid)}&window=${tl.win}`)).json();
+    drawTimeline();
+  } catch (e) { $("#tldetail").innerHTML = `<div class="muted">Can't reach the org chart server.</div>`; }
+  tl.busy = false;
+  if (tl.again) { tl.again = false; loadTimeline(); }
+}
+
+function drawTimeline() {
+  const d = tl.data; if (!d) return;
+  document.querySelectorAll(".wins button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.win === tl.win)));
+  if (d.error) { $("#tllabels").innerHTML = `<div class="err">${esc(d.error)}</div>`; return; }
+  const span = d.end - d.start;
+  const winName = tl.win ? (tl.win === 900 ? "last 15 minutes" : tl.win === 3600 ? "last hour" : `last ${dur(tl.win)}`) : `whole run · ${dur(span)}`;
+  $("#tlkick").textContent = `${winName}${d.live ? "" : " · ended " + clock(d.end)} · ${d.agents.length} agent${d.agents.length === 1 ? "" : "s"} · ${d.messages.length} message${d.messages.length === 1 ? "" : "s"}${d.hidden ? ` · ${d.hidden} not active here` : ""}`;
+  $("#tllegend").innerHTML = KINDS.map(([k, l]) => `<span><i style="background:var(--k-${k})"></i>${l}</span>`).join("") +
+    `<span><svg width="30" height="12" viewBox="0 0 30 12" aria-hidden="true"><line x1="4" y1="6" x2="24" y2="6" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="6" r="3" fill="currentColor"/><path d="M29 6l-5-3.5v7z" fill="currentColor"/></svg>message: from the dot to the arrow, in the sender's colour</span>`;
+  // Time axis: about one label per 110 px.
+  const w = $("#tlcanvas").parentElement.clientWidth || 800, steps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
+  const step = 60 * (steps.find(m => span / (m * 60) <= w / 110) || 2880);
+  const ticks = [];
+  for (let t = Math.ceil(d.start / step) * step; t < d.end - step * 0.4; t += step) ticks.push(t);
+  $("#tlaxis").innerHTML = `<span class="first" style="left:0">${clock(d.start)}</span>` +
+    ticks.filter(t => (t - d.start) / span > 0.06).map(t => `<span style="left:${((t - d.start) / span * 100).toFixed(2)}%">${clock(t)}</span>`).join("") +
+    `<span class="last" style="left:100%">${d.live ? "now" : clock(d.end)}</span>`;
+  $("#tlbody").style.setProperty("--pitch", PITCH + "px");
+  $("#tllabels").innerHTML = d.agents.map(a => {
+    const ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
+    return `<div class="lane" style="--pitch:${PITCH}px;padding-left:${Math.max(0, a.depth - 1) * 14}px">
+      ${a.depth ? '<span class="elbow"></span>' : ""}
+      <div class="who" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}">
+        <span class="tile" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${esc(nameOf(a).slice(0, 1).toUpperCase())}</span>
+        <span class="txt"><span class="nm" style="display:block">${esc(nameOf(a))}</span><span class="ds" style="display:block">${esc(sub || a.status)}</span></span>
+      </div></div>`; }).join("");
+  $("#tlstats").innerHTML = d.agents.map(a => {
+    const share = a.busy ? Math.round(a.thinking / a.busy * 100) : null, L = a.longest;
+    return `<div class="lane stat" style="--pitch:${PITCH}px" title="${esc(share === null ? "No work in this window" : `Busy ${dur(a.busy)} in this window, of which ${dur(a.thinking)} thinking.` + (L ? `\nLongest call: ${dur(L.secs)}, ${L.title}` : ""))}">
+      ${share === null ? '<span class="muted">not busy here</span>' : `${share}% thinking<span class="muted">${L ? `longest ${dur(L.secs)}` : "no calls"}</span>`}</div>`; }).join("");
+  paintTimeline();
+}
+
+// The bars, the threads behind them, and their ends, on one canvas: lines first, bars over them.
+function paintTimeline() {
+  const d = tl.data; if (!d || d.error || mode !== "timeline") return;
+  const cv = $("#tlcanvas"), W = cv.parentElement.clientWidth, H = d.agents.length * PITCH, dpr = Math.min(devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + "px"; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const span = Math.max(1, d.end - d.start), X = t => (t - d.start) / span * W;
+  const row = {}; d.agents.forEach((a, i) => row[a.id] = i);
+  const yc = i => i * PITCH + PITCH / 2, col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
+  const track = cssVar("--track"), bg = getComputedStyle(document.body).backgroundColor, ink = cssVar("--ink");
+  const hm = tl.hover?.type === "msg" ? tl.hover.id : null;
+  // Thread geometry: from the sender's bar edge to the receiver's, on the side facing the other.
+  tl.geo = d.messages.filter(m => m.from in row && m.to in row).map(m => {
+    const a = row[m.from], b = row[m.to], down = b > a, x = Math.round(X(m.t)) + 0.5;
+    return { m, x, y1: yc(a) + (down ? BAR / 2 : -BAR / 2), y2: yc(b) + (down ? -BAR / 2 : BAR / 2), down, color: inkOf(d.agents[a].type) };
+  });
+  const alpha = t => hm && t.m.id !== hm ? 0.13 : 1;
+  for (const t of tl.geo) {
+    g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 2 : 1.5;
+    g.beginPath(); g.moveTo(t.x, t.y1); g.lineTo(t.x, t.y2 + (t.down ? -4 : 4)); g.stroke();
+  }
+  g.globalAlpha = 1;
+  d.agents.forEach((a, i) => {
+    const y = yc(i) - BAR / 2;
+    g.save(); g.beginPath(); g.roundRect(0, y, W, BAR, 5); g.fillStyle = track; g.fill(); g.clip();
+    for (const s of a.segs) {
+      const x0 = X(s[0]), x1 = X(s[1]), w = x1 - x0;
+      g.fillStyle = col[s[2]] || col.run;
+      g.fillRect(x0, y, w > 3 ? w - 1 : Math.max(w, 0.6), BAR);  // a hairline gap marks where one call ends and the next begins
+    }
+    g.restore();
+  });
+  // Hovered segment: a ring.
+  if (tl.hover?.type === "seg") {
+    const i = row[tl.hover.agent], s = d.agents[i]?.segs[tl.hover.index];
+    if (s) { g.strokeStyle = ink; g.lineWidth = 2; const x0 = X(s[0]); g.strokeRect(x0 + 1, yc(i) - BAR / 2 + 1, Math.max(2, X(s[1]) - x0 - 2), BAR - 2); }
+  }
+  // Ends of the threads, over the bars' edges: a dot at the sender, a small arrowhead at the receiver.
+  for (const t of tl.geo) {
+    g.globalAlpha = alpha(t); g.fillStyle = t.color;
+    g.beginPath(); g.arc(t.x, t.y1, 3, 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
+    const dir = t.down ? 1 : -1, tip = t.y2, base = tip - dir * 5;
+    g.beginPath(); g.moveTo(t.x, tip); g.lineTo(t.x - 3.5, base); g.lineTo(t.x + 3.5, base); g.closePath(); g.fill();
+  }
+  g.globalAlpha = 1;
+  detail();
+}
+
+function hitTest(ev) {
+  const d = tl.data, cv = $("#tlcanvas"), r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  if (!d || d.error || x < 0 || y < 0 || x > r.width || y > r.height) return null;
+  const i = Math.floor(y / PITCH), onBar = Math.abs(y - (i * PITCH + PITCH / 2)) <= BAR / 2;
+  // A thread is hit in the gaps along it (44 px wide target), or near its dot or arrowhead.
+  let best = null, bd = 23;
+  for (const t of tl.geo) {
+    const dx = Math.abs(x - t.x), top = Math.min(t.y1, t.y2), bot = Math.max(t.y1, t.y2);
+    const nearEnd = dx < 8 && (Math.abs(y - t.y1) < 8 || Math.abs(y - t.y2) < 8);
+    if (dx < bd && ((!onBar && y >= top - 3 && y <= bot + 3) || nearEnd)) { best = t; bd = dx; }
+  }
+  if (best) return { type: "msg", id: best.m.id, m: best.m };
+  const a = d.agents[i];
+  if (!a || !onBar) return null;
+  const t = d.start + x / r.width * (d.end - d.start), px = (d.end - d.start) / r.width * 2;  // 2 px of slack for slivers
+  let lo = 0, hi = a.segs.length - 1, k = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (a.segs[mid][0] <= t) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+  if (k >= 0 && a.segs[k][1] >= t - px) return { type: "seg", agent: a.id, index: k };
+  if (k + 1 < a.segs.length && a.segs[k + 1][0] <= t + px) return { type: "seg", agent: a.id, index: k + 1 };
+  return null;
+}
+
+function detail() {
+  const d = tl.data, h = tl.hover, box = $("#tldetail");
+  if (!h || h.type !== "seg") {
+    box.innerHTML = `<div class="k">HOVERED</div><div class="line muted" style="font-family:inherit">Hover a bar to see what an agent was doing. Hover a line between rows to read the message; click to open it.</div>`; return;
+  }
+  const a = d.agents.find(x => x.id === h.agent), s = a?.segs[h.index]; if (!s) return;
+  box.innerHTML = `<div class="k">HOVERED</div>
+    <div class="row1"><span class="sw" style="background:var(--k-${s[2]})"></span><b>${esc(nameOf(a))}${a.description ? ` <span class="muted" style="font-weight:400">· ${esc(a.description)}</span>` : ""} · ${esc(KLABEL[s[2]] || s[2])}</b>
+    <span class="muted">${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}</span></div>
+    <div class="line">${esc(s[3] || (s[2] === "thinking" ? "(no tool call: the model was thinking and writing)" : s[2] === "idle" ? "(waiting: the turn had ended)" : ""))}</div>`;
+}
+
+function showPop(ev, m) {
+  const d = tl.data, by = Object.fromEntries(d.agents.map(a => [a.id, a])), A = by[m.from], B = by[m.to], pop = $("#tlpop");
+  const kind = m.kind === "start" ? '<span class="pill">started it</span>' : m.kind === "report" ? '<span class="pill">report</span>' : "";
+  pop.innerHTML = `<div class="ph"><i class="dot" style="background:${inkOf(A.type)}"></i>${esc(nameOf(A))} → ${esc(nameOf(B))} <span class="t">· ${clock(m.t, true)}</span> ${kind}</div>
+    ${m.summary && m.kind !== "report" ? `<div class="sm">${esc(m.summary)}</div>` : ""}<div class="md">${md(m.text)}</div><div class="hint">Click to read all of it</div>`;
+  pop.classList.add("show");
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = ev.clientX + 16, y = ev.clientY + 14;
+  if (x + pw > innerWidth - 8) x = ev.clientX - pw - 16;
+  if (y + ph > innerHeight - 8) y = Math.max(8, innerHeight - ph - 8);
+  pop.style.left = Math.max(8, x) + "px"; pop.style.top = y + "px";
+}
+
+const cvs = $("#tlcanvas");
+cvs.addEventListener("mousemove", ev => {
+  const h = hitTest(ev), key = h ? h.type + (h.id || h.agent + ":" + h.index) : "", old = tl.hover ? tl.hover.type + (tl.hover.id || tl.hover.agent + ":" + tl.hover.index) : "";
+  cvs.style.cursor = h ? "pointer" : "default";
+  if (h?.type === "msg") showPop(ev, h.m); else $("#tlpop").classList.remove("show");
+  if (key !== old) { tl.hover = h; paintTimeline(); }
+});
+cvs.addEventListener("mouseleave", () => { $("#tlpop").classList.remove("show"); if (tl.hover?.type === "msg") { tl.hover = null; paintTimeline(); } });
+cvs.addEventListener("click", ev => {
+  const h = hitTest(ev); if (!h) return;
+  if (h.type === "seg") { auto = false; openAgent = h.agent; $("#drawer").classList.add("open"); loadConversation(openAgent); return; }
+  const by = Object.fromEntries(tl.data.agents.map(a => [a.id, a])), m = h.m;
+  auto = false; openAgent = null; $("#drawer").classList.add("open"); $("#tlpop").classList.remove("show");
+  $("#dtitle").textContent = `${nameOf(by[m.from])} → ${nameOf(by[m.to])}`;
+  $("#dsub").textContent = `${m.kind === "start" ? "started the helper" : m.kind === "report" ? "final report" : "message"} · ${new Date(m.t * 1000).toLocaleString()}${m.summary && m.kind !== "report" ? " · " + m.summary : ""}`;
+  $("#dbody").innerHTML = `<div class="msg md">${md(m.text)}</div>`; $("#dbody").scrollTop = 0;
+});
+new ResizeObserver(() => { if (mode === "timeline" && tl.data) drawTimeline(); }).observe($("#timeline"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", paintTimeline);
+
+loadSessions().then(() => { setMode(mode); refresh(); connect(); });
 setInterval(refresh, 30000);  // safety net only
 setInterval(loadSessions, 30000);
 </script>
