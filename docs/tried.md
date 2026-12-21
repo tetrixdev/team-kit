@@ -64,3 +64,14 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - **Segments come back whole** across window edges and are merged by start time; a live update re-asks only the last 5 minutes and replaces what overlaps.
 - **User lines**: typed messages solid, lines said on a call fainter and dotted (a call has many short lines; all solid made the screen a stripe pattern).
 - **Breaker round 2 fixes** (stayed): SIGTERM/SIGINT/SIGHUP handlers and atexit kill every running check's process group (tested: a `sleep 1001 & sleep 1001` check, server killed with TERM and with INT, no sleep left). `approve` must repeat the entry's exact command and ssh, so the permission prompt shows what is approved; a different or missing value is refused. Two entries with one name in a file are an error card, and approve refuses them. Project-file commands run from the project root (the folder holding `.claude/team-kit`), personal ones from home: `./usage.sh` worked from a session started two folders down.
+| Recheck after 1e44dea/7577a32 | approval covers ssh, project ssh needs approval, approve must repeat command/ssh exactly (case change and a Cyrillic look-alike refused; extra whitespace accepted, harmless), duplicate names blocked, process group killed on timeout, restart, /api/quit, SIGTERM/INT/HUP; 1 MB cap (33 MB peak for 300 MB); project commands run from the project root | all pass |
+
+## Vertical timeline, Breaker check on the real session (December 2026)
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Page the API back like the page does (before=lo, window with prev) and compare with window=0 | 6 pages over 9.5 h: 0 missing or duplicate messages or segments, 697 of 697 chat rows | pass |
+| CDP mouse wheel, 120 x -300 px from the bottom | whole session loaded, bottom-line time only ever moves back, no jump on loading earlier; frames median 16.7 ms, p95 16.8, max 200 ms (one load) | pass |
+| Live, pinned for 50 s / unpinned for 24 s | stays at the bottom 25 of 25 times; unpinned bottom-line time drifts 0.00 s | pass |
+| Chat item at the bottom line when its time is there (41 samples) | off by one item where another message is within ~1 s before it (voice pairs); first ~20 min of chat unreachable by the bars at the page top (no top room) | open, low |
+| 40 overlapping synthetic helpers | 41 lanes at the 24 px minimum: lanes past the column width are cut off, their header tiles drawn over the chat header | open, medium |
