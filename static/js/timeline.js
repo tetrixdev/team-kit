@@ -568,7 +568,7 @@ function laneHeads(G, off, Hv) {
   const key = G.lw + "|" + G.sx + "|" + G.W + "|" + (tl.resg || []).map(g => g.label + g.lines.length).join() + "|" + who.map(w => w ? w.a.id + w.score + w.a.status : "-").join(",");
   if (key === tl.headKey) return; tl.headKey = key;
   $("#tllanes").innerHTML = `<span class="gut" style="left:${G.lanesR + 6}px">time</span>` +
-    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${[...st.g.lines.map(l => l.name), st.g.band && "shaded by agent"].filter(Boolean).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${esc(st.g.label)}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
+    G.strips.map(st => `<div class="rh" style="left:${G.rx + st.x}px;width:${st.w}px" title="${esc(`${st.g.label}: ${[...st.g.lines.map(l => l.name), st.g.band && "shaded by agent"].filter(Boolean).join(", ")}, 0 to 100 %. Hover the strip for the values.`)}"><b>${st.g.label.split(/\s+/).map(w => `<span class="w">${esc(w)}</span>`).join(" ")}</b><span class="sc"><span>0</span>${st.w >= 44 ? "<span>100%</span>" : ""}</span></div>`).join("") + Array.from({ length: tl.nl }, (_, k) => {
     const x = G.lx(k), cut = k ? Math.max(0, G.lo - x) : 0, rcut = k ? Math.max(0, x + G.lw - G.hi) : 0; if (cut + rcut >= Math.min(24, G.lw - 4)) return "";
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here

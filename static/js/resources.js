@@ -25,10 +25,10 @@ function resChip(s) {
     if (m.disk) body += mm("Disk", pctOf(m.disk.used, m.disk.total), `${Math.round(pctOf(m.disk.used, m.disk.total))}%`, `Disk ${m.disk.mount}: ${GB(m.disk.used)} used of ${GB(m.disk.total)}, ${GB(m.disk.free)} free`);
   } else if (d) {
     for (const x of d.meters || []) {
-      const p = x.limit ? pctOf(x.used ?? 0, x.limit) : null, lab = x.label || s.label;
+      const p = x.limit ? pctOf(x.used ?? 0, x.limit) : null, lab = x.label && x.label !== s.label ? x.label : "";
       const v = x.unit === "%" && x.limit === 100 ? `${Math.round(x.used)}%` : x.used == null ? "–" : `${num(x.used)}${x.limit ? " / " + num(x.limit) : ""}${x.unit ? " " + x.unit : ""}`;
       const reset = x.reset ? x.reset.replace(/\s*\([^)]*\)\s*$/, "") : "";
-      body += mm(lab, p, v + (reset ? ` · ${reset}` : ""), [lab, v, x.note, x.reset && "resets " + x.reset].filter(Boolean).join(" · "));
+      body += mm(lab, p, v + (reset ? ` · ${reset}` : ""), [lab || s.label, v, x.note, x.reset && "resets " + x.reset].filter(Boolean).join(" · "));
     }
   }
   if (!body) body = `<span class="mm"><span class="v">${esc(err ? "not answering" : s.unapproved ? "waiting for approval" : "checking…")}</span></span>`;
