@@ -177,3 +177,18 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
 - The summary rows Claude Code writes after a compaction (the notice about others' content, "This
   session is being continued…") are no longer counted as the person's words, for the dots or the
   lines. Kept.
+- Overview round 2:
+  - Stretches with no activity for over 45 min fold into an 18 px band ("6 h 29 min quiet"). Hour
+    labels near a fold's edge are skipped rather than cut. Normal is unchanged.
+  - Idle is drawn as nothing on a 1 px lifetime hairline.
+  - Arrows are faint, thin and without heads. The hovered lane's or arrow's arrows show at full
+    strength.
+  - Every agent of the day gets its own lane (no lane reuse; minimum 14 px). On the real session
+    that is 27 lanes, all visible, with small logos.
+  - In the time column, a bar per local hour shows the agents' busy time summed over agents (the
+    busiest hour is the longest). Hover shows the total.
+  - Kept. Seen on the real session: 4 folds, and the night 02:00–08:30 shrinks from about 40 % of
+    the height to one band.
+- Not ours to fix here: the resource strips have holes where no page server was running (before
+  10:00, 11:00–15:00), because history is only collected while a server runs. Collecting always
+  belongs to the resource-attribution work.

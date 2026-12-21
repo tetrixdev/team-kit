@@ -256,3 +256,5 @@
   #tlchat .dm span { overflow: hidden; text-overflow: ellipsis; }
   #tlchat .dm:hover { color: var(--ink); }
   body.tlday #tlcols { cursor: zoom-in; }
+  .lh.sm .tile { width: 14px; height: 14px; font-size: 8px; border-radius: 4px; }
+  .lh.sm.working .tile { outline-width: 1px; outline-offset: 1px; }

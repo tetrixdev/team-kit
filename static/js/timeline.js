@@ -11,7 +11,7 @@ const INKS = ["#d98a2b", "#3fa66f", "#e0646c", "#9a7bff", "#2aa5b0", "#d46aa6", 
 const ROLE_INK = { lead: "#5b8def" };
 const inkOf = type => ROLE_INK[type] || INKS[[...String(type)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % INKS.length];
 const ZOOMS = [["100", "Normal", "100 px per minute"], ["day", "Overview", "The whole day on one screen"]];
-const HDR = 40, DTOP = 10, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
+const DMINLW = 14, HDR = 40, DTOP = 10, DQUIET = 2700, DFOLD = 18, TOP = 52, MINLW = 64, MAXLW = 110, BOT = 14, GUT = 46, CG = 14, GAP = 20, QUIET = 600, FOLD = 30, CHUNK = 3600;
 const tl = { ppm: 100, day: params.get("zoom") === "day", S: 100 / 60, win: +(params.get("win") ?? 3600), lo: null, end: null, first: null, live: false, edge: null,
   agents: [], by: {}, segs: {}, msgs: new Map(), conv: {}, src: "lead", msg: null, pinned: true, busy: false, again: false, lastFetch: 0,
   early: false, hover: null, lanes: {}, nl: 1, sx: 0, top: TOP, bp: [], folds: [], cmap: [], chatSet: -1, headKey: "", load: null };
@@ -130,22 +130,33 @@ async function loadEarlier() {
 
 // ---- The time scale: linear, with folded empty stretches ----
 function buildScale() {
-  if (tl.day) {  // one screen: the day's start at the top, now at the bottom, nothing folded
-    const d0 = tl.d0 = dayStart(), pageTop = $("#tlcols").getBoundingClientRect().top + scrollY;
-    tl.top = DTOP; tl.folds = [];
-    const room = Math.max(120, innerHeight - ($("#tldetail").offsetHeight || 50) - pageTop - DTOP - BOT - 2);
-    tl.S = room / Math.max(60, tl.end - d0); tl.bp = [[d0, DTOP], [tl.end, DTOP + (tl.end - d0) * tl.S]];
-    return;
-  }
-  const S = tl.S = tl.ppm / 60, busy = [];
+  const busy = [];
   for (const a of tl.agents) for (const s of a.segs || []) if (s[2] !== "idle") busy.push([s[0], s[1]]);
   for (const m of tl.msgs.values()) busy.push([m.t, m.t]);
   for (const s of Object.keys(tl.conv)) for (const it of tl.conv[s]) if (it.t) busy.push([it.t, it.t]);
   busy.push([tl.end, tl.end]);
   busy.sort((x, y) => x[0] - y[0]);
-  const folds = []; let reach = tl.lo;
-  for (const [a, b] of busy) { if (a - reach > QUIET) folds.push([reach + 30, a - 30]); reach = Math.max(reach, b); }
-  tl.folds = folds.filter(([a, b]) => b > a && a >= tl.lo);
+  // Quiet stretches fold: over 10 min in Normal, over 45 min in Overview (where nights would take half the screen).
+  const from = tl.day ? (tl.d0 = dayStart()) : tl.lo, quiet = tl.day ? DQUIET : QUIET, folds = []; let reach = from;
+  for (const [a, b] of busy) { if (b < from) continue; if (a - reach > quiet) folds.push([reach + 30, a - 30]); reach = Math.max(reach, b); }
+  tl.folds = folds.filter(([a, b]) => b > a && a >= from);
+  if (tl.day) {  // one screen: the day's start at the top, now at the bottom
+    const pageTop = $("#tlcols").getBoundingClientRect().top + scrollY, folded = tl.folds.reduce((n, [a, b]) => n + b - a, 0);
+    const room = Math.max(120, innerHeight - ($("#tldetail").offsetHeight || 50) - pageTop - DTOP - BOT - 2);
+    tl.top = DTOP; tl.S = Math.max(1e-4, room - tl.folds.length * DFOLD) / Math.max(60, tl.end - from - folded);
+    const bp = [[from, DTOP]];
+    for (const [a, b] of tl.folds) { const l = bp[bp.length - 1], ya = l[1] + (a - l[0]) * tl.S; bp.push([a, ya], [b, ya + DFOLD]); }
+    const l = bp[bp.length - 1]; bp.push([tl.end, l[1] + (tl.end - l[0]) * tl.S]); tl.bp = bp;
+    // Per hour (local clock): the agents' busy time in it, summed over agents.
+    const tz = new Date().getTimezoneOffset() * 60, h0 = Math.floor((from - tz) / 3600) * 3600 + tz, hours = new Map();
+    for (const a of tl.agents) for (const s of a.segs || []) {
+      if (s[2] === "idle" || s[1] < from) continue;
+      for (let h = Math.floor((s[0] - h0) / 3600) * 3600 + h0; h < s[1]; h += 3600) hours.set(h, (hours.get(h) || 0) + Math.min(s[1], h + 3600) - Math.max(s[0], h, from));
+    }
+    tl.hours = hours;
+    return;
+  }
+  const S = tl.S = tl.ppm / 60;
   // At the session's start, room above it so the bottom line (and the chat) can reach the very start.
   tl.top = tl.lo <= tl.first + 0.5 ? Math.max(TOP, innerHeight - ($("#tldetail").offsetHeight || 50) - ($("#tlcols").getBoundingClientRect().top + scrollY)) : TOP;
   const bp = [[tl.lo, tl.top]];
@@ -175,6 +186,11 @@ function tAt(y) {
 function buildLanes() {
   const lanes = {}, ends = [Infinity];
   lanes.lead = 0;
+  if (tl.day) {  // Overview: every agent of the day its own lane, side by side
+    let k = 1;
+    for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null && endOf(a) >= tl.d0).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) lanes[a.id] = k++;
+    tl.lanes = lanes; tl.nl = k; return;
+  }
   // Only helpers alive somewhere in the loaded time get a lane, so lanes nobody used here take no room.
   for (const a of tl.agents.filter(a => a.id !== "lead" && a.first != null && endOf(a) >= tl.lo - 60).sort((x, y) => x.first - y.first || (x.id < y.id ? -1 : 1))) {
     const y0 = Y(a.first) - (tl.day ? 3 : HDR); let k = ends.findIndex((e, i) => i > 0 && e + 10 <= y0);
@@ -223,11 +239,11 @@ function resGeo(W) {  // strips' x (from the resources column's left) and widths
 const ARW = 20;
 function laneGeo() {
   const W = $("#tlcols").clientWidth || 800, RG = resGeo(W), RW = RG.RW, lanesR = W - GUT - RW, x0 = CG, avail = lanesR - x0;
-  let lw = Math.max(Math.min(MAXLW, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
+  let lw = tl.day ? Math.max(DMINLW, Math.min(MAXLW, avail / tl.nl)) : Math.max(Math.min(MAXLW, avail / tl.nl), Math.min(MINLW, avail / 2)); const over = tl.nl * lw - avail > 0.5;
   if (over) { const n = Math.max(1, Math.floor((avail - 2 * ARW) / lw) - 1); lw = Math.floor((avail - 2 * ARW) / (n + 1)); }  // whole lanes fit between the arrows
   const pad = over ? ARW : 0, split = x0 + lw, lo = split + pad, hi = lanesR - pad;
   const range = over ? Math.ceil((tl.nl - 1) * lw - (hi - lo)) : 0, sx = tl.sx = Math.max(0, Math.min(tl.sx, range));
-  return { W, x0, lw, split, lo, hi, range, sx, lanesR, rx: lanesR + GUT, RW, strips: RG.strips, bw: Math.max(14, Math.min(46, lw - 22)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
+  return { W, x0, lw, split, lo, hi, range, sx, lanesR, rx: lanesR + GUT, RW, strips: RG.strips, bw: tl.day ? Math.max(3, Math.min(30, Math.round(lw * 0.62))) : Math.max(14, Math.min(46, lw - 22)), lx: k => k ? lo + (k - 1) * lw - sx : x0 };
 }
 function placeLanes(G) {  // the header cards and the sideways scrollbar, after a layout or a sideways scroll
   for (const el of document.querySelectorAll("#tllabels .sh")) {
@@ -401,12 +417,18 @@ function paint() {
   const col = {}; KINDS.forEach(([k]) => col[k] = cssVar("--k-" + k));
   const track = cssVar("--track"), line = cssVar("--line"), muted = cssVar("--muted"), ink = cssVar("--ink"), accent = cssVar("--accent"), bg = getComputedStyle(document.body).backgroundColor;
   const tTop = tAt(off), tBot = tAt(off + Hv);
+  // Overview: per hour a bar in the time column, as long as the agents' busy time in it (the busiest hour full).
+  if (tl.day && tl.hours) {
+    const mx = Math.max(1, ...tl.hours.values()); g.fillStyle = cssVar("--k-run"); g.globalAlpha = 0.28;
+    for (const [h, v] of tl.hours) { const y0 = Y(h), y1 = Y(h + 3600); if (!vis(y0, y1) || y1 - y0 < 1) continue; g.fillRect(G.lanesR + 3, y0 + 0.5, Math.max(1.5, (GUT - 6) * v / mx), Math.max(1, y1 - y0 - 1)); }
+    g.globalAlpha = 1;
+  }
   // Clock in the gutter: about one label per 70 px.
   const S = tl.S, step = 60 * (tl.day ? [5, 10, 15, 30, 60, 120, 180, 360].find(m => m * 60 * S >= 22) || 720 : [1, 2, 5, 10, 15, 30, 60, 120].find(m => m * 60 * S >= 70) || 240);
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left"; g.textBaseline = "middle";
   const tz = new Date().getTimezoneOffset() * 60;  // ticks on the local clock (whole hours)
   for (let t = Math.ceil((Math.max(tTop, tl.day ? tl.d0 : tl.lo) - tz) / step) * step + tz; t <= tBot; t += step) {
-    if (tl.folds.some(([a, b]) => t > a && t < b)) continue;
+    if (tl.folds.some(([a, b]) => t > a - 8 / S && t < b + 8 / S)) continue;  // not inside a fold, nor cut by its edge
     const y = Math.round(Y(t)) + 0.5;
     g.fillStyle = muted; g.fillText(clock(t), G.lanesR + 6, y);
     g.strokeStyle = line; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath(); g.moveTo(G.x0, y); g.lineTo(G.lanesR + 2, y); g.stroke(); g.globalAlpha = 1;
@@ -417,7 +439,7 @@ function paint() {
     const y0 = Y(a), y1 = Y(b); if (!vis(y0, y1)) continue;
     g.fillStyle = bg; g.fillRect(-GAP, y0, G.W + GAP, y1 - y0);
     g.strokeStyle = line; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(-GAP, y0 + 0.5); g.lineTo(G.W, y0 + 0.5); g.moveTo(-GAP, y1 - 0.5); g.lineTo(G.W, y1 - 0.5); g.stroke(); g.setLineDash([]);
-    g.fillStyle = muted; g.font = "11.5px system-ui, sans-serif"; g.fillText(`· ${durWords(b - a + 60)} nothing happening ·`, G.x0 + (G.lanesR - G.x0) / 2, (y0 + y1) / 2);
+    g.fillStyle = muted; g.font = tl.day ? "10.5px system-ui, sans-serif" : "11.5px system-ui, sans-serif"; g.fillText(`· ${durWords(b - a + 60)} ${tl.day ? "quiet" : "nothing happening"} ·`, G.x0 + (G.lanesR - G.x0) / 2, (y0 + y1) / 2);
   }
   g.font = "11px ui-monospace, Menlo, monospace"; g.textAlign = "left";
   // Resources: a strip per source, its lines on a 0-100 % scale; faint marks at 0, 50 and 100 %.
@@ -466,8 +488,10 @@ function paint() {
     const x1 = cx(a, bx(a) + (right ? BW : 0)), x2 = cx(b, bx(b) + (right ? 0 : BW)); if (Math.abs(x2 - x1) < 12) continue;
     tl.geo.push({ m, y, x1, x2, right, color: inkOf(tl.by[m.from]?.type) });
   }
-  const alpha = t => hm && t.m.id !== hm ? 0.15 : 1, AH = tl.day ? 4 : 8;
-  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? 1 : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (t.right ? -AH : AH), t.y); g.stroke(); }
+  // Overview: arrows faint, thin and headless; those of the hovered lane or arrow at full strength.
+  const ha = tl.day && tl.hover?.type === "seg" ? tl.hover.agent : null, hot = t => t.m.id === hm || (ha && (t.m.from === ha || t.m.to === ha));
+  const alpha = t => tl.day ? (hot(t) ? 1 : hm || ha ? 0.12 : 0.35) : hm && t.m.id !== hm ? 0.15 : 1, AH = tl.day ? 5 : 8;
+  for (const t of tl.geo) { g.globalAlpha = alpha(t); g.strokeStyle = t.color; g.lineWidth = t.m.id === hm ? 3 : tl.day ? (hot(t) ? 1.5 : 1) : 2; g.beginPath(); g.moveTo(t.x1, t.y); g.lineTo(t.x2 + (tl.day && !hot(t) ? 0 : t.right ? -AH : AH), t.y); g.stroke(); }
   g.globalAlpha = 1;
   // The bars (what each stretch was shows on hover, in the bar below).
   for (const a of tl.agents) {
@@ -476,8 +500,10 @@ function paint() {
     const x = bx(k);
     if (k && (x + G.lw < G.lo || x > G.hi)) continue;
     g.save(); if (k) { g.beginPath(); g.rect(G.lo, off, G.hi - G.lo, Hv); g.clip(); }
-    g.save(); g.beginPath(); g.roundRect(x, y0, BW, Math.max(2, y1 - y0), 4); g.fillStyle = track; g.fill(); g.clip();
-    for (const s of a.segs || []) { const s0 = Y(s[0]), s1 = Y(s[1]); if (!vis(s0, s1)) continue; const h = s1 - s0; g.fillStyle = col[s[2]] || col.run; g.fillRect(x, s0, BW, h > 3 ? h - 1 : Math.max(h, 0.6)); }
+    if (tl.day) {  // Overview: the lifetime as a hairline, idle as nothing; only the work shows
+      g.fillStyle = line; g.fillRect(x + Math.floor(BW / 2), y0, 1, Math.max(1, y1 - y0)); g.save(); g.beginPath(); g.rect(x, y0 - 1, BW, y1 - y0 + 2); g.clip();
+    } else { g.save(); g.beginPath(); g.roundRect(x, y0, BW, Math.max(2, y1 - y0), 4); g.fillStyle = track; g.fill(); g.clip(); }
+    for (const s of a.segs || []) { if (tl.day && s[2] === "idle") continue; const s0 = Y(s[0]), s1 = Y(s[1]); if (!vis(s0, s1)) continue; const h = s1 - s0; g.fillStyle = col[s[2]] || col.run; g.fillRect(x, s0, BW, h > 3 ? h - 1 : Math.max(h, 0.6)); }
     g.restore();
     g.restore();
   }
@@ -487,6 +513,7 @@ function paint() {
   }
   // Arrow ends: a dot at the sender, a small arrowhead at the receiver.
   for (const t of tl.geo) {
+    if (tl.day && !hot(t)) continue;
     g.globalAlpha = alpha(t); g.fillStyle = t.color;
     g.beginPath(); g.arc(t.x1, t.y, tl.day ? 2 : 4, 0, Math.PI * 2); g.lineWidth = tl.day ? 0.5 : 1.5; g.strokeStyle = bg; g.stroke(); g.fill();
     const d = t.right ? 1 : -1, w = AH * 0.45; g.beginPath(); g.moveTo(t.x2, t.y); g.lineTo(t.x2 - d * (AH + 2), t.y - w); g.lineTo(t.x2 - d * (AH + 2), t.y + w); g.closePath(); g.fill();
@@ -551,7 +578,7 @@ function laneHeads(G, off, Hv) {
     const clip = cut || rcut ? `;clip-path:inset(0 ${rcut}px 0 ${cut}px)` : "";
     const w = who[k]; if (!w) return "";  // nobody in this lane here
     const a = w.a, ink = inkOf(a.type), sub = a.id === "lead" ? (lastData?.title || "main conversation") : a.description;
-    return `<div class="lh ${a.status}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
+    return `<div class="lh ${a.status}${G.lw < 30 ? " sm" : ""}" data-agent="${esc(a.id)}" title="${esc(nameOf(a) + (sub ? " · " + sub : "") + " · " + a.status)}" style="left:${x}px;width:${G.lw}px${clip}">
       ${badge(a.type, nameOf(a).slice(0, 1).toUpperCase())}</div>`; }).join("") + (() => {
     if (!G.range) return "";  // lanes out of view: an arrow strip on each side, outside the headers
     const left = Math.ceil(G.sx / G.lw - 0.05), right = Math.ceil((G.range - G.sx) / G.lw - 0.05);
@@ -570,6 +597,7 @@ function hitTest(ev) {
     if (x >= lo && x <= hi && dy < bd) { best = t; bd = dy; }
   }
   if (best) return { type: "msg", id: best.m.id, m: best.m };
+  if (tl.day && x > G.lanesR && x < G.rx - 4) { const tz = new Date().getTimezoneOffset() * 60, h = Math.floor((tAt(y) - tz) / 3600) * 3600 + tz; return tl.hours?.has(h) ? { type: "hour", id: "h" + h, h } : null; }
   const st = G.strips.find(st => x >= G.rx + st.x - 3 && x <= G.rx + st.x + st.w + 3);
   if (st) return { type: "res", t: tAt(y), g: st.g };
   if (x < G.x0 || x > G.W || (x >= G.split && (x < G.lo || x > G.hi))) return null;
@@ -672,6 +700,9 @@ cols.addEventListener("mousemove", ev => {
   cols.style.cursor = h ? "pointer" : "default";
   if ($("#tlpop").classList.contains("pinned")) { /* a pinned popup stays until Esc or a click elsewhere */ }
   else if (h?.type === "msg") { $("#tlpop").classList.remove("seg"); showPop(ev, h.m); }
+  else if (h?.type === "hour") { const pop = $("#tlpop"), v = tl.hours.get(h.h) || 0; pop.classList.remove("seg");
+    pop.innerHTML = `<div class="ph">${clock(h.h)}–${clock(h.h + 3600)}</div><div>Agents busy ${dur(v)} in this hour, added up over agents (${(v / 3600).toFixed(1)} agents on average).</div>`;
+    pop.classList.add("show"); pop.style.left = Math.max(8, ev.clientX - pop.offsetWidth - 16) + "px"; pop.style.top = Math.min(innerHeight - pop.offsetHeight - 8, ev.clientY + 14) + "px"; }
   else if (h?.type === "res") { $("#tlpop").classList.remove("seg"); resPop(ev, h.t, h.g); }
   else if (h?.type === "seg") segPop(ev, h, false);
   else { $("#tlpop").classList.remove("show", "seg"); tl.segPop = null; clearTimeout(tl.segT); }
