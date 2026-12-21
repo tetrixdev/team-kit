@@ -1,4 +1,4 @@
-import type { Engine, Register } from 'claude-code'
+import type { EngineInterface as Engine, Register } from 'claude-code'
 
 // 1. Adds the lead instructions (lead.md) to the end of the main session's system prompt.
 // 2. /team-chart starts the org chart page (orgchart.py) for this session and gives its link.
