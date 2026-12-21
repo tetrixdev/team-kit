@@ -9,27 +9,34 @@
 // but before the page has fetched its data (blank chart). This waits for: load, then no requests
 // in flight (EventSource ignored) for --quiet ms, then --wait selector if given; then captures.
 // Works with Linux/macOS Chrome or Chromium, and with Windows Edge/Chrome from WSL.
-// --keep leaves the browser running on port 9333 so the next shot skips the ~1 s start.
+//
+// --keep: a small daemon (this file with --daemon, on a unix socket) keeps the browser, the
+// DevTools connection and one open tab per url and size. The next shot of the same page reuses
+// the tab when it is still clean: no navigation, no new tab, only "settled, then capture"
+// (about 0.2-0.3 s instead of 1.4 s). A reused tab is reloaded first when the page's code
+// changed (the server's version differs from the page's window.codeVersion) and is never reused
+// after --eval (that may have changed the page). Page errors are those since the tab's last load,
+// as a fresh load would report. The daemon quits after 30 minutes without a request.
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync, statSync, unlinkSync } from 'node:fs'
+import { createServer, connect } from 'node:net'
+import { fileURLToPath } from 'node:url'
 
 const argv = process.argv.slice(2)
 const opt = { size: '1270x1100', quiet: 400, timeout: 30, port: 9333 }
 const pos = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
-  if (a === '--full' || a === '--keep') opt[a.slice(2)] = true
+  if (a === '--full' || a === '--keep' || a === '--daemon') opt[a.slice(2)] = true
   else if (a.startsWith('--')) opt[a.slice(2)] = argv[++i]
   else pos.push(a)
 }
-if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--full] [--keep]'); process.exit(2) }
-const [url, out] = pos
-const [W, H] = opt.size.split('x').map(Number)
 const t0 = Date.now()
 const die = (m) => { console.error('shot: ' + m); process.exit(1) }
-setTimeout(() => die(`gave up after ${opt.timeout}s`), opt.timeout * 1000).unref()
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+const ME = fileURLToPath(import.meta.url)
+const SOCK = `${process.env.TMPDIR || '/tmp'}/team-kit-shotd-${opt.port}-${Math.floor(statSync(ME).mtimeMs)}.sock`
 
-const wsl = existsSync('/proc/sys/fs/binfmt_misc/WSLInterop') || /microsoft/i.test(process.env.WSL_DISTRO_NAME ? 'microsoft' : '')
 function findBrowser() {
   if (process.env.SHOT_BROWSER) return process.env.SHOT_BROWSER
   for (const n of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'microsoft-edge']) {
@@ -49,75 +56,206 @@ async function version() {
   try { return await (await fetch(`http://127.0.0.1:${opt.port}/json/version`, { signal: AbortSignal.timeout(500) })).json() } catch { return null }
 }
 
-let started = false
-let info = await version()
-if (!info) {
-  const exe = findBrowser()
-  const win = exe.startsWith('/mnt/')
-  const prof = win ? `C:\\Windows\\Temp\\team-kit-shot-${opt.port}` : `${process.env.TMPDIR || '/tmp'}/team-kit-shot-${opt.port}`
-  spawn(exe, ['--headless', '--disable-gpu', '--no-first-run', '--hide-scrollbars', `--remote-debugging-port=${opt.port}`, `--user-data-dir=${prof}`, 'about:blank'],
-    { detached: true, stdio: 'ignore', cwd: win ? '/mnt/c/' : undefined }).unref()
-  started = true
-  for (let i = 0; i < 100 && !(info = await version()); i++) await new Promise(r => setTimeout(r, 100))
-  if (!info) die(`browser did not open port ${opt.port}`)
+// The browser and one DevTools connection to it.
+async function browser() {
+  let started = false
+  let info = await version()
+  if (!info) {
+    const exe = findBrowser()
+    const win = exe.startsWith('/mnt/')
+    const prof = win ? `C:\\Windows\\Temp\\team-kit-shot-${opt.port}` : `${process.env.TMPDIR || '/tmp'}/team-kit-shot-${opt.port}`
+    spawn(exe, ['--headless', '--disable-gpu', '--no-first-run', '--hide-scrollbars', `--remote-debugging-port=${opt.port}`, `--user-data-dir=${prof}`, 'about:blank'],
+      { detached: true, stdio: 'ignore', cwd: win ? '/mnt/c/' : undefined }).unref()
+    started = true
+    for (let i = 0; i < 100 && !(info = await version()); i++) await sleep(100)
+    if (!info) throw new Error(`browser did not open port ${opt.port}`)
+  }
+  const ws = new WebSocket(info.webSocketDebuggerUrl)
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('websocket')) })
+  let id = 0
+  const waiting = new Map(), listeners = []
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data)
+    if (d.id && waiting.has(d.id)) { const [res, rej] = waiting.get(d.id); waiting.delete(d.id); d.error ? rej(new Error(d.error.message)) : res(d.result) }
+    else for (const l of listeners) l(d)
+  }
+  const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
+    if (ws.readyState !== 1) return rej(new Error('browser connection closed'))
+    const n = ++id; waiting.set(n, [res, rej]); ws.send(JSON.stringify({ id: n, method, params, sessionId }))
+  })
+  return { ws, send, listeners, started }
 }
 
-const ws = new WebSocket(info.webSocketDebuggerUrl)
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('websocket')) })
-let id = 0
-const waiting = new Map(), listeners = []
-ws.onmessage = (m) => {
-  const d = JSON.parse(m.data)
-  if (d.id && waiting.has(d.id)) { const [res, rej] = waiting.get(d.id); waiting.delete(d.id); d.error ? rej(new Error(d.error.message)) : res(d.result) }
-  else for (const l of listeners) l(d)
+// A tab with its own network and error bookkeeping.
+async function openTab(b, W, H) {
+  const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' })
+  const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true })
+  const tab = { targetId, s, inflight: new Set(), lastNet: Date.now(), loaded: false, errors: [], dirty: false }
+  b.listeners.push((d) => {
+    if (d.sessionId !== s) return
+    const p = d.params || {}
+    if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource') { tab.inflight.add(p.requestId); tab.lastNet = Date.now() }
+    if (d.method === 'Network.loadingFinished' || d.method === 'Network.loadingFailed') { tab.inflight.delete(p.requestId); tab.lastNet = Date.now() }
+    if (d.method === 'Page.frameNavigated' && !p.frame?.parentId) { tab.loaded = false; tab.errors = []; tab.inflight.clear(); tab.lastNet = Date.now() }
+    if (d.method === 'Page.loadEventFired') tab.loaded = true
+    if (d.method === 'Runtime.exceptionThrown') tab.errors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text)
+  })
+  await Promise.all([b.send('Page.enable', {}, s), b.send('Network.enable', {}, s), b.send('Runtime.enable', {}, s)])
+  await b.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, s)
+  return tab
 }
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => {
-  const n = ++id; waiting.set(n, [res, rej]); ws.send(JSON.stringify({ id: n, method, params, sessionId }))
-})
 
-const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-const { sessionId: s } = await send('Target.attachToTarget', { targetId, flatten: true })
-const inflight = new Set()
-let lastNet = Date.now(), loaded = false, errors = []
-listeners.push((d) => {
-  if (d.sessionId !== s) return
-  const p = d.params || {}
-  if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource') { inflight.add(p.requestId); lastNet = Date.now() }
-  if (d.method === 'Network.loadingFinished' || d.method === 'Network.loadingFailed') { inflight.delete(p.requestId); lastNet = Date.now() }
-  if (d.method === 'Page.loadEventFired') loaded = true
-  if (d.method === 'Runtime.exceptionThrown') errors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text)
-})
-await Promise.all([send('Page.enable', {}, s), send('Network.enable', {}, s), send('Runtime.enable', {}, s)])
-await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false }, s)
-await send('Page.navigate', { url }, s)
-
-const sleep = (ms) => new Promise(r => setTimeout(r, ms))
-async function settle() {
-  while (!loaded || inflight.size || Date.now() - lastNet < Number(opt.quiet)) await sleep(50)
-  await send('Runtime.evaluate', { expression: 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, s)
+async function navigate(b, tab, url) {
+  tab.loaded = false; tab.errors = []; tab.inflight.clear(); tab.lastNet = Date.now()
+  await b.send('Page.navigate', { url }, tab.s)
 }
-await settle()
-if (opt.eval) { await send('Runtime.evaluate', { expression: opt.eval, awaitPromise: true }, s); lastNet = Date.now(); await settle() }
-if (opt.wait) {
-  for (;;) {
-    const r = await send('Runtime.evaluate', { expression: `!!document.querySelector(${JSON.stringify(opt.wait)})`, returnByValue: true }, s)
-    if (r.result.value) break
-    await sleep(50)
+
+// The page server's code version, as its live connection says it ("event: hello"), or null.
+async function serverVersion(url) {
+  try {
+    const u = new URL(url), sid = u.searchParams.get('id')
+    if (!sid || !/^https?:$/.test(u.protocol)) return null
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 1500)
+    const r = await fetch(`${u.origin}/api/events?id=${encodeURIComponent(sid)}`, { signal: ctl.signal })
+    const rd = r.body.getReader(); let buf = ''
+    for (;;) {
+      const { value, done } = await rd.read(); if (done) break
+      buf += Buffer.from(value).toString()
+      const m = /event: hello\ndata: ([^\n]*)\n/.exec(buf)
+      if (m) { ctl.abort(); return m[1] }
+    }
+  } catch {}
+  return null
+}
+
+// One shot in a tab that is open (fresh, navigated or reused): settle, --eval, --wait, --expect, capture.
+async function take(b, tab, o) {
+  const { s } = tab, quiet = Number(o.quiet)
+  const settle = async () => {
+    while (!tab.loaded || tab.inflight.size || Date.now() - tab.lastNet < quiet) await sleep(50)
+    await b.send('Runtime.evaluate', { expression: 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, s)
   }
   await settle()
+  if (o.eval) { tab.dirty = true; await b.send('Runtime.evaluate', { expression: o.eval, awaitPromise: true }, s); tab.lastNet = Date.now(); await settle() }
+  if (o.wait) {
+    for (;;) {
+      const r = await b.send('Runtime.evaluate', { expression: `!!document.querySelector(${JSON.stringify(o.wait)})`, returnByValue: true }, s)
+      if (r.result.value) break
+      await sleep(50)
+    }
+    await settle()
+  }
+  let expect = '', code = 0
+  if (o.expect) {
+    const r = await b.send('Runtime.evaluate', { expression: o.expect, awaitPromise: true, returnByValue: true }, s)
+    const v = r.exceptionDetails ? undefined : r.result.value
+    expect = ` expect=${JSON.stringify(v)}`
+    if (!v) code = 3
+  }
+  const shot = await b.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!o.full }, s)
+  writeFileSync(o.out, Buffer.from(shot.data, 'base64'))
+  return { expect, code, errors: [...tab.errors] }
 }
-let expect = ''
-if (opt.expect) {
-  const r = await send('Runtime.evaluate', { expression: opt.expect, awaitPromise: true, returnByValue: true }, s)
-  const v = r.exceptionDetails ? undefined : r.result.value
-  expect = ` expect=${JSON.stringify(v)}`
-  if (!v) process.exitCode = 3
+
+function line(o, r, ms) {
+  return `${o.out} ${o.size} in ${(ms / 1000).toFixed(1)}s${r.expect}${r.errors.length ? `, ${r.errors.length} page error(s)` : ''}`
 }
-const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!opt.full }, s)
-writeFileSync(out, Buffer.from(shot.data, 'base64'))
-await send('Target.closeTarget', { targetId })
-if (started && !opt.keep) { try { await send('Browser.close') } catch {} }
-ws.close()
-for (const e of errors) console.error('page error: ' + e)
-console.log(`${out} ${W}x${H} in ${((Date.now() - t0) / 1000).toFixed(1)}s${expect}${errors.length ? `, ${errors.length} page error(s)` : ''}`)
-process.exit(process.exitCode || 0)
+
+// --daemon: serve shots on SOCK, one request per connection (a JSON line in, a JSON line out).
+async function daemon() {
+  const b = await browser()
+  const tabs = new Map(), queues = new Map()
+  let idle
+  const bump = () => { clearTimeout(idle); idle = setTimeout(quit, 30 * 60 * 1000) }
+  const quit = () => { try { unlinkSync(SOCK) } catch {}; process.exit(0) }
+  b.ws.onclose = quit
+  const run = async (o) => {
+    const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`
+    let tab = tabs.get(key)
+    if (tab && (tab.dirty || o.eval)) { tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}); tab = null }
+    if (!tab) {
+      tab = await openTab(b, W, H); tabs.set(key, tab); await navigate(b, tab, o.url)
+    } else {
+      const [sv, pv] = await Promise.all([serverVersion(o.url),
+        b.send('Runtime.evaluate', { expression: 'String(window.codeVersion || "")', returnByValue: true }, tab.s).then(r => r.result.value).catch(() => '')])
+      if (!sv || sv !== pv) {  // new code, or no way to tell: a fresh tab, as a first shot (navigating a page that is reloading itself can hang)
+        tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {})
+        tab = await openTab(b, W, H); tabs.set(key, tab); await navigate(b, tab, o.url)
+      }
+    }
+    return await take(b, tab, o)
+  }
+  // A tab whose DevTools session went away (the page swapped its renderer on a reload, say)
+  // is dropped and the shot is taken once more in a fresh tab.
+  const runOnce = run
+  const runRetry = async (o) => {
+    const each = Math.min(10000, Math.max(3000, (Number(o.timeout || 30) - 1) * 500))
+    const attempt = () => Promise.race([runOnce(o), sleep(each).then(() => { throw new Error('attempt timed out') })])
+    try { return await attempt() } catch (e) {
+      const [W, H] = o.size.split('x').map(Number), key = `${W}x${H} ${o.url}`, tab = tabs.get(key)
+      if (tab) { tabs.delete(key); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}) }
+      return await attempt()
+    }
+  }
+  try { unlinkSync(SOCK) } catch {}
+  createServer((c) => {
+    let buf = ''
+    c.on('data', async (d) => {
+      buf += d; if (!buf.includes('\n')) return
+      bump()
+      const o = JSON.parse(buf), t = Date.now(), key = `${o.size} ${o.url}`
+      const prev = queues.get(key) || Promise.resolve()
+      const limit = Math.max(1, Number(o.timeout || 30) - 1) * 1000
+      const timed = () => Promise.race([runRetry(o), sleep(limit).then(() => {
+        const tab = tabs.get(`${o.size} ${o.url}`)  // a stuck tab is dropped, so the next request starts clean
+        if (tab) { tabs.delete(`${o.size} ${o.url}`); b.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {}) }
+        throw new Error(`no answer in ${limit / 1000}s (${tab ? `loaded=${tab.loaded} inflight=${tab.inflight.size} quietFor=${Date.now() - tab.lastNet}ms` : 'no tab'})`)
+      })])
+      const p = prev.then(timed).then(r => ({ ok: true, ...r, line: line(o, r, Date.now() - t) }), e => ({ ok: false, error: String(e.message || e) }))
+      queues.set(key, p.catch(() => {}))
+      c.end(JSON.stringify(await p) + '\n')
+    })
+    c.on('error', () => {})
+  }).listen(SOCK, bump)
+}
+
+async function viaDaemon(o) {
+  const ask = () => new Promise((res, rej) => {
+    const c = connect(SOCK); let buf = ''
+    c.on('connect', () => c.write(JSON.stringify(o) + '\n'))
+    c.on('data', d => { buf += d })
+    c.on('end', () => { try { res(JSON.parse(buf)) } catch { rej(new Error('bad answer')) } })
+    c.on('error', rej)
+  })
+  try { return await ask() } catch {}
+  spawn(process.execPath, [ME, '--daemon', '--port', String(opt.port)], { detached: true, stdio: 'ignore' }).unref()
+  for (let i = 0; i < 200; i++) { await sleep(50); if (existsSync(SOCK)) { try { return await ask() } catch {} } }
+  throw new Error('the shot daemon did not start')
+}
+
+if (opt.daemon) { await daemon() } else {
+  if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--full] [--keep]'); process.exit(2) }
+  const [url, outArg] = pos
+  const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout }
+  setTimeout(() => die(`gave up after ${opt.timeout}s`), opt.timeout * 1000).unref()
+  let r
+  if (opt.keep) {
+    const a = await viaDaemon(o).catch(e => die(e.message))
+    if (!a.ok) die(a.error)
+    r = a
+    for (const e of r.errors) console.error('page error: ' + e)
+    console.log(`${a.line.replace(/ in [0-9.]+s/, ` in ${((Date.now() - t0) / 1000).toFixed(1)}s`)}`)
+  } else {
+    const [W, H] = o.size.split('x').map(Number)
+    const b = await browser().catch(e => die(e.message))
+    const tab = await openTab(b, W, H)
+    await navigate(b, tab, url)
+    r = await take(b, tab, o)
+    await b.send('Target.closeTarget', { targetId: tab.targetId })
+    if (b.started) { try { await b.send('Browser.close') } catch {} }
+    b.ws.close()
+    for (const e of r.errors) console.error('page error: ' + e)
+    console.log(line(o, r, Date.now() - t0))
+  }
+  process.exit(r.code || 0)
+}
