@@ -32,13 +32,19 @@ You don't need to write the file by hand. The Flow watcher (or the lead) runs `r
 
 ## Logos
 
-Each agent has a logo in the org chart: in the column headers of the Timeline (the name shows when you hover), on the cards and in the popups. The lead and the eight roles have their own (in `icons/`), drawn in the agent's colour. Any other agent type (built-in ones like `general-purpose` or `Explore`, or another plugin's agents) can get one in `icons.json`, in the same two folders as `resources.json` (`<project>/.claude/team-kit/` and `~/.claude/team-kit/`; the project's entry wins). It maps the agent type, with or without its plugin prefix, to an emoji or to an `.svg` or `.png` file in that same folder (at most 64 KB):
+Each agent has a logo in the org chart: in the column headers of the Timeline (the name shows when you hover), on the cards and in the popups, drawn in the agent's colour. The lead and the eight roles have their own [Font Awesome](https://fontawesome.com) icons: flag (lead), hammer (builder), bug (breaker), eye (critic), code-branch (challenger), graduation-cap (teacher), book (reference), bolt (speed), filter (flow watcher).
+
+Any other agent type (built-in ones like `general-purpose` or `Explore`, or another plugin's agents) can get one in `icons.json`, in the same two folders as `resources.json` (`<project>/.claude/team-kit/` and `~/.claude/team-kit/`; the project's entry wins). It maps the agent type, with or without its plugin prefix, to:
+
+- a Font Awesome Free icon name: `"hammer"`, `"fa-hammer"`, `"fa-solid fa-hammer"`, `"fa-regular fa-eye"` or `"fa-brands fa-github"`. Find one at [fontawesome.com/search?ic=free](https://fontawesome.com/search?ic=free); without a style it takes solid, or the only style the icon has;
+- one emoji or character, like `"🧭"`;
+- or an `.svg` or `.png` file in that same folder (at most 64 KB).
 
 ```json
-{"general-purpose": "🧭", "Explore": "explore.svg", "other-plugin:reviewer": "reviewer.png"}
+{"general-purpose": "compass", "Explore": "fa-regular fa-eye", "other-plugin:reviewer": "🧭", "my-agent": "my-agent.png"}
 ```
 
-Assigning one is optional: an agent without one keeps its first letter. An image is served only from that folder (no `..`, no links out of it) and as an image that cannot run scripts. Problems with the file are listed at `/api/icons`.
+Assigning one is optional: an agent without one keeps its first letter. An unknown name or a style the icon does not have is listed at `/api/icons` (and the letter shows). An image is served only from that folder (no `..`, no links out of it) and as an image that cannot run scripts. Font Awesome comes with the plugin (`vendor/fontawesome/`, made from the official npm package by `tools/fa_vendor.py`), so the page asks no outside server; each of its three fonts loads only when a logo of that style is shown.
 
 ## First time
 
@@ -88,3 +94,7 @@ claude plugin install team-kit --marketplace tetrixdev/team-kit
 ```
 
 In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `tetrixdev/team-kit`, then Add plugin.
+
+## Credits
+
+Logos: [Font Awesome Free](https://fontawesome.com) 7.3.1 by Fonticons, Inc.: icons CC BY 4.0, fonts SIL OFL 1.1, code MIT (`vendor/fontawesome/LICENSE.txt`).

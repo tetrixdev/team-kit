@@ -4,6 +4,7 @@
 |---|---|---|
 | `tools/check.sh [plugin-dir] [--page]` | orgchart.py compiles, the page's script parses, `claude plugin validate`, and orgchart.py serving a frozen copy of a real session (every endpoint; helper and row counts match the log files). `--page` adds screenshots of chart and timeline and fails if the page throws or does not draw one card/row per agent. Exit 0 = pass. | 2 s, 7 s with `--page` |
 | `node tools/shot.mjs <url> <out.png> [--wait CSS] [--eval JS] [--expect JS] [--full] [--keep]` | Screenshot of any page with headless Chrome/Chromium/Edge (also Windows Edge from WSL), taken once the page has loaded its data. | 1.5-2.5 s (under 1 s with `--keep`) |
+| `python3 tools/fa_vendor.py <package-dir>` | Refresh `vendor/fontawesome/` (three fonts, licence, the icon name list) from an unpacked official `@fortawesome/fontawesome-free` npm package (`npm pack`, check its integrity, `tar -xzf`). | under 1 s |
 | `tools/tui.sh start/send/wait/stop <name> ...` | Drive an interactive `claude` in tmux; `wait` returns as soon as claude is idle instead of a fixed `sleep 40`. | the answer's own time |
 
 Fixture for check.sh: `$TK_FIXTURE`, or made once at `${TMPDIR:-/tmp}/team-kit-fixture` from your local session with the most helpers. It never leaves your machine; delete it to refresh.

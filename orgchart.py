@@ -1213,15 +1213,49 @@ def icon_file(sid, scope, value):
     return f
 
 
-def icons_view(sid):
-    """The logo of each agent type: the plugin's own roles (single-colour SVG drawn in the role's
-    colour), then what icons.json assigns (an emoji, or an image served by /api/icon)."""
-    out = {}
-    for f in sorted((HERE / "icons").glob("*.svg")):
+FA_DIR = HERE / "vendor" / "fontawesome"
+FA_FONTS = {"s": "fa-solid-900.woff2", "r": "fa-regular-400.woff2", "b": "fa-brands-400.woff2"}
+FA_STYLE = {"fa-solid": "s", "fas": "s", "solid": "s", "fa-regular": "r", "far": "r", "regular": "r",
+            "fa-brands": "b", "fab": "b", "brands": "b"}
+ROLE_ICONS = {"lead": "flag", "builder": "hammer", "breaker": "bug", "critic": "eye", "challenger": "code-branch",
+              "teacher": "graduation-cap", "reference": "book", "speed": "bolt", "flow-watcher": "filter"}
+FA = {}
+
+
+def fa_icons():
+    """Every Font Awesome Free icon name: [codepoint, styles], read once (vendor/fontawesome/icons.json)."""
+    if "icons" not in FA:
         try:
-            out["lead" if f.stem == "lead" else "team-kit:" + f.stem] = {"svg": f.read_text(encoding="utf-8")[:ICON_MAX]}
-        except OSError:
-            pass
+            d = json.loads((FA_DIR / "icons.json").read_text())
+            FA.update(icons=d.get("icons") or {}, version=d.get("version") or "")
+        except (OSError, ValueError):
+            FA.update(icons={}, version="")
+    return FA["icons"]
+
+
+def fa_lookup(v):
+    """A Font Awesome icon from "hammer", "fa-hammer", "fa-solid fa-hammer", "far fa-eye" or
+    "fa-brands fa-github": ({"fa": codepoint, "style": s|r|b}, None), or (None, why not)."""
+    parts = v.strip().lower().split()
+    styles = [FA_STYLE[p] for p in parts if p in FA_STYLE]
+    names = [p for p in parts if p not in FA_STYLE]
+    if len(names) != 1 or len(styles) > 1 or not re.fullmatch(r"(fa-)?[a-z0-9-]+", names[0]):
+        return None, "not a Font Awesome icon name"
+    name = names[0][3:] if names[0].startswith("fa-") and names[0][3:] in fa_icons() else names[0]
+    ic = fa_icons().get(name)
+    if not ic:
+        return None, f"no Font Awesome Free icon named {name!r} (see https://fontawesome.com/search?ic=free)"
+    style = styles[0] if styles else ic[1][0]
+    if style not in ic[1]:
+        return None, f"{name!r} has no free {dict(s='solid', r='regular', b='brands')[style]} style (it has: {', '.join(dict(s='solid', r='regular', b='brands')[c] for c in ic[1])})"
+    return {"fa": ic[0], "style": style}, None
+
+
+def icons_view(sid):
+    """The logo of each agent type: the plugin's own roles (a Font Awesome icon each), then what
+    icons.json assigns: a Font Awesome name, one emoji or character, or an image served by /api/icon."""
+    out = {("lead" if r == "lead" else "team-kit:" + r): fa_lookup(n)[0] for r, n in ROLE_ICONS.items()}
+    out = {k: v for k, v in out.items() if v}
     ent, errors = icon_entries(sid)
     for k, (scope, v) in ent.items():
         if Path(v).suffix.lower() in ICON_TYPES:
@@ -1230,11 +1264,16 @@ def icons_view(sid):
                 out[k] = {"src": f"/api/icon?{urlencode({'id': sid, 'type': k, 'v': int(f.stat().st_mtime)})}"}
             else:
                 errors.append(f"{ICON_FILE} ({scope}): {k}: {v!r} is not an .svg or .png file of at most {ICON_MAX // 1024} KB inside {res_dirs(session_cwd(sid))[scope]}")
-        elif one_grapheme(v):
+            continue
+        if one_grapheme(v):  # "a" or "7" is that character, not the Font Awesome icon of it
             out[k] = {"emoji": v}
+            continue
+        ic, why = fa_lookup(v)
+        if ic:
+            out[k] = ic
         else:
-            errors.append(f"{ICON_FILE} ({scope}): {k}: give one emoji or character, or a .svg/.png file name")
-    return {"icons": out, "errors": errors}
+            errors.append(f"{ICON_FILE} ({scope}): {k}: {v!r}: {why}; give a Font Awesome name, one emoji or character, or a .svg/.png file name")
+    return {"icons": out, "errors": errors, "fa": FA.get("version", "")}
 
 
 def res_sources(cwd):
@@ -1776,6 +1815,13 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send(tweaks_view(q.get("id") or DEFAULT))
+        elif u.path.startswith("/vendor/fontawesome/") and u.path.rsplit("/", 1)[-1] in FA_FONTS.values():
+            body = (FA_DIR / "webfonts" / u.path.rsplit("/", 1)[-1]).read_bytes()  # one of three fixed names
+            self.send_response(200)
+            self.send_header("Content-Type", "font/woff2")
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")  # the URL carries the version
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/vendor/modern-screenshot.js":
             self.send((HERE / "vendor" / "modern-screenshot.js").read_bytes(), "text/javascript")
         elif u.path == "/api/whoami":  # the plugin looks for a server of its session before starting one

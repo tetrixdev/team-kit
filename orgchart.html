@@ -146,7 +146,7 @@
   .lh.done .tile { opacity: .5; }
   .lh.working .tile { outline: 2px solid color-mix(in srgb, var(--work) 60%, transparent); outline-offset: 2px; }  /* room for it all round: never cut */
   .tile.sm { width: 16px; height: 16px; font-size: 9px; border-radius: 4px; }
-  .tile svg { width: 72%; height: 72%; display: block; }
+  .tile .fa { font-style: normal; font-size: 1.15em; line-height: 1; -webkit-font-smoothing: antialiased; }
   .tile img { width: 80%; height: 80%; object-fit: contain; display: block; }
   .tile .em { font-size: 1.35em; line-height: 1; font-weight: 400; }
   .sh { gap: 4px; padding: 2px 4px; }
@@ -334,11 +334,21 @@ const short = t => t.includes(":") ? t.split(":").pop() : t;
 // Logos: the plugin's roles have their own, icons.json can assign one to any agent type (an emoji
 // or an image); the rest keep a letter. Drawn in the agent's colour on a tinted tile.
 let ICONS = {};
-async function loadIcons() { try { ICONS = (await (await fetch(`/api/icons?id=${encodeURIComponent(sid)}`)).json()).icons || {}; } catch {} }
+// Font Awesome Free, from the plugin's own copy: a browser loads each font only when a logo of
+// that style is shown, and caches it for good (the URL carries the version).
+const FA_FACE = { s: ["tk-fa-s", "fa-solid-900", 900], r: ["tk-fa-r", "fa-regular-400", 400], b: ["tk-fa-b", "fa-brands-400", 400] };
+async function loadIcons() {
+  try {
+    const d = await (await fetch(`/api/icons?id=${encodeURIComponent(sid)}`)).json(); ICONS = d.icons || {};
+    if (!$("#fafaces") && d.fa) document.head.insertAdjacentHTML("beforeend", `<style id="fafaces">${Object.values(FA_FACE).map(([fam, file, w]) =>
+      `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};font-display:block;src:url(/vendor/fontawesome/${file}.woff2?v=${encodeURIComponent(d.fa)}) format("woff2")}`).join("")}</style>`);
+  } catch {}
+}
 function badge(type, letter, cls = "") {
   const ink = inkOf(type), ic = ICONS[type] || ICONS[short(String(type))];
   const one = t => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter().segment(t)].length === 1 : [...t].length <= 2;
-  const inner = ic?.svg || (ic?.emoji && one(ic.emoji) ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));
+  const fa = ic?.fa && FA_FACE[ic.style] && /^[0-9a-f]{2,5}$/.test(ic.fa);
+  const inner = fa ? `<i class="fa" style="font-family:${FA_FACE[ic.style][0]};font-weight:${FA_FACE[ic.style][2]}">&#x${ic.fa};</i>` : (ic?.emoji && one(ic.emoji) ? `<span class="em">${esc(ic.emoji)}</span>` : ic?.src ? `<img src="${esc(ic.src)}" alt="">` : esc(letter));
   return `<span class="tile ${cls}" style="background:color-mix(in srgb, ${ink} 22%, transparent);color:${ink}">${inner}</span>`;
 }
 
