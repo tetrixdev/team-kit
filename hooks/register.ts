@@ -335,6 +335,12 @@ async function resourcesCli($: Engine, mode: string, input?: unknown, timeoutMs 
   }
 }
 
+type NetAnswer = {
+  ok?: boolean; error?: string | null
+  net?: { down_mbps: number | null; up_mbps: number | null; source: string | null } | null
+  run?: { result?: { used_mb?: number; note?: string | null } | null } | null
+}
+
 type PageCall = { url?: string; file?: string; html?: string; title?: string; action?: string; width?: number }
 type PageAnswer = {
   ok?: boolean; error?: string; link?: string; file?: string | null; by?: string; tabs?: string[]; openedTab?: boolean; overtaken?: boolean
@@ -601,7 +607,51 @@ export const register: Register = (on) => {
       },
       isDeferred: false,
     })
+    await $.tool.register({
+      name: 'measure_network',
+      title: 'Measure the internet speed',
+      description:
+        "Measures this computer's internet speed (download, then upload; about 10 s) and saves it as the maximum the " +
+        "org chart's network strip compares with. Call it only when the person asked for a speed test or said yes to one " +
+        "in this conversation, never on your own idea: it uses up to 500 MB of data (about 125 MB at 100 Mbit/s; their " +
+        "connection may be metered) and contacts an outside service, Cloudflare's speed test (speed.cloudflare.com). " +
+        'When the person tells you their speed instead, give down_mbps and/or up_mbps: they are saved and nothing is ' +
+        'measured. The person can do both in Settings, under Network.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          down_mbps: { type: 'number', description: 'Download in Mbit/s, as the person gave it: saved, no test' },
+          up_mbps: { type: 'number', description: 'Upload in Mbit/s, as the person gave it: saved, no test' },
+        },
+      },
+      isDeferred: true,
+    })
     return next(e)
+  })
+
+  // No tool.check that allows it: a test uses data and calls an outside service, so the person's own
+  // permission settings decide.
+  on('tool.run', { tool: 'mcp__team-kit__measure_network' }, async ($, e) => {
+    const { down_mbps, up_mbps } = e as unknown as { down_mbps?: number; up_mbps?: number }
+    const byHand = down_mbps !== undefined || up_mbps !== undefined
+    const chart = await ensureChart($)
+    if (!chart) return { deny: 'The org chart could not start (is python3 installed?).' }
+    const origin = new URL(chart).origin
+    const w = await whoami($, origin)
+    if (!w?.token) return { deny: 'The org chart did not answer.' }
+    const res = await $.http.fetch(`${origin}/api/net`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token },
+      body: JSON.stringify(byHand ? { action: 'set', down_mbps, up_mbps, keep: true } : { action: 'test', wait: true }),
+      timeoutMs: 50000,
+    })
+    let a: NetAnswer = {}
+    try { a = JSON.parse(res.text) } catch { /* left empty */ }
+    const n = a.net
+    const now = n?.source ? `${n.down_mbps ?? 'unknown'} Mbit/s download, ${n.up_mbps ?? 'unknown'} Mbit/s upload` : 'nothing'
+    if (!a.ok) return { deny: `measure_network: ${a.error ?? `the org chart answered ${res.status}`}. Saved is still: ${now}.` }
+    const r = a.run?.result
+    return { result: byHand ? `Saved: ${now}. The network strip compares with it now.` : `Measured and saved: ${now} (used ${r?.used_mb ?? '?'} MB).${r?.note ? ` Note: ${r.note}.` : ''} The network strip compares with it now.` }
   })
 
   on('tool.run', { tool: 'mcp__team-kit__resources_scan' }, async ($) => {

@@ -54,6 +54,18 @@ More sources are one list, kept per starting folder: `<project>/.claude/team-kit
 
 You don't need to write the file by hand. The Flow watcher (or the lead) runs `resources_scan`. It finds machines through Tailscale, `~/.ssh/config`, `ssh user@host` in your shell history and the local network, and tests each with a password-free ssh login. Then it asks you which ones to add, and adds them with `resources_edit`. A session in your home folder has no project file; there it asks you before writing the personal one. Claude usage is kept for 5 minutes in `~/.cache/team-kit/usage/`, so a new page server does not run `/usage` again. The data is also at `/api/resources` on the page server.
 
+## Network speed
+
+The network strip shows traffic as a share of a maximum. The network card's own speed is often far above the internet connection's, so a full download would look like a tenth. **Settings, Network** holds the real maximum: press **Measure now**, or type the numbers in. You can also ask Claude to measure it, or tell it your speed (the `measure_network` tool).
+
+- **It never runs by itself**: only when you press the button, or when you ask Claude or say yes to it. One test at a time on a computer, with a minute between two. A running test can be stopped.
+- **The service** is [Cloudflare's speed test](https://speed.cloudflare.com), at the addresses its [open-source client](https://github.com/cloudflare/speedtest) uses; Cloudflare [invites others to use it](https://blog.cloudflare.com/how-does-cloudflares-speed-test-really-work/). Cloudflare sees your internet address, as any site does, and falls under [its terms](https://www.cloudflare.com/website-terms/). A request holds a number of bytes and the name `speed-test/1.0`: no cookies, and nothing about your computer, project or session. The result is not sent to anyone.
+- **Data**: about 125 MB at 100 Mbit/s, never more than about 500 MB. Mind it on a metered connection.
+- **How**: download, then upload, up to 5 seconds each over six connections. The start-up is left out (1.5 s, or less when the data limit ends it sooner) and the average of the rest is the result. Above about 2.4 Gbit/s the data limit ends a direction within a second; the result then says that the real maximum may be higher. A busy connection measures lower: pause big downloads first.
+- **When it fails** (offline, refused, too slow) it says why, and the old numbers stay.
+
+The numbers are kept per computer in `~/.claude/team-kit/net.json`: `{"down_mbps": 92.7, "up_mbps": 93.3, "source": "test", "at": 1797885557, "tests": [[from, to]]}` (`source` is `person` for typed numbers; `tests` are the times of the last 20 tests).
+
 ## Logos
 
 Each agent has a logo in the org chart: in the column headers of the timeline (the name shows when you hover) and in the popups, drawn in the agent's colour. The lead and the eight roles have their own [Font Awesome](https://fontawesome.com) icons: flag (lead), hammer (builder), bug (breaker), eye (critic), code-branch (challenger), graduation-cap (teacher), book (reference), bolt (speed), filter (flow watcher).
@@ -78,7 +90,7 @@ Assigning one is optional: an agent without one keeps its first letter. An unkno
 
 ## Settings
 
-Press the gear (**Settings**) at the top right of the org chart page (`/team-chart`), or ask Claude to open the settings. The panel shows your current choices, for all your projects or only this project: how much the lead asks, how long updates are, whether helpers commit and push, language, and opening the org chart. Each choice that differs from the default is one line in that folder's `lead.md` (see "Tweaking the prompts"); changing a choice changes only its own line and leaves everything else in the file as it is. It shows what changes and writes nothing until you press Save. Below the choices it explains the lead and the eight roles, each with a link to its full instructions.
+Press the gear (**Settings**) at the top right of the org chart page (`/team-chart`), or ask Claude to open the settings. The panel shows your current choices, for all your projects or only this project: how much the lead asks, how long updates are, whether helpers commit and push, language, and opening the org chart. The Network part has your connection's maximum (see "Network speed"). Each choice that differs from the default is one line in that folder's `lead.md` (see "Tweaking the prompts"); changing a choice changes only its own line and leaves everything else in the file as it is. It shows what changes and writes nothing until you press Save. Below the choices it explains the lead and the eight roles, each with a link to its full instructions.
 
 In the page, each role's instructions (click a role, or "Lead instructions") also have a **Your additions** editor: the personal and the project file for that role, with Save, Delete and an optional `mode: replace`.
 

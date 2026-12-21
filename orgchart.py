@@ -1216,6 +1216,7 @@ def stopping(restart=False):
             remote_off()
         except Exception:
             pass
+    net_stop()
     kill_children()
     try:
         hist_save(force=True)
@@ -1770,6 +1771,203 @@ def icons_view(sid):
         else:
             errors.append(f"{ICON_FILE} ({scope}): {k}: {v!r}: {why}; give a Font Awesome name, one emoji or character, or a .svg/.png file name")
     return {"icons": out, "errors": errors, "fa": FA.get("version", "")}
+
+
+# ---- Network speed: the maximum the network strip is measured against (README, "Network speed") ----
+# The network card's own speed is often far above the internet connection's, so the real maximum is
+# measured (speedtest.py) or typed in. Kept per computer in ~/.claude/team-kit/net.json:
+# {"down_mbps", "up_mbps", "source": "test"|"person", "at", "tests": [[from, to], ...]}; Mbit/s =
+# 10^6 bits a second, null = not known, "tests" = when tests ran (also failed ones), so the strip can
+# name its own peaks. A test starts only on a request with the write token: it uses data and calls an
+# outside service. One at a time on this computer (a lock file), with a pause after each.
+NET_FILE = HOME / ".claude" / "team-kit" / "net.json"
+NET_LOCK_FILE = HOME / ".cache" / "team-kit" / "net-test.lock"
+NET_SERVICE = {"name": "Cloudflare's speed test", "host": "speed.cloudflare.com"}
+NET_CAP_MB = 500  # the most data one test uses, both directions together
+NET_PAUSE = 60  # seconds from the end of one test to the next
+NET_LONGEST = 40  # seconds; a test takes about 10, more only when connecting is slow
+NET = {"lock": threading.RLock(), "proc": None, "run": None, "stop": False}  # run: the test now, or the last one of this server
+NET_READ = {"stamp": None, "net": None}
+
+
+def net_number(v):
+    return round(float(v), 2) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 1_000_000 else None
+
+
+def read_net():
+    """net.json with checked values, or None without a usable file. Every value can be None: after a
+    first test that failed there is only "tests"."""
+    try:
+        st = NET_FILE.stat()
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        if NET_READ["stamp"] == stamp:
+            return NET_READ["net"]
+        d = json.loads(NET_FILE.read_text("utf-8"))
+        if not isinstance(d, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return None
+    down, up = net_number(d.get("down_mbps")), net_number(d.get("up_mbps"))
+    is_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    net = {"down_mbps": down, "up_mbps": up,
+           "source": d.get("source") if d.get("source") in ("test", "person") and (down or up) else None,
+           "at": d["at"] if is_num(d.get("at")) and (down or up) else None,
+           "tests": [t for t in (d.get("tests") if isinstance(d.get("tests"), list) else [])
+                     if isinstance(t, list) and len(t) == 2 and all(map(is_num, t)) and t[0] <= t[1]][-20:]}
+    NET_READ.update(net=net, stamp=stamp)
+    return net
+
+
+def net_save(test=None, **values):
+    """Changes net.json; what is not given stays as it was. Open pages hear of it with the resources."""
+    old = read_net() or {"down_mbps": None, "up_mbps": None, "source": None, "at": None, "tests": []}
+    write_json(NET_FILE, {**old, **values, "tests": (old["tests"] + ([test] if test else []))[-20:]})
+    with RES["lock"]:
+        RES["seq"] += 1
+
+
+def net_view():
+    net, run = read_net(), NET["run"]
+    last = net["tests"][-1][1] if net and net["tests"] else 0
+    return {"net": net, "run": run, "service": NET_SERVICE, "capMb": NET_CAP_MB, "file": str(NET_FILE),
+            "wait": max(0, min(NET_PAUSE, round(last + NET_PAUSE - time.time())))}
+
+
+def net_locked():
+    """The lock that keeps other page servers of this computer from testing at the same time (it goes
+    with the process that holds it), or None when one of them is testing."""
+    NET_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(NET_LOCK_FILE, "w")
+    try:
+        import fcntl
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:  # Windows: one test per page server
+        pass
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def net_test():
+    """Starts a test in the background; an error text when it can't."""
+    with NET["lock"]:
+        if NET["run"] and NET["run"]["running"]:
+            return "a test is already running"
+        lock = net_locked()
+        if not lock:
+            return "a test is already running, started from another org chart page on this computer"
+        wait = net_view()["wait"]
+        if wait:
+            lock.close()
+            return f"the last test has just ended; the next one can start in {wait} s"
+        try:
+            proc = subprocess.Popen([sys.executable, "-I", str(HERE / "speedtest.py"), "--cap-mb", str(NET_CAP_MB)], env=child_env(),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        except OSError as err:
+            lock.close()
+            return f"the test could not start: {err.strerror}"
+        run = {"running": True, "phase": "down", "done": 0, "mbps": None, "started": time.time(), "ended": None, "ok": None, "error": None, "result": None}
+        NET.update(proc=proc, run=run, stop=False)
+        with CHILDREN_LOCK:
+            CHILDREN.add(proc.pid)
+        threading.Thread(target=net_follow, args=(proc, run, lock), daemon=True).start()
+    return None
+
+
+def net_follow(proc, run, lock):
+    """Reads the test's progress to its end and saves the result; without one the old values stay."""
+    end, late = None, threading.Timer(NET_LONGEST, kill_group, (proc.pid,))
+    late.daemon = True
+    late.start()
+    try:
+        for line in proc.stdout:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if "ok" in d:
+                end = d
+            else:
+                run.update(phase=d.get("phase"), done=d.get("done"), mbps=d.get("mbps"))
+        proc.wait()
+    finally:
+        late.cancel()
+        with CHILDREN_LOCK:
+            CHILDREN.discard(proc.pid)
+        net_ended(run, end)
+        lock.close()
+
+
+def net_ended(run, end):
+    with NET["lock"]:
+        if not run["running"]:
+            return
+        now = time.time()
+        if NET["stop"]:
+            end = {"ok": False, "error": "stopped"}
+        elif not end:
+            end = {"ok": False, "error": "too slow to finish" if now - run["started"] >= NET_LONGEST - 1 else "the test ended without a result"}
+        down, up = net_number(end.get("down_mbps")), net_number(end.get("up_mbps"))
+        ok = bool(end["ok"] and down and up)
+        test = [round(run["started"], 1), round(now, 1)]
+        error = None if ok else str(end.get("error") or "no result")
+        try:
+            net_save(test, **({"down_mbps": down, "up_mbps": up, "source": "test", "at": round(now)} if ok else {}))
+        except OSError as err:
+            ok, error = False, f"could not save the result in {NET_FILE}: {err.strerror}"
+        run.update(running=False, ended=now, ok=ok, error=error,
+                   result={"down_mbps": down, "up_mbps": up, "used_mb": end.get("used_mb"), "note": end.get("note")} if ok else None)
+
+
+def net_stop():
+    """Ends a running test (Stop, or the server goes); its seconds are still written down."""
+    with NET["lock"]:
+        run, proc = NET["run"], NET["proc"]
+        if not run or not run["running"]:
+            return
+        NET["stop"] = True
+        kill_group(proc.pid)
+        net_ended(run, None)
+
+
+def net_act(body):
+    """POST /api/net: test, stop, or set (numbers by hand; null or "" = not known; with "keep" a
+    number that is not given stays: the measure_network tool)."""
+    action = body.get("action")
+    if action == "test":
+        err = net_test()
+        if err:
+            return {"ok": False, "error": err, **net_view()}
+        if body.get("wait"):  # the measure_network tool: the answer is the result
+            until = time.time() + NET_LONGEST + 5
+            while NET["run"]["running"] and time.time() < until:
+                time.sleep(0.1)
+            return {**net_view(), "ok": bool(NET["run"]["ok"]), "error": NET["run"]["error"]}
+        return {"ok": True, **net_view()}
+    if action == "stop":
+        net_stop()
+        return {"ok": True, **net_view()}
+    if action != "set":
+        return {"ok": False, "error": "unknown action: use test, stop or set"}
+    vals = {}
+    for k, name in (("down_mbps", "download"), ("up_mbps", "upload")):
+        v = body.get(k)
+        if body.get("keep") and k not in body:
+            vals[k] = (read_net() or {}).get(k)
+            continue
+        vals[k] = None if v in (None, "") else net_number(v)
+        if v not in (None, "") and vals[k] is None:
+            return {"ok": False, "error": f"{name} must be a number of Mbit/s above 0"}
+    with NET["lock"]:
+        if NET["run"] and NET["run"]["running"]:
+            return {"ok": False, "error": "a test is running; wait for its result or stop it first"}
+        some = any(vals.values())
+        try:
+            net_save(**vals, source="person" if some else None, at=round(time.time()) if some else None)
+        except OSError as err:
+            return {"ok": False, "error": f"could not write {NET_FILE}: {err.strerror}"}
+    return {"ok": True, **net_view()}
 
 
 def res_sources(cwd):
@@ -3743,6 +3941,8 @@ class H(BaseHTTPRequestHandler):
             RES["wanted"] = time.time(); res_start()
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
             self.send(resources_view(q.get("hist") == "1", num("after"), num("before")))
+        elif u.path == "/api/net":
+            self.send(net_view())
         elif u.path == "/api/usage":
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
             self.send(usage_view(q.get("id") or DEFAULT, q.get("hist") == "1", num("after"), num("before"), num("step")))
@@ -3919,6 +4119,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send({"ok": False, "error": "bad request"})
             answer = tweak_write(body.get("session") or DEFAULT, body)
             return self.send(answer, status=409 if answer.get("conflict") else 200)
+        if u.path == "/api/net":  # the network maximum: Settings, and the measure_network tool
+            if not self.token_ok():
+                return self.send_error(403)
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send({"ok": False, "error": "bad request"})
+            return self.send(net_act(body))
         if u.path == "/api/remote":  # the plugin's /team-chart remote [off]
             if not self.token_ok():
                 return self.send_error(403)

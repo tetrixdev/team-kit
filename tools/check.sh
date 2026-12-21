@@ -11,6 +11,7 @@
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
 #    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
+#    and tools/test-net.py: the speed test, against a local stand-in for the service
 #  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
 # Fixture: $TK_FIXTURE (a folder shaped like ~/.claude/projects) or, made once, a copy of
@@ -142,6 +143,7 @@ PY
   grep -i 'traceback\|error' "$W/srv.log" | head -5 | sed 's/^/        server: /'
   grep -qi traceback "$W/srv.log" && bad "server printed a traceback"
   if wait $PANE; then ok "side window: $(cat "$W/pane.out")"; else bad "side window (tools/test-pane.py):"; sed 's/^/        /' "$W/pane.out" | head -15; fi
+  if wait $NET; then ok "speed test: $(cat "$W/net.out")"; else bad "speed test (tools/test-net.py):"; sed 's/^/        /' "$W/net.out" | tail -15; fi
   # 5
   if [ $PAGE = 1 ]; then
     NH=$(ls "$(dirname "$SJ")/$SID/subagents/"agent-*.meta.json | wc -l); WANT=$((NH + 1))

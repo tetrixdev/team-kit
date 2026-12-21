@@ -121,6 +121,7 @@ async function openSetup() {
   document.body.classList.add("setup-open"); $("#setup").classList.add("open");
   Object.assign(setupState, { picks: {}, status: "", loadError: "" }); tweaks = null;
   drawSetupForm(); drawSetupPreview();
+  netOpen();
   try { await loadTweaks(); } catch (e) { tweaks = null; setupState.loadError = String(e.message || e); }
   // The project's own answers win in this session, so they are the current ones when there are any.
   setupState.scope = QUESTIONS.some(Q => savedLine(Q, setupFile("project")?.text)) ? "project" : "personal";

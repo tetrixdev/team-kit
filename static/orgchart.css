@@ -280,6 +280,14 @@
   .sheet .opt { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 2px 0; }
   .sheet .opt input[type=text] { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); color: var(--ink); width: min(420px, 60vw); }
   .sheet .def { font-size: 11px; color: var(--muted); }
+  #netnow { font-size: 14px; } #netnow b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  #netrun, #nethandst { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  #netbar { height: 6px; border-radius: 3px; margin-top: 10px; background: var(--line); overflow: hidden; }
+  #netbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s linear; }
+  #netcost { margin: 8px 0 14px; font-size: 12px; } #netcost a { color: var(--accent); }
+  #nethand { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  #nethand b { font-weight: 600; }
+  #nethand input { font: inherit; width: 76px; margin-left: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); color: var(--ink); }
   .preview { white-space: pre-wrap; font: 12.5px/1.5 var(--mono); background: color-mix(in srgb, var(--line) 30%, transparent); border-radius: 8px; padding: 10px 12px; margin: 6px 0; min-height: 40px; max-height: 320px; overflow: auto; }
   .path { font: 12px var(--mono); color: var(--muted); word-break: break-all; }
   .warnbox, .okbox, .errbox { font-size: 12.5px; border-left: 3px solid var(--idle); padding: 6px 10px; margin: 6px 0; border-radius: 0 var(--r-s) var(--r-s) 0; background: color-mix(in srgb, var(--idle) 8%, transparent); }

@@ -56,6 +56,18 @@
     <div id="setuppreview"></div>
     <div class="row"><button class="btn primary" type="button" id="setupsave">Save</button><span id="setupstatus" role="status" style="font-size:12.5px"></span></div>
   </section>
+  <section id="netset">
+    <h3>Network</h3>
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">The network strip in the timeline shows traffic as a share of your internet connection's maximum. The network card's own speed is often far higher, so measure the real maximum here, or type it in. It is kept for this computer.</div>
+    <div id="netnow"></div>
+    <div class="row"><button class="btn primary" type="button" id="netgo">Measure now</button><button class="btn" type="button" id="netstop" hidden>Stop</button><span id="netrun" role="status"></span></div>
+    <div id="netbar" role="progressbar" aria-label="Speed test" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+    <div id="netcost" class="def"></div>
+    <form id="nethand"><b>Or type it in</b>
+      <label>Download <input type="text" inputmode="decimal" id="netdown" autocomplete="off"></label>
+      <label>Upload <input type="text" inputmode="decimal" id="netup" autocomplete="off"></label> Mbit/s
+      <button class="btn" id="nethandsave">Save</button><span id="nethandst" role="status"></span></form>
+  </section>
   <section>
     <h3>The lead and its helpers</h3>
     <div style="font-size:13px">You talk to the lead; it starts helpers when a job needs them. Each helper has one role and runs beside it, and no one judges their own work. Click a name to read its full instructions and add your own.</div>
@@ -93,6 +105,7 @@
 <script src="/static/js/markdown.js"></script>
 <script src="/static/js/drawer.js"></script>
 <script src="/static/js/setup.js"></script>
+<script src="/static/js/net.js"></script>
 <script src="/static/js/timeline.js"></script>
 <script src="/static/js/overview.js"></script>
 <script src="/static/js/pane.js"></script>
