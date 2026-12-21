@@ -21,6 +21,8 @@ def need(ok, what):
 
 tmp = tempfile.TemporaryDirectory()
 T = Path(tmp.name)
+# Never the real nvidia-smi nor its guard's real state, also when run by hand (check.sh sets the same); nor a PowerShell on Windows
+os.environ.update(PATH=f"{Path(__file__).resolve().parent / 'fake'}:{os.environ['PATH']}", TK_GPU_DIR=str(T / "gpu"), TK_WINLOAD="0")
 (T / "home").mkdir(); (T / "site" / "sub").mkdir(parents=True); (T / "outside").mkdir()
 S = T / "site"
 (S / "index.html").write_text("<!doctype html><title>My &amp; page</title><script src=app.js></script>")
@@ -78,6 +80,10 @@ def listen():
                 events.append(json.loads(line[6:])["pane"])
     except (OSError, ValueError, http.client.HTTPException):
         pass
+
+
+def cpu():  # seconds of CPU the server has used, all its threads (Linux: the CPU clock of another process)
+    return time.clock_gettime((~srv.pid << 3) | 2)
 
 
 def until(cond, t=3):
@@ -176,24 +182,35 @@ try:
     need(req("POST", "/api/pane", {"id": sid})[1]["X-Frame-Options"] == "DENY", "a POST answer may be framed")
 
     # hostile HTML must not hold up the server (one regex did, for seconds)
+    # CPU time of the server, not clock time: other work on this computer is not the server's. A shared core
+    # makes CPU time up to 4 times longer too, so past .05 s it is held against 1 MB with nothing to scan, taken right after.
     big = 1 << 20
-    for what, src in {"comments": "<!--a-->" * (big // 8) + "<p>x", "few comments": "<!--a-->" * 22 + "<p>x", "open comments": "<!--" * (big // 4), "blanks": " " * big, "comment ends": "<!--" + "-->" * (big // 3),
+
+    def cost(src, what):  # the dearer of saving and serving it; None: no answer in 8 s
+        t = cpu()
+        try:
+            a = tool(html=src); t1 = cpu(); st, _, b = req("GET", a["pane"]["url"]); t2 = cpu()
+        except OSError:
+            return None
+        need(st == 200 and len(b) > len(src), f"1 MB of {what}: {st}")
+        return max(t1 - t, t2 - t1)
+
+    for what, src in {"plain text": "x" * big, "comments": "<!--a-->" * (big // 8) + "<p>x", "few comments": "<!--a-->" * 22 + "<p>x", "open comments": "<!--" * (big // 4), "blanks": " " * big, "comment ends": "<!--" + "-->" * (big // 3),
                       "titles": "<title>" * (big // 7), "open titles": "<title " * (big // 7), "title ends": "<title>" + "</titl" * (big // 6), "digits": "<title>&#" + "9" * big + "</title>",
                       "a title of blanks": "<title>" + " " * big + "</title>"}.items():
-        best = 9
-        for _ in range(3):  # the best of three: other work on this machine is not the server's
-            t = time.time()
-            try:
-                a = tool(html=src); t1 = time.time(); st, _, b = req("GET", a["pane"]["url"]); t2 = time.time()
-            except OSError:  # no answer in 8 s
+        best, limit = 9, .05
+        for _ in range(3):
+            if (c := cost(src, what)) is None:
                 break
-            need(st == 200 and len(b) > len(src), f"1 MB of {what}: {st}")
-            best = min(best, max(t1 - t, t2 - t1))
-            if best < .05 or t2 - t > 1:
+            best = min(best, c)
+            if best < .05 or c > 1:
                 break
-        need(best < .05, f"1 MB of {what} took the server {best:.3f} s")
-        if best >= 8:
-            break
+            limit = max(limit, min(.15, 3 * (cost("x" * big, "plain text") or 0)))
+            if best < limit:
+                break
+        need(best < limit, f"1 MB of {what} took the server {best:.3f} s of CPU time, limit {limit:.3f}" if best < 9 else f"1 MB of {what}: no answer in 8 s")
+        if best >= 8:  # it still hangs: nothing after this would answer
+            print("\n".join(fails)); sys.exit(1)
     for src, whole in {"<!doctype html>x": 1, " \n<!-- a > b --><!--> <HTML lang=en>x": 1, "<!-- c --><p>x": 0, "<!-- <html> x": 0, "<htmlx>": 0, "": 0}.items():
         if src:
             tool(html=src); need((req("GET", pane()["url"])[2] == src.encode()) == bool(whole), f"whole document or fragment: {src!r}")
