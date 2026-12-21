@@ -4,6 +4,7 @@ A lead and eight helper roles for Claude Code, as a plugin.
 
 - `lead.md`: the lead's instructions, added to the end of the main session's **system prompt** (a `prompt.compose` hook in `hooks/register.ts`). Not a CLAUDE.md.
 - `agents/`: builder, breaker, critic, challenger, teacher, reference, speed, flow-watcher (show as `team-kit:<role>`).
+- The lead keeps a Flow watcher running whenever helpers work: a round about every 15 minutes on slow steps, waiting and the machines.
 - `docs/way-of-working.md`: the why, the steps and the lessons.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
 - `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): the lead, a column per role with each running helper under it, and every conversation a click away. It keeps running across plugin reloads (`/reload-plugins`) and stops when the session ends, on `/team-chart stop`, or after 12 hours without activity in the session. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
