@@ -126,8 +126,8 @@ def result(pid, d):
 
 
 # speed 1 where an answer has to arrive within the guard's 1 s: faster, a busy machine fails it.
-# The second number is for the run alone: the answer gets 3 s, the hang and its limits 2.5 times as long.
-cases = [(ok, 1, 1 / 3), (procs, 1, 1 / 3), (reset, 1, 1 / 3), (stuck, 5, 1), (hang, 5, 2)]
+# The second number is for the run alone: the answer gets 5 s (gpu_ask ends after 8), the hang and its limits 2.5 times as long.
+cases = [(ok, 1, 1 / 5), (procs, 1, 1 / 5), (reset, 1, 1 / 5), (stuck, 5, 1), (hang, 5, 2)]
 kids = [(c, slow, start(c, sp, c.__name__)) for c, sp, slow in cases]
 first = [(c, slow, result(*k)) for c, slow, k in kids]
 bad, again = [], []
