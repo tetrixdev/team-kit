@@ -118,20 +118,29 @@ function parseTweak(label: string, raw: string): Tweak | undefined {
   return { label, text, replace, notes }
 }
 
-// The project tweak folder: the nearest `.claude/team-kit/` from the session's root upward,
-// stopping at the git root (a folder with `.git`) or before the home folder.
+// The project tweak folder. Inside a git project: the nearest `.claude/team-kit/` from the
+// session's root up to the git root (the nearest folder with `.git`). With no git root above:
+// only the session root's own `.claude/team-kit/`, no walking up (so a folder such as /tmp
+// never applies to every session below it). Never the home folder's (that is the personal one).
 async function projectTweakDir($: Engine, home: string | undefined): Promise<string | undefined> {
-  let dir: string
-  try { dir = (await $.session.root()).replace(/[\\/]+$/, '') } catch { return undefined }
+  let root: string
+  try { root = (await $.session.root()).replace(/[\\/]+$/, '') } catch { return undefined }
+  if (!root) return undefined
   const homeDir = home?.replace(/[\\/]+$/, '')
-  for (let i = 0; i < 64 && dir; i++) {
-    if (dir === homeDir) return undefined
-    const tk = `${dir}/.claude/team-kit`
-    if ((await $.fs.stat(tk).catch(() => undefined))?.kind === 'dir') return tk
-    if (await $.fs.exists(`${dir}/.git`).catch(() => false)) return undefined
+  const isDir = async (p: string) => (await $.fs.stat(p).catch(() => undefined))?.kind === 'dir'
+  const hasGit = async (d: string) => await $.fs.exists(`${d}/.git`).catch(() => false)
+  // The folders from the root up to the git root, if there is one.
+  const chain: string[] = []
+  let gitFound = false
+  for (let dir = root, i = 0; i < 64 && dir && dir !== homeDir; i++) {
+    chain.push(dir)
+    if (await hasGit(dir)) { gitFound = true; break }
     const up = dir.replace(/[\\/][^\\/]*$/, '')
-    if (up === dir) return undefined
+    if (up === dir) break
     dir = up
+  }
+  for (const dir of gitFound ? chain : chain.slice(0, 1)) {
+    if (await isDir(`${dir}/.claude/team-kit`)) return `${dir}/.claude/team-kit`
   }
   return undefined
 }
@@ -208,10 +217,10 @@ function toastNotes($: Engine, notes: string[]): void {
 }
 
 // A helper of this session as team_list and the ListAgents hook show it.
+// parent: the id of the helper that started it; absent = started by the lead.
 type Helper = {
   id: string; role: string; task: string; status: string
   parent?: string; name?: string; now?: string; started?: number
-  fromLog?: boolean // known only from its meta file: who started it is unknown
 }
 
 // The session's `subagents` folder (<config>/projects/<project>/<session>/subagents), or undefined.
@@ -229,8 +238,23 @@ async function subagentsDir($: Engine): Promise<string | undefined> {
   return undefined
 }
 
+type HelperMeta = { agentType?: string; description?: string; finished?: boolean; parentAgentId?: string; spawnDepth?: number }
+
+// When a helper started: the timestamp of the first line of its log (it never changes,
+// unlike the log's modification time); undefined when the log is missing or unreadable.
+async function logStart($: Engine, log: string): Promise<number | undefined> {
+  const head = await $.fs.read(log, { length: 256 * 1024 }).catch(() => undefined)
+  if (typeof head !== 'string') return undefined
+  const line = head.split('\n', 1)[0] ?? ''
+  const m = line.match(/"timestamp":"([^"]+)"/)
+  const t = m ? Date.parse(m[1]!) : NaN
+  return Number.isFinite(t) ? t : undefined
+}
+
 // Every helper of this session: the live ones from $.agent.list(), plus finished ones
 // the engine no longer lists, from their `agent-<id>.meta.json` beside the session log.
+// Who started each and when come from its meta file and log for every helper, so they stay
+// the same after it finishes. Oldest first.
 async function listHelpers($: Engine): Promise<Helper[]> {
   const helpers = new Map<string, Helper>()
   for (const a of await $.agent.list().catch(() => [])) {
@@ -246,24 +270,33 @@ async function listHelpers($: Engine): Promise<Helper[]> {
   if (dir) {
     for (const f of await $.fs.list(dir).catch(() => [])) {
       const m = f.name.match(/^agent-(.+)\.meta\.json$/)
-      if (!m || helpers.has(m[1]!)) continue
-      let meta: { agentType?: string; description?: string; finished?: boolean } = {}
+      if (!m) continue
+      const id = m[1]!
+      let meta: HelperMeta = {}
       try { meta = JSON.parse(String(await $.fs.read(`${dir}/${f.name}`))) } catch { continue }
-      const st = await $.fs.stat(`${dir}/agent-${m[1]}.jsonl`).catch(() => undefined)
-      helpers.set(m[1]!, {
-        id: m[1]!, role: (meta.agentType ?? '?').replace(/^team-kit:/, ''), task: meta.description ?? '',
+      const started = await logStart($, `${dir}/agent-${id}.jsonl`)
+      const parent = typeof meta.parentAgentId === 'string' && meta.parentAgentId ? meta.parentAgentId : undefined
+      const live = helpers.get(id)
+      if (live) {
+        live.parent ??= parent
+        if (started !== undefined) live.started = started
+        continue
+      }
+      helpers.set(id, {
+        id, role: (meta.agentType ?? '?').replace(/^team-kit:/, ''), task: meta.description ?? '',
         status: meta.finished ? 'finished' : 'not running here (stopped or in another process)',
-        started: st ? Number((st as { mtimeMs?: number }).mtimeMs ?? 0) || undefined : undefined,
-        fromLog: true,
+        parent, started,
       })
     }
   }
-  return [...helpers.values()].sort((a, b) => (a.started ?? 0) - (b.started ?? 0))
+  // Same start time (or none): by id, so the order never changes between calls.
+  return [...helpers.values()].sort((a, b) =>
+    (a.started ?? Infinity) - (b.started ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 function helperLine(h: Helper, self?: string): string {
   const parts = [`${h.id}${h.id === self ? ' (you)' : ''}`, h.role, h.status, `task: "${h.task}"`,
-    `started by: ${h.parent ?? (h.fromLog ? 'unknown' : 'the lead')}`]
+    `started by: ${h.parent ?? 'the lead'}`]
   if (h.name) parts.push(`name: ${h.name}`)
   if (h.now) parts.push(`now: ${h.now}`)
   return `- ${parts.join(' | ')}`

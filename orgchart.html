@@ -500,6 +500,7 @@ async function loadTweaks() {
 }
 async function saveTweak(body) {
   const r = await fetch("/api/tweaks", { method: "POST", headers: { "Content-Type": "application/json", "X-Team-Kit-Token": TOKEN }, body: JSON.stringify({ session: sid, ...body }) });
+  if (r.status === 409) return r.json(); // changed since the page read it: the answer says so
   if (!r.ok) return { ok: false, error: r.status === 403 ? "refused: reload the page" : `server answered ${r.status}` };
   return r.json();
 }

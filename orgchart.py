@@ -640,23 +640,29 @@ def tweak_names():
 
 
 def project_tweak_dir(cwd):
-    """As the hook finds it: the nearest existing .claude/team-kit from the session's folder upward,
-    stopping at the git root or before the home folder; none there: <cwd>/.claude/team-kit.
+    """As the hook finds it. Inside a git project: the nearest existing .claude/team-kit from the
+    session's folder up to the git root. With no git root above (or only above the home folder):
+    the session folder's own, no walking up. None there: <cwd>/.claude/team-kit.
     None when the session runs in the home folder itself (its folder is the personal one)."""
     if not cwd:
         return None
     start = Path(cwd)
     if start == HOME:
         return None
-    d = start
+    chain, git, d = [], False, start
     for _ in range(64):
         if d == HOME:
             break
-        if (d / ".claude" / "team-kit").is_dir():
-            return d / ".claude" / "team-kit"
-        if (d / ".git").exists() or d.parent == d:
+        chain.append(d)
+        if (d / ".git").exists():
+            git = True
+            break
+        if d.parent == d:
             break
         d = d.parent
+    for d in chain if git else chain[:1]:
+        if (d / ".claude" / "team-kit").is_dir():
+            return d / ".claude" / "team-kit"
     return start / ".claude" / "team-kit"
 
 
@@ -707,8 +713,11 @@ def tweak_write(sid, body):
         old = f.read_bytes()[: 4 * TWEAK_MAX].decode("utf-8", "replace") if f.is_file() else None
     except OSError:
         old = None
-    # The page says which version it saw; a file changed since then is not overwritten.
-    if "base" in body and body.get("base") != digest(old):
+    # The page must say which version it saw (base: the file's hash; "" or null when there was
+    # no file). A file changed since then, or a write that names no version over an existing
+    # file, is refused: nothing is overwritten unseen.
+    base = body.get("base") or ""
+    if not isinstance(base, str) or (f.exists() and (old is None or base != digest(old))) or (not f.exists() and base):
         return {"ok": False, "error": "the file changed since the page read it; reload and try again", "conflict": True}
     if action == "delete":
         if f.is_file():
@@ -806,9 +815,9 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, body, ctype="application/json"):
+    def send(self, body, ctype="application/json", status=200):
         b = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -938,7 +947,8 @@ class H(BaseHTTPRequestHandler):
                     raise ValueError
             except ValueError:
                 return self.send({"ok": False, "error": "bad request"})
-            return self.send(tweak_write(body.get("session") or DEFAULT, body))
+            answer = tweak_write(body.get("session") or DEFAULT, body)
+            return self.send(answer, status=409 if answer.get("conflict") else 200)
         if u.path == "/api/quit":  # the session ended: the plugin stops its server
             if not self.token_ok():
                 return self.send_error(403)

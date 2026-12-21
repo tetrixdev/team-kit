@@ -21,7 +21,7 @@ The page only writes `lead.md` or `<role>.md` in those two folders, at most 20 K
 Change the lead or a role without editing the plugin, so plugin updates never overwrite your changes. Put plain Markdown files in either or both folders:
 
 - `~/.claude/team-kit/`: personal, for every project.
-- `<project>/.claude/team-kit/`: for one project; it applies after the personal one. It is looked for from the folder the session starts in upward, up to the git root (or up to, not including, your home folder); the nearest one is used.
+- `<project>/.claude/team-kit/`: for one project; it applies after the personal one. Inside a git project it is looked for from the folder the session starts in upward to the git root, and the nearest one is used; outside a git project only the folder the session starts in counts (no looking upward). Never your home folder's own `.claude/team-kit/` (that is the personal one).
 
 File names: `lead.md` for the lead, and `<role>.md` for a role: `builder.md`, `breaker.md`, `critic.md`, `challenger.md`, `teacher.md`, `reference.md`, `speed.md`, `flow-watcher.md`. When changes apply: the lead's at the start of a new session (a running or resumed session keeps the text it started with); a role's the next time a helper of that role starts. Each file is read up to 20 KB; a longer one is cut there, with a note to you and the model.
 
