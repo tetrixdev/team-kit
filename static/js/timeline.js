@@ -529,8 +529,7 @@ function resPop(ev, t, grp) {
   const rows = grp.lines.map(l => {
     let lo = 0, hi = l.pts.length; while (lo < hi) { const m = (lo + hi) >> 1; if (l.pts[m][0] < t) lo = m + 1; else hi = m; }
     const near = [l.pts[lo - 1], l.pts[lo]].filter(p => p && Math.abs(p[0] - t) < 120 && p[1][l.k] != null).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
-    const sw = `<svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke="${l.ink}" stroke-width="2"/></svg>`;
-    return `<div style="display:flex;align-items:center;gap:7px;font-size:12.5px">${sw}<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}</span><b style="font-variant-numeric:tabular-nums">${near ? Math.round(near[1][l.k]) + " %" : "–"}</b></div>`;
+    return fill("t-respop-row", { ink: l.ink, name: l.name, value: near ? Math.round(near[1][l.k]) + " %" : "–" });
   });
   const pop = $("#tlpop");
   pop.innerHTML = `<div class="ph">${esc(grp.label)} <span class="t">· ${clock(t, true)} · 0 to 100 %</span></div>${rows.join("") || '<div class="muted">No resource checks at this time.</div>'}`;
@@ -544,8 +543,8 @@ function resPop(ev, t, grp) {
 function showPop(ev, m) {
   const A = tl.by[m.from] || { id: m.from, type: "?" }, B = tl.by[m.to] || { id: m.to, type: "?" }, pop = $("#tlpop");
   const kind = m.kind === "start" ? '<span class="pill">started it</span>' : m.kind === "report" ? '<span class="pill">report</span>' : "";
-  pop.innerHTML = `<div class="ph">${badge(A.type, nameOf(A).slice(0, 1).toUpperCase(), "sm")}${esc(nameOf(A))} → ${badge(B.type, nameOf(B).slice(0, 1).toUpperCase(), "sm")}${esc(nameOf(B))} <span class="t">· ${clock(m.t, true)}</span> ${kind}</div>
-    ${m.summary && m.kind !== "report" ? `<div class="sm">${esc(m.summary)}</div>` : ""}<div class="md">${md(m.text)}</div><div class="hint">Click to read all of it</div>`;
+  pop.innerHTML = fill("t-msgpop", { fromBadge: badge(A.type, nameOf(A).slice(0, 1).toUpperCase(), "sm"), from: esc(nameOf(A)), toBadge: badge(B.type, nameOf(B).slice(0, 1).toUpperCase(), "sm"), to: esc(nameOf(B)),
+    when: `· ${clock(m.t, true)}`, kind, summary: m.summary && m.kind !== "report" ? m.summary : "", body: md(m.text) });
   pop.classList.add("show");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
   let x = ev.clientX + 16, y = ev.clientY + 14;
