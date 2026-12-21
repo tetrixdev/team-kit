@@ -88,18 +88,26 @@ function bandOrder() {  // lead, helpers in lane order, others, then Claude Code
   const lane = id => id === "claude" ? 1e6 : id === "other" ? 1e6 + 1 : tl.lanes?.[id] ?? 1e5;
   return [...ids].sort((x, y) => lane(x) - lane(y));
 }
-const bandType = id => tl.by[id]?.type || useType(id) || id;
-// Each agent its own shade of its role's colour: the k-th agent of a role steps lighter, darker, lighter...
-function shade(hex, k) {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m || !k) return hex;
-  const t = (k % 2 ? 1 : -1) * Math.min(0.6, 0.22 * Math.ceil(k / 2)), to = t > 0 ? 255 : 0, n = parseInt(m[1], 16);
-  return "#" + [16, 8, 0].map(b => Math.round(((n >> b) & 255) + (to - ((n >> b) & 255)) * Math.abs(t)).toString(16).padStart(2, "0")).join("");
+// Each agent its own colour from a fixed palette of 12 that stay apart (ΔE76 >= 20 at the bands'
+// 60 % on light and dark), in order of its first sample today; kept while the page is open.
+// Agents 13-24 reuse the colours hatched; then it cycles.
+const BAND_PAL = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#f5d000", "#b07aa1", "#ff6fb5", "#9c755f", "#0099ff", "#1f3a93", "#8b0a50"];
+const bandSeen = new Map();  // id -> index, by first sample
+function bandIdx(id) {
+  if (!bandSeen.has(id)) for (const p of uh.pts) for (const x of Object.keys(p[1])) if (!USE_GREY[x] && !bandSeen.has(x)) bandSeen.set(x, bandSeen.size);
+  if (!bandSeen.has(id)) bandSeen.set(id, bandSeen.size);
+  return bandSeen.get(id);
 }
-const bandInk = id => {
-  if (USE_GREY[id]) return USE_GREY[id];
-  const ty = bandType(id), k = bandOrder().filter(x => !USE_GREY[x] && bandType(x) === ty).indexOf(id);
-  return shade(inkOf(ty), Math.max(0, k));
-};
+const bandInk = id => USE_GREY[id] || BAND_PAL[bandIdx(id) % BAND_PAL.length];
+const bandHatched = id => !USE_GREY[id] && Math.floor(bandIdx(id) / BAND_PAL.length) % 2 === 1;
+const hatchCache = new Map();
+function bandFill(g, id) {
+  const ink = bandInk(id); if (!bandHatched(id)) return ink;
+  let c = hatchCache.get(ink);
+  if (!c) { c = document.createElement("canvas"); c.width = c.height = 6; const h = c.getContext("2d");
+    h.strokeStyle = ink; h.lineWidth = 2; h.beginPath(); h.moveTo(-1, 7); h.lineTo(7, -1); h.moveTo(5, 7); h.lineTo(7, 5); h.moveTo(-1, 1); h.lineTo(1, -1); h.stroke(); hatchCache.set(ink, c); }
+  return g.createPattern(c, "repeat");
+}
 function useType(id) { return id === "lead" ? "lead" : lastData?.helpers?.find(h => h.id === id)?.type; }
 const bandVal = (kind, v) => kind === "cpu" ? v[0] / uh.cpus : uh.mem ? v[1] * 1e6 / uh.mem * 100 : 0;  // % of the machine
 function paintBand(g, st, X, t0, t1) {
@@ -115,7 +123,7 @@ function paintBand(g, st, X, t0, t1) {
   runs.push(run);
   g.save(); g.globalAlpha = 0.6;
   order.forEach((id, k) => {
-    g.fillStyle = bandInk(id);
+    g.fillStyle = bandFill(g, id);
     for (const r of runs) {
       if (r.length < 2) continue;
       g.beginPath(); r.forEach((q, j) => j ? g.lineTo(X(q.cum[k + 1]), q.y) : g.moveTo(X(q.cum[k + 1]), q.y));
@@ -132,7 +140,7 @@ function bandRows(kind, t) {
   if (!p) return '<div class="muted" style="font-size:12px">No process sample at this time.</div>';
   const rows = Object.entries(p[1]).map(([id, v]) => [id, v, bandVal(kind, v)]).filter(r => r[2] >= 0.1 || r[1][2]).sort((a, b) => b[2] - a[2]);
   const head = `<div class="sm" style="margin-top:4px">${kind === "cpu" ? `CPU by agent (estimate; % of all ${uh.cpus} cores)` : "Memory by agent (estimate)"}:</div>`;
-  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { ink: bandInk(id), name: useName(id),
+  return head + rows.map(([id, v, pc]) => fill("t-respop-row", { ink: bandInk(id), name: useName(id) + (bandHatched(id) ? " (hatched)" : ""),
     value: kind === "cpu" ? `${pc.toFixed(pc < 10 ? 1 : 0)} % · ${cpuText(v[0])} of a core` : `${MB(v[1] * 1e6)} · ${pc.toFixed(1)} %` })).join("");
 }
 // A thin token line in each lane, behind the bars: tokens per minute (Overview: per 15 minutes),
