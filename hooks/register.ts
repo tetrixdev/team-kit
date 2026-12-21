@@ -9,6 +9,10 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 //    See README "Tweaking the prompts".
 // 5. First-run hint: in an interactive main session, while ~/.claude/team-kit/ does not exist,
 //    a toast "New to team-kit? Run /team-kit:setup", once per session and in at most a few sessions.
+// 6. Resources: the resources_scan tool proposes machines (Tailscale, ~/.ssh/config, shell history,
+//    local network, each with a BatchMode ssh test) and resources_edit adds or removes a machine
+//    or service in <start folder>/.claude/team-kit/resources.json. Both run orgchart.py, which
+//    also checks the sources and shows them in the page. See README "Resources".
 // The page server: one per session, started detached (orgchart.py --detach) so that a plugin
 // reload, which ends the plugin's children, leaves it running. It ends when the session ends
 // (session.end posts /api/quit), on /team-chart stop, or by itself after 12 hours without activity.
@@ -319,6 +323,31 @@ async function maybeHint($: Engine): Promise<void> {
   $.ui.toast('New to team-kit? Run /team-kit:setup: it opens the Setup panel of the org chart page', { timeoutMs: 15000 })
 }
 
+// Runs orgchart.py in one of its command-line modes for the resources tools; its JSON answer.
+async function resourcesCli($: Engine, mode: string, input?: unknown, timeoutMs = 30000): Promise<Record<string, unknown>> {
+  let cwd = ''
+  try { cwd = await $.session.root() } catch { /* the server's own folder then */ }
+  const r = await $.process.run(['python3', '-I', `${$.plugin.root}/orgchart.py`, mode, ...(cwd ? ['--cwd', cwd] : [])],
+    { timeoutMs, ...(input === undefined ? {} : { stdin: JSON.stringify(input) }) })
+  try { return JSON.parse(r.stdout) as Record<string, unknown> } catch {
+    return { ok: false, error: `orgchart.py ${mode} failed (exit ${r.exitCode}): ${(r.stderr || r.stdout).slice(-400)}` }
+  }
+}
+
+type Candidate = {
+  host: string; via: string[]; os?: string; online?: boolean; already?: string
+  ssh?: { ok: boolean; user?: string; uname?: string; nvidia?: boolean; target?: string; error?: string; tried?: string[] }
+}
+
+function candidateLine(c: Candidate): string {
+  const where = [c.via.join(', '), c.os].filter(Boolean).join('; ')
+  const s = c.ssh
+  const test = !s ? 'not tested'
+    : s.ok ? `ssh works: ${s.target}${s.uname ? ` (${s.uname})` : ''}${s.nvidia ? ', has nvidia-smi' : ''}`
+      : `ssh does not work: ${s.error ?? '?'}${s.tried?.length ? ` (tried user ${s.tried.join(', ')})` : ''}`
+  return `- ${c.host} [${where}]: ${test}${c.already ? ` (already a source: "${c.already}")` : ''}`
+}
+
 export const register: Register = (on) => {
   let lead: string | undefined
 
@@ -425,7 +454,78 @@ export const register: Register = (on) => {
       isReadOnly: true,
       isConcurrencySafe: true,
     })
+    await $.tool.register({
+      name: 'resources_scan',
+      title: 'Scan for machines',
+      description:
+        'Looks for machines the team might use: Tailscale peers, ~/.ssh/config hosts, ssh user@host targets in the ' +
+        'shell history and local-network neighbours with port 22 open. Tests each with a BatchMode ssh login (no ' +
+        'password prompts) and says which user worked. Adds nothing: show the person the machines that answer, ' +
+        'ask which to add, then add each with resources_edit. Takes up to a minute.',
+      inputSchema: { type: 'object', properties: {} },
+      isDeferred: false,
+      isReadOnly: true,
+      isConcurrencySafe: true,
+    })
+    await $.tool.register({
+      name: 'resources_edit',
+      title: 'Add or remove a resource',
+      description:
+        "Adds or removes one source in the team's resources list, which the org chart page checks and shows. " +
+        'Only after the person agreed to it. Kept in the start folder\'s .claude/team-kit/resources.json (scope ' +
+        "'project', the default), or in ~/.claude/team-kit/resources.json (scope 'personal', only when the person " +
+        "asks for all projects). Kinds: a machine reached over ssh (ssh: 'user@host'; it is tested on adding), a " +
+        "service (command: a shell command that prints JSON {\"used\", \"limit\", \"unit\", \"reset\", \"note\"}, " +
+        'or a list of those, or {"items": [...]}; with ssh it runs on that machine), or disabled: true to hide a ' +
+        "built-in ('local' = this machine, 'claude' = Claude usage). Adding a name that exists replaces it.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['add', 'remove'] },
+          name: { type: 'string', description: 'Short name shown on the card, e.g. build-box or OpenAI credits' },
+          ssh: { type: 'string', description: "Machine: 'user@host' (a plain host name, no options)" },
+          command: { type: 'string', description: 'Service: shell command that prints the usage JSON' },
+          local: { type: 'boolean', description: 'This machine (it is already built in as local)' },
+          disabled: { type: 'boolean', description: 'Hide a built-in source of this name' },
+          label: { type: 'string' }, note: { type: 'string', description: 'What it is for' },
+          every: { type: 'number', description: 'Seconds between checks (at least 10; default 30 machines, 60 services)' },
+          scope: { type: 'string', enum: ['project', 'personal'] },
+          added_by: { type: 'string', description: "Who adds it, e.g. 'flow-watcher' or 'lead'" },
+        },
+        required: ['action', 'name'],
+      },
+      isDeferred: false,
+    })
     return next(e)
+  })
+
+  on('tool.run', { tool: 'mcp__team-kit__resources_scan' }, async ($) => {
+    const a = await resourcesCli($, '--resources-scan', undefined, 120000)
+    const cands = (a.candidates as Candidate[] | undefined) ?? []
+    if (!Array.isArray(a.candidates)) return { deny: String(a.error ?? 'the scan failed') }
+    const ok = cands.filter((c) => c.ssh?.ok)
+    const lines = [`Scan: ${cands.length} candidate machine${cands.length === 1 ? '' : 's'}, ${ok.length} answer over ssh. Nothing was added.`]
+    lines.push(...cands.map(candidateLine))
+    for (const n of (a.notes as string[] | undefined) ?? []) lines.push(`note: ${n}`)
+    lines.push(`They would go into ${String(a.file)}. Ask the person which to add, then add each with resources_edit (ssh: the target shown).`)
+    return { result: lines.join('\n') }
+  })
+
+  // The scan reads and makes BatchMode ssh logins only: no permission prompt for it.
+  on('tool.check', { tool: 'mcp__team-kit__resources_scan' }, () => ({ decision: 'allow' as const }))
+
+  on('tool.run', { tool: 'mcp__team-kit__resources_edit' }, async ($, e) => {
+    const req = { ...(e as unknown as Record<string, unknown>) }
+    delete req.agentId
+    const a = await resourcesCli($, '--resources-edit', req, 40000)
+    if (!a.ok) return { deny: String(a.error ?? 'not changed') }
+    if (a.removed) return { result: `Removed "${String(a.removed)}" from ${String(a.path)}. The page drops it within seconds.` }
+    const t = a.sshTest as { ok?: boolean; user?: string; error?: string } | undefined
+    return {
+      result: `Saved in ${String(a.path)}: ${JSON.stringify(a.entry)}.` +
+        (t ? (t.ok ? ` ssh test: works (as ${t.user}).` : ` ssh test FAILED: ${t.error}. The card will show this error until it works.`) : '') +
+        ' The org chart page shows it within seconds (first check up to 30 s).',
+    }
   })
 
   on('tool.run', { tool: 'mcp__team-kit__team_list' }, async ($, e) => {

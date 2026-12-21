@@ -1150,7 +1150,10 @@ def ssh_try(target, timeout=12):
     lines = out.strip().splitlines()
     if rc == 0 and lines and lines[0] == "team-kit-ok":
         return {"ok": True, "user": lines[1] if len(lines) > 1 else "", "uname": lines[2] if len(lines) > 2 else "", "nvidia": len(lines) > 3}
-    return {"ok": False, "error": ((err.strip().splitlines() or [f"exit {rc}"])[-1])[:200]}
+    msg = ((err.strip().splitlines() or [f"exit {rc}"])[-1])[:200]
+    if "Host key verification failed" in msg:  # BatchMode never accepts a new host key by itself
+        msg += " (this machine's host key is not known yet: the person can connect once by hand, `ssh <target>`, to accept it)"
+    return {"ok": False, "error": msg}
 
 
 def resources_scan(cwd):
