@@ -115,6 +115,7 @@
      the chat on the right has its own natural layout and is coupled to the bars at the bottom line. */
   :root { --chatw: 360px; --tld: 50px; }
   html.tlv { overflow-anchor: none; }
+  body.timeline aside { z-index: 20; }  /* role instructions open over the sticky rows */
   body.timeline main { padding-top: 0; padding-bottom: 0; }
   body.timeline header { position: sticky; top: 0; z-index: 14; background: var(--bg); }
   .wins { display: inline-flex; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 2px; margin-left: auto; }
