@@ -38,7 +38,7 @@ function useTip(id) {
 // The machine's load by agent, for the hover of the "This machine" card.
 function byAgentTip() {
   const a = use?.procs?.agents; if (!a) return "";
-  const rows = Object.entries(a).sort((x, y) => y[1].cpu - x[1].cpu || y[1].rss - x[1].rss);
+  const rows = Object.entries(a).filter(([, p]) => p.cpu || p.rss).sort((x, y) => y[1].cpu - x[1].cpu || y[1].rss - x[1].rss);
   return "\n\nBy agent (an estimate, matched by the command each one ran or its folder):\n" +
     rows.map(([id, p]) => `${cpuText(p.cpu).padStart(6)} CPU · ${MB(p.rss).padStart(7)} · ${useName(id)}${p.gpuProcs ? " · GPU" : ""}`).join("\n");
 }
@@ -46,7 +46,7 @@ function byAgentTip() {
 // card where the driver tells it]}). Under WSL it only tells who, so then no share is shown.
 function gpuHolders(by) {
   return Object.entries(by || {}).filter(([, v]) => v[2]).sort((a, b) => (b[1][3] || 0) - (a[1][3] || 0))
-    .map(([id, v]) => useName(id) + (v[3] != null ? ` (${Math.round(v[3])} %)` : ""));
+    .map(([id, v]) => useName(id).replace(/^(.{35}).{2,}$/su, "$1…") + (v[3] != null ? ` (${Math.round(v[3])} %)` : ""));
 }
 const GPU_NOTE = known => known ? "% = its share of the card's time, from the driver" : "who has it open, not how much each uses";
 function gpuHoldersTip() {
@@ -74,10 +74,15 @@ function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== n
 // asks for 1-minute averages. Tokens come per quarter of an hour, always for the whole session, for the hover (tokHour). ----
 const uh = { pts: [], lastT: 0, tok: {}, cpus: 1, mem: 0, day: null, watts: [] };
 const USE_GREY = { claude: "#8d8d93", other: "#c3c3c8", "other:rest": "#c3c3c8" };
-// The groups in "other" get muted tones, in order of first sight; kept while the page is open.
+// The groups in "other" get muted tones, in order of first sight; kept while the page is open. The
+// seventh to twelfth have the first six tones striped. A group without load (it only has the
+// graphics card open; its load is in the rest) needs none.
 const OTHER_N = 6;  // --ot0..5 in orgchart.css
-function greyOthers(ids) {
-  for (const id of ids) if (isOther(id) && !USE_GREY[id]) USE_GREY[id] = `var(--ot${(Object.keys(USE_GREY).length - 3) % OTHER_N})`;
+function greyOthers(by) {
+  for (const [id, v] of Object.entries(by)) if (isOther(id) && !USE_GREY[id] && (v[0] || v[1])) {
+    const n = Object.keys(USE_GREY).length - 3, tone = `var(--ot${n % OTHER_N})`;
+    USE_GREY[id] = Math.floor(n / OTHER_N) % 2 ? `repeating-linear-gradient(45deg, ${tone} 0 3px, var(--card) 3px 5px)` : tone;
+  }
 }
 async function loadUseHist(after, before) {
   if (uh.day !== tl.day) Object.assign(uh, { pts: [], lastT: 0, day: tl.day });  // Normal and Overview use other steps
@@ -87,7 +92,7 @@ async function loadUseHist(after, before) {
     const d = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
     if (d.cpus) { uh.cpus = d.cpus; uh.mem = d.memTotal || 0; }
     if (d.procHist?.length) {
-      for (const p of d.procHist) greyOthers(Object.keys(p[1]));
+      for (const p of d.procHist) greyOthers(p[1]);
       const have = new Set(uh.pts.map(p => p[0]));
       uh.pts = uh.pts.concat(d.procHist.filter(p => !have.has(p[0]) && !(step && p[0] >= d.now - step))).sort((x, y) => x[0] - y[0]);  // an unfinished minute waits
       uh.lastT = Math.max(uh.lastT, ...uh.pts.slice(-1).map(p => p[0]));

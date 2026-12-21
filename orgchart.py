@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import json, sys, os, time, re, glob, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
+import json, sys, os, time, re, glob, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode, unquote
@@ -1027,7 +1027,8 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveI
 # The standard machine check: plain POSIX sh, run locally or as `ssh <target> sh -s`.
 MACHINE_SH = r"""
 LC_ALL=C; export LC_ALL
-t() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
+if timeout -k 1 1 true 2>/dev/null; then t() { timeout -k 1 "$@"; }  # KILL a second later: a hung nvidia-smi can ignore TERM
+elif command -v timeout >/dev/null 2>&1; then t() { timeout "$@"; }; else t() { shift; "$@"; }; fi
 echo "@uname"; uname -sn
 echo "@nproc"; nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null
 echo "@load"; cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null
@@ -1778,7 +1779,9 @@ def res_cwd():
 
 RES = {"lock": threading.Lock(), "seq": 0, "state": {}, "sources": [], "errors": [], "wanted": 0.0, "thread": None, "hist": {}}
 HIST_DAYS = 3  # resource history for the timeline: kept in memory and in HIST_FILE, at most this long
-HIST_FILE = HOME / ".cache" / "team-kit" / "resources-history.json"
+HIST_FILE = HOME / ".cache" / "team-kit" / "history.json"
+HIST_OLD = HIST_FILE.with_name("resources-history.json")  # up to Dec 2026; read once, while HIST_FILE is not there yet.
+# A new name because its writers stored the load groups' names raw, and one that still runs writes its own back.
 HIST_SAVE = {"at": 0.0, "loaded": False}
 
 
@@ -1799,17 +1802,30 @@ def hist_point(kind, data):
     return {k: v for k, v in out.items() if v is not None}
 
 
+def hist_read():
+    """The saved history {source: {label, kind, points}}, with clean names for the load groups."""
+    for f in (HIST_FILE, HIST_OLD):
+        try:
+            saved = json.loads(f.read_text())
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            break
+        saved = saved if isinstance(saved, dict) else {}
+        for name, h in saved.items():
+            if name.startswith("use:") and isinstance(h, dict) and isinstance(h.get("points"), list):
+                h["points"] = clean_points(h["points"])
+        return saved
+    return {}
+
+
 def hist_load():
     """The saved history, once per server (several servers share the file; see hist_save)."""
     if HIST_SAVE["loaded"]:
         return
     HIST_SAVE["loaded"] = True
-    try:
-        saved = json.loads(HIST_FILE.read_text())
-    except (OSError, ValueError):
-        return
     cut = time.time() - HIST_DAYS * 86400
-    for name, h in (saved if isinstance(saved, dict) else {}).items():
+    for name, h in hist_read().items():
         if isinstance(h, dict) and isinstance(h.get("points"), list):
             pts = [p for p in h["points"] if isinstance(p, list) and len(p) == 2 and isinstance(p[0], (int, float)) and p[0] >= cut and isinstance(p[1], dict)]
             if name.startswith("use:"):  # process samples per agent: only this session's, and into USE
@@ -1844,11 +1860,7 @@ def hist_save(force=False):
     if not force and time.time() - HIST_SAVE["at"] < 300:
         return
     HIST_SAVE["at"] = time.time()
-    try:
-        saved = json.loads(HIST_FILE.read_text())
-        saved = saved if isinstance(saved, dict) else {}
-    except (OSError, ValueError):
-        saved = {}
+    saved = hist_read()
     cut = time.time() - HIST_DAYS * 86400
     items = []
     if USE["lock"].acquire(timeout=2):  # this session's process samples per agent (see sample_use), saved beside them
@@ -2089,7 +2101,7 @@ def boot_time():
 
 
 def read_procs():
-    """Every process now: {(pid, start time): {pid, ppid, start, ticks, rss, cwd, cmd, comm}}.
+    """Every process now: {(pid, start time): {pid, ppid, start, up, ticks, kids, rss, cwd, cmd, comm}}.
     The key holds the start time, so a pid used again by a new process is a new key."""
     out, boot = {}, boot_time()
     try:
@@ -2103,6 +2115,7 @@ def read_procs():
             comm = st[st.index("(") + 1:st.rindex(")")]
             f = st[st.rindex(")") + 2:].split()
             ppid, ticks, start, rss = int(f[1]), int(f[11]) + int(f[12]), boot + int(f[19]) / CLK, int(f[21]) * PAGE_SIZE
+            kids, up = int(f[13]) + int(f[14]), int(f[19]) / CLK  # ticks of the ended children it waited for (theirs too); start in uptime
             with open(f"/proc/{pid}/cmdline", "rb") as fh:
                 cmd = fh.read(16384).replace(b"\0", b" ").decode("utf-8", "replace").strip()
         except (OSError, ValueError, IndexError):
@@ -2111,33 +2124,144 @@ def read_procs():
             cwd = os.readlink(f"/proc/{pid}/cwd")
         except OSError:
             cwd = None  # another user's process
-        out[(pid, round(start, 2))] = {"pid": pid, "ppid": ppid, "start": start, "ticks": ticks, "rss": rss, "cwd": cwd, "cmd": cmd, "comm": comm}
+        out[(pid, round(start, 2))] = {"pid": pid, "ppid": ppid, "start": start, "up": up, "ticks": ticks, "kids": kids, "rss": rss, "cwd": cwd, "cmd": cmd, "comm": comm}
     return out
 
 
 # ---- What "other" is: a name per group, from the systemd unit, the ssh connection or the user ----
-# Only these names leave the server, never a command line, an argument or a path.
+# Only these names leave the server, never a command line, an argument, a path, a token or another
+# person's account name. Anyone can put such things into a unit name or an ssh argument, so every
+# name is one of GROUP_NAMES, or built by ssh_name or unit_name, before it is stored; clean_owner
+# does the same to stored ones.
 OTHER = "other:"  # an owner id "other:<name>"; samples from before the names carry one plain "other"
 OTHER_MAX = 4     # named groups per sample; what remains is "other:rest"
 GROUPS = {"procs": {}, "sessions": {}, "names": {}, "names_at": 0.0}
 SSH_UNKNOWN = "ssh (machine unknown)"
+GROUP_NAMES = {"rest", "the system", "containers", "your other programs", "your other Claude sessions", "another user's programs", SSH_UNKNOWN}
+NAME_MAX = 36
+SECRET_WORDS = {"token", "tokens", "secret", "secrets", "password", "passwd", "pass", "key", "apikey", "auth", "cred", "credentials", "bearer"}
+TOKEN_STARTS = {"sk", "pk", "ghp", "gho", "ghs", "ghu", "github_pat", "glpat", "xoxa", "xoxb", "xoxp", "xoxs"}
+TOP = "home|users|root|mnt|media|srv|tmp|var|etc|opt|usr"
+PATH_IN_UNIT = re.compile(rf"(?:^|(?<=-))(?!home-assistant\b)(?:{TOP})-", re.I)  # systemd writes /home/a/b as home-a-b; Home Assistant is a program
+
+
+def other_accounts():
+    """The names of the other people's accounts here, asked again every 10 minutes."""
+    if time.time() - GROUPS.get("accounts_at", 0) > 600:
+        GROUPS["accounts_at"], names = time.time(), set()
+        try:
+            import pwd
+            names |= {u.pw_name for u in pwd.getpwall() if 1000 <= u.pw_uid < 65534 and u.pw_uid != os.getuid()}
+            me = pwd.getpwuid(os.getuid()).pw_name
+        except (ImportError, KeyError, OSError):
+            me = ""
+        try:
+            names |= set(os.listdir("/home"))
+        except OSError:
+            pass
+        names -= {me, ""}
+        GROUPS["accounts"] = re.compile(r"(?<![^\W_])(?:%s)(?![^\W_])" % "|".join(map(re.escape, sorted(names))), re.I) if names else None
+    return GROUPS["accounts"]
+
+
+def looks_random(s):
+    """Whether one word of a unit name looks like an id or a token rather than a word."""
+    flips = lambda kinds: sum(a != b for a, b in zip(kinds, kinds[1:]))
+    return bool(re.search(r"\d{4}", s) or re.fullmatch(r"(?=.*\d)[0-9a-f]{8,}|[0-9a-f]{12,}", s, re.I)
+                or len(s) >= 8 and flips([c.isdigit() for c in s]) >= 3
+                or len(s) >= 12 and s.isascii() and flips([c.isupper() for c in s]) >= 6
+                or len(s) > 24 and s.isascii())
+
+
+def unit_name(s):
+    """The part of a unit's name that is a name: without the instance after "@", cut at the first
+    character no name has (a space, a slash, a quote ...), and before a path, another person's
+    account name or anything that looks like a token."""
+    import unicodedata
+    s = s.split("@")[0]
+    s = s[:next((i for i, c in enumerate(s) if c not in "-_.:+\u2026" and unicodedata.category(c)[0] not in "LMN"), None)]
+    for rx in (PATH_IN_UNIT, other_accounts()):
+        m = rx and rx.search(s)
+        if m:
+            s = s[:m.start()]
+    out, words = "", re.split(r"([-_.:+])", s)
+    for word, sep in zip(words[::2], words[1::2] + [""]):
+        if word.lower() in TOKEN_STARTS and sep or looks_random(word):
+            break
+        out += word + sep
+        if word.lower() in SECRET_WORDS:
+            break
+    out = out.strip("-_.:+")
+    return (out if len(out) <= NAME_MAX else out[:NAME_MAX - 1].rstrip("-_.:+\u2026") + "\u2026") or "a"
+
+
+def ssh_name(host):
+    """"ssh from <machine>" for a valid address or a machine this one knows, else SSH_UNKNOWN."""
+    host = host.strip().strip("[]").split("%")[0]
+    try:
+        ip = ipaddress.ip_address(host)
+        return "ssh from " + machine_name(str(getattr(ip, "ipv4_mapped", None) or ip))
+    except ValueError:
+        machine_name(host)  # reads Tailscale's list if it is not there yet
+        return "ssh from " + host if host in GROUPS["names"].values() else SSH_UNKNOWN
+
+
+def clean_owner(who):
+    """An owner id as it may be stored and shown; the way back in for names stored by older versions."""
+    if not who.startswith(OTHER) or who[len(OTHER):] in GROUP_NAMES:
+        return who
+    name = who[len(OTHER):]
+    if name.startswith("ssh from "):
+        name = ssh_name(name[len("ssh from "):])
+    elif name.endswith(" service"):
+        name = unit_name(name[:-len(" service")]) + " service"
+    elif name == "root's programs":
+        name = "the system"
+    elif name.endswith("'s programs"):
+        name = "another user's programs"
+    elif name == "programs of an unknown user":
+        name = "rest"
+    else:
+        name = unit_name(name[:-len(" app")] if name.endswith(" app") else name) + " app"
+    return OTHER + name
+
+
+def add_lists(a, b):
+    return [(a[i] if i < len(a) else 0) + (b[i] if i < len(b) else 0) for i in range(max(len(a), len(b)))]
+
+
+def clean_points(pts):
+    """Stored samples with clean owner names; what gets the same name is added up."""
+    names, out = {}, []
+    for p in pts:
+        if not (isinstance(p, list) and len(p) == 2 and isinstance(p[1], dict)):
+            continue
+        by = {}
+        for who, v in p[1].items():
+            if isinstance(v, list) and all(isinstance(x, (int, float)) for x in v):
+                if who not in names:
+                    names[who] = clean_owner(who)
+                who = names[who]
+                by[who] = add_lists(by[who], v) if who in by else v
+        out.append([p[0], by])
+    return out
 
 
 def machine_name(addr):
-    """The machine behind an address, from Tailscale's own list; else the address or name as given."""
-    addr = re.sub(r"^::ffff:", "", addr.strip().strip("[]"))
-    if addr not in GROUPS["names"] and time.time() - GROUPS["names_at"] > 600 and shutil.which("tailscale"):
+    """The machine behind a valid address (see ssh_name), from Tailscale's own list; else the address."""
+    if addr not in GROUPS["names"].values() and addr not in GROUPS["names"] and time.time() - GROUPS["names_at"] > 600 and shutil.which("tailscale"):
         GROUPS["names_at"] = time.time()
         try:
             rc, out, _ = run_cmd(["tailscale", "status", "--json"], 3)
             d = json.loads(out) if rc == 0 else {}
             for p in [d.get("Self") or {}, *(d.get("Peer") or {}).values()]:
-                name = (p.get("DNSName") or "").split(".")[0] or p.get("HostName")
+                name = (p.get("DNSName") or "").split(".")[0] or p.get("HostName") or ""
+                name = name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", name) else ""
                 for ip in (p.get("TailscaleIPs") or []) if name else []:
                     GROUPS["names"][ip] = name
         except (RuntimeError, ValueError, AttributeError):
             pass
-    return GROUPS["names"].get(addr) or addr[:60]
+    return GROUPS["names"].get(addr) or addr
 
 
 def session_remote(n):
@@ -2165,29 +2289,43 @@ def proc_uid(pid):
 
 def user_programs(uid):
     if uid is None:
-        return "programs of an unknown user"
-    if uid == os.getuid():
-        return "your other programs"
-    try:
-        import pwd
-        return f"{pwd.getpwuid(uid).pw_name}'s programs"
-    except (ImportError, KeyError):
-        return f"user {uid}'s programs"
+        return "rest"  # it ended while being read
+    return "your other programs" if uid == os.getuid() else "the system" if uid == 0 else "another user's programs"
 
 
-def unit_of(pid):
-    """The innermost systemd unit in a process's cgroup path (readable for other users' processes too)."""
+def cgroup_of(pid):
+    """The cgroup of a process down to its innermost systemd unit, as in /sys/fs/cgroup (readable
+    for other users' processes too); "" when it is in no unit."""
     try:
-        with open(f"/proc/{pid}/cgroup") as fh:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="replace") as fh:
             lines = [l.rstrip("\n").split(":", 2) for l in fh]
     except OSError:
         return ""
-    path = next((l[2] for l in lines if len(l) == 3 and (l[0] == "0" or l[1] == "name=systemd")), "")
-    units = [u for u in path.split("/") if u.endswith((".service", ".scope"))]
-    return re.sub(r"\\x([0-9a-f]{2})", lambda m: chr(int(m[1], 16)), units[-1]) if units else ""
+    parts = next((l[2] for l in lines if len(l) == 3 and (l[0] == "0" or l[1] == "name=systemd")), "").split("/")
+    while parts and not parts[-1].endswith((".service", ".scope")):
+        parts.pop()
+    return "/".join(parts)
 
 
-def group_of(p, by_pid):
+def unit_of(cgroup):
+    """The unit's name with systemd's escapes read (\\xe5\\xaf\\x86: the bytes of one character)."""
+    return re.sub(r"(?:\\x[0-9a-fA-F]{2})+", lambda m: bytes.fromhex(m[0].replace("\\x", "")).decode("utf-8", "replace"), cgroup.split("/")[-1])
+
+
+def unit_group(unit):
+    """The group a unit names by itself, or None when its processes have to say."""
+    m = re.fullmatch(r"session-(\w+)\.scope", unit)
+    if m:
+        return ssh_name(session_remote(m[1])) if session_remote(m[1]) else None
+    if unit.endswith(".service") and not unit.startswith("user@"):
+        return unit_name(unit[:-len(".service")]) + " service"
+    if re.match(r"(docker|cri-containerd|crio|libpod)-", unit):
+        return "containers"
+    m = re.fullmatch(r"app-(?:[a-z]+-)?(.+?)-\d+\.scope", unit, re.S)
+    return unit_name(m[1]) + " app" if m else None
+
+
+def group_of(p, by_pid, unit):
     """The name of the group a process that is no agent's belongs to."""
     chain, q = [], p
     while q is not None and q not in chain and len(chain) < 40:
@@ -2196,14 +2334,13 @@ def group_of(p, by_pid):
     for a in chain:  # Tailscale's own ssh names the peer in the process it starts per connection
         m = a["comm"] == "tailscaled" and " be-child " in a["cmd"] + " " and re.search(r"--remote-ip=(\S+)", a["cmd"])
         if m:
-            return "ssh from " + machine_name(m[1])
+            return ssh_name(m[1])
         up = GROUPS["procs"].get((a["pid"], round(a["start"], 2)))
         if a is not p and up and up[0].startswith("ssh "):
             return up[0]
-    unit = unit_of(p["pid"])
-    m = re.fullmatch(r"session-(\w+)\.scope", unit)
-    if m and session_remote(m[1]):
-        return "ssh from " + machine_name(session_remote(m[1]))
+    named = unit_group(unit)
+    if named and named.startswith("ssh "):
+        return named
     if unit == "tailscaled.service" and p["comm"] != "tailscaled":  # its ssh connection has ended
         return SSH_UNKNOWN
     if any(a["comm"].startswith("sshd") for a in chain[1:]) and not p["comm"].startswith("sshd"):
@@ -2211,13 +2348,8 @@ def group_of(p, by_pid):
     uid = proc_uid(p["pid"])
     if uid == os.getuid() and any(a["comm"] == "claude" for a in chain):
         return "your other Claude sessions"
-    if unit.endswith(".service") and not unit.startswith("user@"):
-        return unit[:-len(".service")][:40] + " service"
-    if re.match(r"(docker|cri-containerd|crio|libpod)-", unit):
-        return "containers"
-    m = re.fullmatch(r"app-(?:[a-z]+-)?(.+?)-\d+\.scope", unit)
-    if m:
-        return m[1][:40]
+    if named:
+        return named
     if p["pid"] == 2 and not p["cmd"] or p["ppid"] == 2 and not p["cmd"]:
         return "the system"
     return user_programs(uid)
@@ -2234,22 +2366,126 @@ def group_all(procs):
         old = known.get(key)
         if old and (old[1] or old[0].startswith("ssh from ")):
             continue
-        known[key] = (group_of(p, by_pid), now - p["start"] > 15)
+        known[key] = (group_of(p, by_pid, unit_of(p["cg"])), now - p["start"] > 15)
     return {k: v[0] for k, v in known.items()}
 
 
-def fold_other(agg, size, add):
-    """Keep the OTHER_MAX largest "other:" groups (size(v): share of the machine; a holder of the
-    graphics card counts first) and add the others up in "other:rest"."""
+def fold_other(agg, size, add, split):
+    """Keep the OTHER_MAX largest "other:" groups (size(v): share of the machine) and add the others
+    up in "other:rest". A folded group that has the graphics card open stays by name with no load,
+    so the page can say who has it: split(v) gives (its load, that remainder or None)."""
     ids = sorted((w for w in agg if w.startswith(OTHER) and w != OTHER + "rest"), key=lambda w: size(agg[w]), reverse=True)
     for i, w in enumerate(ids):
         if i >= OTHER_MAX or size(agg[w]) < 0.002:  # under 0.2 % of the machine: not worth a row
-            rest = agg.pop(w)
-            agg[OTHER + "rest"] = add(agg[OTHER + "rest"], rest) if OTHER + "rest" in agg else rest
+            load, holder = split(agg.pop(w))
+            agg[OTHER + "rest"] = add(agg[OTHER + "rest"], load) if OTHER + "rest" in agg else load
+            if holder:
+                agg[w] = holder
 
 
 def is_other(who):
     return who == "other" or who.startswith(OTHER)
+
+
+# ---- CPU of processes that live shorter than a sample ----
+# A process that started and ended between two samples is never seen. Its time is in its parent's
+# count of ended children (kids), in its unit's cpu.stat and in the machine's /proc/stat. Each is
+# used only for what the finer one before it did not explain, so nothing counts twice.
+
+def read_busy():
+    """CPU seconds the machine has worked since boot: no idle time, no wait for disks, and not what a
+    virtual machine's host took away."""
+    try:
+        with open("/proc/stat") as fh:
+            v = [int(x) for x in fh.readline().split()[1:]]
+        return (v[0] + v[1] + v[2] + v[5] + v[6]) / CLK
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def read_cgroups(paths):
+    """{cgroup: CPU seconds of everything that ever ran in it}; cgroup v2 only, else {}."""
+    out = {}
+    for path in paths:
+        try:
+            with open(f"/sys/fs/cgroup{path}/cpu.stat") as fh:
+                out[path] = int(fh.readline().split()[1]) / 1e6
+        except (OSError, ValueError, IndexError):
+            pass
+    return out
+
+
+def snapshot():
+    """One reading of all counters, close together: the processes (with their cgroup), units and machine."""
+    try:
+        with open("/proc/uptime") as fh:
+            up = float(fh.read().split()[0])
+    except (OSError, ValueError):
+        up = 0.0
+    snap = {"t": time.time(), "up": up, "busy": read_busy(), "procs": read_procs()}
+    known = GROUPS["procs"]
+    old = (USE["prev"] or {}).get("procs", {})
+    for key, p in snap["procs"].items():
+        p["cg"] = old[key]["cg"] if key in old and known.get(key, ("", False))[1] else cgroup_of(p["pid"])
+    snap["cgs"] = read_cgroups({p["cg"] for p in snap["procs"].values() if p["cg"]})
+    return snap
+
+
+def cpu_spent(snap, prev):
+    """[(key of a live process, None or the key of an ended one, CPU seconds since `prev`)]: what each
+    live process used, and what its ended children used beyond what `prev` already counted of them.
+    That goes to the children `prev` knew (second key), else to the process that waited for them."""
+    procs, was = snap["procs"], prev["procs"]
+    was_pid = {k[0]: k for k in was}
+    counted, heirs = {}, {}
+    def up_from(key):  # the nearest ancestor that still runs, as the tree was at `prev`
+        seen = set()
+        while key is not None and key not in seen:
+            seen.add(key)
+            key = was_pid.get(was[key]["ppid"]) if key in was else None
+            if key in procs:
+                return key
+        return None
+    for key, p in was.items():
+        if key not in procs:
+            top = up_from(key)
+            if top:
+                counted[top] = counted.get(top, 0) + p["ticks"] + p["kids"]
+                heirs.setdefault(top, []).append(key)
+    out = []
+    for key, p in sorted(procs.items(), key=lambda kv: kv[1]["up"], reverse=True):  # children before parents
+        old = was.get(key)
+        if not old:
+            if p["up"] < prev["up"] - 0.1:
+                continue  # older than `prev`, only not readable then
+            old = {"ticks": 0, "kids": 0}
+        out.append((key, None, max(0, p["ticks"] - old["ticks"]) / CLK))
+        kids = p["kids"] - old["kids"] - counted.get(key, 0)
+        if kids > 0:
+            for h in heirs.get(key) or [None]:
+                out.append((key, h, kids / CLK / len(heirs.get(key) or [None])))
+        elif kids < 0:  # its parent had ended too: another ancestor waited for it
+            top = up_from(key)
+            if top:
+                counted[top] = counted.get(top, 0) - kids
+    return out
+
+
+def cpu_unseen(snap, prev, used):
+    """{group: CPU seconds} for work in a unit that no process explains; `used`: {cgroup: explained seconds}."""
+    out, used = {}, dict(used)
+    for cg in sorted(snap["cgs"], key=len, reverse=True):  # units inside another unit first
+        if cg not in prev["cgs"]:
+            continue
+        gap = snap["cgs"][cg] - prev["cgs"][cg] - used.get(cg, 0)
+        name = unit_group(unit_of(cg)) if gap > 0 else None
+        if name:
+            out[name] = out.get(name, 0) + gap
+            used[cg] = used.get(cg, 0) + gap
+        outer = max((o for o in snap["cgs"] if cg.startswith(o + "/")), key=len, default=None)
+        if outer:
+            used[outer] = used.get(outer, 0) + used.get(cg, 0)
+    return out
 
 
 PMON = {"off_until": 0.0}
@@ -2428,13 +2664,13 @@ def sample_use():
     paths = session_agents(sid)
     prints = {aid: fold(p, Footprint) for aid, p in paths.items()}
     dirs = own_dirs(prints, session_cwd(sid))
-    procs = read_procs()
-    now = time.time()  # when the ticks were read: the commands below take a while
+    snap = snapshot()
+    procs, now = snap["procs"], snap["t"]  # when the ticks were read: the commands below take a while
     gpu = gpu_procs()
     groups = group_all(procs)
     with USE["lock"]:
         prev, owner = USE["prev"], USE["owner"]
-        dt_ = now - prev.get("_t", now) if prev else 0
+        dt_ = now - prev["t"] if prev else 0
         owner = {k: v for k, v in owner.items() if k in procs}  # ended processes are forgotten
         TRIED.intersection_update(procs)
         # This session's Claude Code: the parent of the shells its agents' commands run in.
@@ -2448,15 +2684,29 @@ def sample_use():
                 par = by_pid.get(by_pid[pid]["ppid"]) if pid in by_pid else None
                 if who != "claude" and par and par["comm"] in ("claude", "node") and "claude" in par["cmd"]:
                     mine_claude.add(par["pid"])
-        agg = {}
         for key, p in procs.items():
             who = owner_of(p, by_pid, prints, dirs, owner, mine_claude)
-            if who == "other":
-                who = OTHER + groups[key]
-            a = agg.setdefault(who, {"cpu": 0.0, "rss": 0, "n": 0, "gpuMem": 0.0, "gpuProcs": 0, "top": []})
-            old = prev.get(key)
-            cpu = 100 * (p["ticks"] - old["ticks"]) / CLK / dt_ if old and dt_ > 0 else 0.0
-            a["cpu"] += max(0.0, cpu)
+            p["who"] = OTHER + groups[key] if who == "other" else who
+        agg, cpu, used = {}, {}, {}
+        of = lambda who: agg.setdefault(who, {"cpu": 0.0, "rss": 0, "n": 0, "gpuMem": 0.0, "gpuProcs": 0, "top": []})
+        if dt_ > 0:
+            for key, ended, sec in cpu_spent(snap, prev):
+                p = prev["procs"][ended] if ended else procs[key]
+                of(p["who"])["cpu"] += 100 * sec / dt_
+                used[p["cg"]] = used.get(p["cg"], 0) + sec
+                if p["who"] == procs[key]["who"]:
+                    cpu[key] = cpu.get(key, 0) + 100 * sec / dt_
+            for name, sec in cpu_unseen(snap, prev, used).items():
+                of(OTHER + name)["cpu"] += 100 * sec / dt_
+            if snap["busy"] is not None and prev["busy"] is not None:  # the groups add up to the machine
+                total, seen = 100 * max(0, snap["busy"] - prev["busy"]) / dt_, sum(a["cpu"] for a in agg.values())
+                if seen > total:  # by a little: the counters are not read at the same instant
+                    for a in agg.values():
+                        a["cpu"] *= total / seen
+                else:
+                    of(OTHER + "rest")["cpu"] += total - seen
+        for key, p in procs.items():
+            who, a, c = p["who"], of(p["who"]), cpu.get(key, 0.0)
             a["rss"] += p["rss"]
             a["n"] += 1
             if p["pid"] in gpu:
@@ -2464,18 +2714,19 @@ def sample_use():
                 a["gpuMem"] += gpu[p["pid"]][0] or 0
                 if gpu[p["pid"]][1] is not None:
                     a["gpuUse"] = a.get("gpuUse", 0) + gpu[p["pid"]][1]
-            if who != "claude" and not is_other(who) and (cpu >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu):
-                a["top"].append([round(cpu, 1), p["rss"], redact(p["cmd"] or p["comm"])[:120]])  # command lines only of the team's own work
+            if who != "claude" and not is_other(who) and (c >= 1 or p["rss"] >= 200e6 or p["pid"] in gpu):
+                a["top"].append([round(c, 1), p["rss"], redact(p["cmd"] or p["comm"])[:120]])  # command lines only of the team's own work
         cores, mem = 100 * (os.cpu_count() or 1), mem_total() or 1
-        fold_other(agg, lambda a: a["cpu"] / cores + a["rss"] / mem + (10 if a["gpuProcs"] else 0),
-                   lambda a, b: {**{k: a[k] + b[k] for k in ("cpu", "rss", "n", "gpuMem", "gpuProcs")}, "top": [],
-                                 **({"gpuUse": a.get("gpuUse", 0) + b.get("gpuUse", 0)} if "gpuUse" in a or "gpuUse" in b else {})})
+        none = {"cpu": 0.0, "rss": 0, "n": 0, "gpuMem": 0.0, "gpuProcs": 0, "top": []}
+        fold_other(agg, lambda a: a["cpu"] / cores + a["rss"] / mem,
+                   lambda a, b: {**a, **{k: a[k] + b[k] for k in ("cpu", "rss", "n")}},
+                   lambda a: ({**none, "cpu": a["cpu"], "rss": a["rss"], "n": a["n"]}, {**a, "cpu": 0.0, "rss": 0, "n": 0} if a["gpuProcs"] else None))
         for a in agg.values():
             a["cpu"] = round(a["cpu"], 1)
             a["top"] = sorted(a["top"], key=lambda x: (-x[0], -x[1]))[:5]
             if not a["top"]:
                 del a["top"]
-        USE["prev"] = {**{k: {"ticks": p["ticks"]} for k, p in procs.items()}, "_t": now}
+        USE["prev"] = {**snap, "procs": {k: {x: p[x] for x in ("ppid", "ticks", "kids", "cg", "who")} for k, p in procs.items()}}
         USE["owner"] = owner
         if dt_ > 0:  # the first sample has no CPU figures yet
             USE["now"] = {"t": now, "agents": agg, "gpuSeen": bool(gpu)}
@@ -2579,9 +2830,9 @@ def avg_samples(pts, step):
             for i, x in enumerate(v):
                 acc[i] += x
     cores, mb = 100 * (os.cpu_count() or 1), (mem_total() or 1e6) / 1e6
-    add = lambda a, b: [(a[i] if i < len(a) else 0) + (b[i] if i < len(b) else 0) for i in range(max(len(a), len(b)))]
     for n, by in bins.values():
-        fold_other(by, lambda a: a[0] / n / cores + a[1] / n / mb + (10 if a[2] else 0), add)
+        fold_other(by, lambda a: a[0] / n / cores + a[1] / n / mb, add_lists,
+                   lambda a: ([a[0], a[1], 0], [0, 0, *a[2:]] if a[2] else None))
     return [[k, {w: [round(a[0] / n, 1), round(a[1] / n), *(round(x / n, 1) for x in a[2:])] for w, a in by.items()}] for k, (n, by) in sorted(bins.items())]
 
 
