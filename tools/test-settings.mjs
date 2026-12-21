@@ -70,6 +70,13 @@ try {
   // every choice about commits and pushes: written, found again, and taken out by the default; near misses stay
   const git = js('QUESTIONS.find(q => q.key === "git").opts.map(o => o[1])')
   need(git[0] === '' && git.length === 4 && new Set(git).size === 4, `commit and push: choices ${JSON.stringify([...git])}`)
+  // these exact lines are in people's files, written by older versions: they stay the same answers
+  for (const [l, says] of [[C, /push only when I say/], ['- Helpers may commit and push on their own.', /push on their own/], [N, /without asking/]]) {
+    put(`- mine\n${l}\n`); await js('openSetup()'); js('setupState.scope = "personal"; drawSetupForm()')
+    const label = js(`answerLabel(QUESTIONS.find(q => q.key === "git"), savedLine(QUESTIONS.find(q => q.key === "git"), setupFile().text))`)
+    need(git.includes(l) && says.test(label), `commit and push: an older version's line reads as "${label}": ${l}`)
+  }
+  need(/feature branch.*merging into main is up to you/.test(js('answerLabel(QUESTIONS.find(q => q.key === "git"), "")')), 'commit and push: the default does not say what it does')
   for (const l of git.slice(1)) {
     put('- mine\n'); await save('git', l); same(`- mine\n${l}\n`, 'commit and push: not written'); await js('openSetup()')
     need(js('savedLine(QUESTIONS.find(q => q.key === "git"), setupFile().text)') === l, `commit and push: not found again: ${l}`)
