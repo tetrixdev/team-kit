@@ -1150,7 +1150,10 @@ def icon_entries(sid):
     for scope, d in res_dirs(session_cwd(sid)).items():
         f = d / ICON_FILE
         try:
-            raw = f.read_text(encoding="utf-8")[:ICON_MAX]
+            if f.stat().st_size > ICON_MAX:
+                errors.append(f"{f}: over {ICON_MAX // 1024} KB, not read")
+                continue
+            raw = f.read_text(encoding="utf-8")
         except FileNotFoundError:
             continue
         except OSError as err:
@@ -1169,6 +1172,31 @@ def icon_entries(sid):
             if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
                 out[k.strip()[:80]] = (scope, v.strip())
     return out, errors
+
+
+def one_grapheme(v):
+    """Whether v is one visible character as a person sees it: a letter or an emoji, with its
+    combining marks, variation selector, skin tone, keycap, tags, zero-width-joined parts, or a
+    flag (two regional indicators). Text, spaces and control characters are not."""
+    import unicodedata
+    if not v or len(v) > 40 or unicodedata.category(v[0])[0] in "CZM":
+        return False
+    ri = lambda c: 0x1F1E6 <= ord(c) <= 0x1F1FF
+    i, n = 1, len(v)
+    flag = ri(v[0])
+    while i < n:
+        c, o = v[i], ord(v[i])
+        if v[i - 1] == "\u200d" and unicodedata.category(c) == "So":
+            pass  # the next part of a zero-width-joined emoji
+        elif unicodedata.combining(c) or unicodedata.category(c) in ("Mn", "Me") or 0xFE00 <= o <= 0xFE0F or o == 0x200D \
+                or 0x1F3FB <= o <= 0x1F3FF or o == 0x20E3 or 0xE0020 <= o <= 0xE007F:
+            pass
+        elif flag and ri(c) and i == 1:
+            pass
+        else:
+            return False
+        i += 1
+    return v[-1] != "\u200d"
 
 
 def icon_file(sid, scope, value):
@@ -1202,10 +1230,10 @@ def icons_view(sid):
                 out[k] = {"src": f"/api/icon?{urlencode({'id': sid, 'type': k, 'v': int(f.stat().st_mtime)})}"}
             else:
                 errors.append(f"{ICON_FILE} ({scope}): {k}: {v!r} is not an .svg or .png file of at most {ICON_MAX // 1024} KB inside {res_dirs(session_cwd(sid))[scope]}")
-        elif len(v) <= 16:
+        elif one_grapheme(v):
             out[k] = {"emoji": v}
         else:
-            errors.append(f"{ICON_FILE} ({scope}): {k}: give an emoji or a .svg/.png file name")
+            errors.append(f"{ICON_FILE} ({scope}): {k}: give one emoji or character, or a .svg/.png file name")
     return {"icons": out, "errors": errors}
 
 
