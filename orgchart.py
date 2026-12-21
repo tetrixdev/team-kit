@@ -2271,6 +2271,20 @@ def owner_of(p, by_pid, prints, dirs, owner, mine_claude):
     return who or "other"
 
 
+def own_claude(sid, by_pid):
+    """The pids of this session's Claude Code by its own note (~/.claude/sessions/<pid>.json), so it is
+    known before any agent ran a command; without the note it is found by the shells it starts."""
+    out = set()
+    for pid, p in by_pid.items():
+        if p["comm"] == "claude":
+            try:
+                if json.loads((HOME / ".claude" / "sessions" / f"{pid}.json").read_text()).get("sessionId") == sid:
+                    out.add(pid)
+            except (OSError, ValueError, AttributeError):
+                pass
+    return out
+
+
 def sample_use():
     """One process sample: per owner its CPU % (100 = one core), memory, process count and GPU."""
     sid = DEFAULT
@@ -2288,7 +2302,7 @@ def sample_use():
         TRIED.intersection_update(procs)
         # This session's Claude Code: the parent of the shells its agents' commands run in.
         by_pid = {p["pid"]: p for p in procs.values()}
-        mine_claude = set()
+        mine_claude = own_claude(sid, by_pid)
         order = sorted(procs.values(), key=lambda p: p["start"])  # parents before children
         for _ in range(2):  # a second pass: a shell found in pass one names its Claude Code
             for p in order:
