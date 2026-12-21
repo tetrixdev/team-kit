@@ -306,13 +306,13 @@ function drawChat() {
   box.style.height = "";
   const items = chatItems();
   box.style.paddingTop = Math.max(0, chat.clientHeight - 40) + "px";  // so the first message can stand at the bottom line
-  box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + items.map((it, i) => `<div class="ci" data-i="${i}">${itemHtml(it)}</div>`).join("");
+  box.innerHTML = (items.length ? "" : `<p class="muted">Nothing said here in the loaded time.</p>`) + chatHtml(items, src, (h, i) => `<div class="ci" data-i="${i}">${h}</div>`);
   // Messages under 2 px apart on the bars (voice lines a second apart) count as one stop: the chat
   // shows them together instead of jumping a whole message for a pixel of bar movement.
   let P = -Infinity, prev = -Infinity; tl.cmap = []; tl.cels = []; tl.cur = -1; tl.chatHover = null;
   for (const el of box.querySelectorAll(".ci")) {
     const it = items[+el.dataset.i], B = el.offsetTop + el.offsetHeight, last = tl.cmap[tl.cmap.length - 1];
-    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: it.kind === "voice" ? (/^user/i.test(it.who) ? "user" : "assistant") : it.kind });
+    tl.cels.push({ el, top: el.offsetTop, h: el.offsetHeight, t: it.t, kind: { you: "user", claude: "assistant" }[speaker(it)] || "note" });
     prev = P; P = Math.max(P, Y(it.t));
     if (last && P - prev < 2) last.B = B; else tl.cmap.push({ P, B });
   }
@@ -505,7 +505,7 @@ function chatLinks(g, G, off, leadL) {
   if (cur !== tl.cur) {
     let hl = $("#tlcur"); if (!hl) { hl = document.createElement("div"); hl.id = "tlcur"; $("#tlchatin").prepend(hl); }
     const c = cels[cur]; hl.style.display = c ? "block" : "none";
-    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; }
+    if (c) { hl.style.transform = `translateY(${c.top}px)`; hl.style.height = c.h + "px"; hl.style.setProperty("--hk", c.kind === "user" ? "var(--accent)" : c.kind === "assistant" ? inkOf("lead") : "var(--muted)"); }
     tl.cur = cur;
   }
   const accent = cssVar("--accent"), lead = inkOf("lead"), muted = cssVar("--muted"), xl = -GAP, mid = (xl + leadL) / 2;

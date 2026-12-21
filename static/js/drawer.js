@@ -20,7 +20,25 @@ function callRow(c) {
       <pre>${esc(c.input)}</pre>${c.result !== null ? `<pre class="${c.error ? "err" : ""}">${esc(c.result)}</pre>` : ""}</div>` : ""}</div>`;
 }
 
-function itemHtml(m) {
+// Who speaks in a chat row: "you" (the person, typed or aloud on a call), "claude" (the agent's own
+// words, typed or aloud), "sys" (rows Claude Code writes in the person's place), null (tools, notes).
+function speaker(m) {
+  if (m.kind === "voice") return /^user/i.test(m.who) ? "you" : "claude";
+  if (m.kind === "user") return personSaid(m) ? "you" : "sys";
+  return m.kind === "assistant" ? "claude" : null;
+}
+const fi = (code, cls = "") => `<i class="fi ${cls}" aria-hidden="true">&#x${code};</i>`;  // a Font Awesome solid glyph
+// The two sides of a conversation: in the lead's chat (and the call) the person and Claude; in a
+// helper's chat the lead (who briefs it) and the helper.
+function sides(src) {
+  const h = src && src !== "lead" && src !== "call" ? lastData?.helpers?.find(x => x.id === src) : null;
+  if (!h) return { you: { name: "You", av: `<span class="av you">${fi("f007")}</span>` }, claude: { name: "Claude", av: badge("lead", "L", "av") } };
+  const n = short(h.type || "helper");
+  return { you: { name: "Lead", av: badge("lead", "L", "av") }, claude: { name: n, av: badge(h.type, n.slice(0, 1).toUpperCase(), "av") } };
+}
+// One row. prev is the speaker of the message before (tools and notes between keep a run together):
+// a run of messages from one speaker shows its name, logo and time once.
+function itemHtml(m, prev = null, S = sides()) {
   if (m.kind === "tools") {
     const key = "r:" + m.key, open = opened.has(key) || m.calls.length === 1 && opened.has("c:" + m.calls[0].id);
     if (m.calls.length === 1) {  // one call has no list: the row is the call
@@ -30,8 +48,20 @@ function itemHtml(m) {
       ${open ? `<div class="calls">${m.calls.map(callRow).join("")}</div>` : ""}</div>`;
   }
   if (m.kind === "note") return `<div class="note">${m.detail ? `<details><summary>${esc(m.text)}</summary><pre>${esc(m.detail)}</pre></details>` : esc(m.text)}</div>`;
-  if (m.kind === "voice") return `<div class="msg voice"><span class="who">${esc(m.who)}</span>${esc(m.text)}</div>`;
-  return `<div class="msg ${m.kind}">${m.kind === "assistant" ? "" : '<span class="who">You</span>'}<div class="md">${md(m.text)}</div></div>`;
+  const who = speaker(m), voice = m.kind === "voice", t = m.t ? clock(+m.t) : "";
+  if (who === "sys") return `<div class="note sys"><details><summary>${esc((m.text || "").replace(/<[^>]*>/g, " ").trim().slice(0, 80))}</summary><div class="md">${md(m.text)}</div></details></div>`;
+  const s = S[who], cont = prev === who + (voice ? "v" : "");
+  const hd = `<div class="hd">${s.av}<b>${esc(s.name)}</b>${voice ? `<span class="mic" title="said aloud on the call">${fi("f130")}</span>` : ""}<time>${t}</time></div>`;
+  return `<div class="msg ${who} ${voice ? "voice" : ""} ${cont ? "cont" : ""}" title="${esc(t)}">${cont ? "" : hd}<div class="md">${voice ? esc(m.text) : md(m.text)}</div></div>`;
+}
+// Rows for a list of items, with the grouping above. wrap(html, i) may wrap each row.
+function chatHtml(items, src, wrap = h => h) {
+  const S = sides(src); let prev = null;
+  return items.map((m, i) => {
+    const h = wrap(itemHtml(m, prev, S), i), w = speaker(m);
+    if (w === "you" || w === "claude") prev = w + (m.kind === "voice" ? "v" : ""); else if (w === "sys") prev = null;
+    return h;
+  }).join("");
 }
 
 let convo = null;
@@ -48,7 +78,7 @@ function drawConversation(scroll = false) {
   const body = $("#dbody"), d = convo || {items: []};
   const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 30;
   body.innerHTML = (d.total > d.items.length ? `<p class="muted">Showing the last ${d.items.length} of ${d.total} entries.</p>` : "") +
-    (d.items || []).map(itemHtml).join("");
+    chatHtml(d.items || [], openAgent);
   if (scroll || atBottom) body.scrollTop = body.scrollHeight;
 }
 

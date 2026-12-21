@@ -33,12 +33,27 @@
   aside .head h2 { margin: 0; font-size: 15px; }
   aside .head button { margin-left: auto; font: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); padding: 2px 10px; cursor: pointer; }
   aside .body { overflow-y: auto; padding: 14px 18px 40px; }
-  .msg { margin: 0 0 12px; font-size: 13.5px; line-height: 1.5; word-wrap: break-word; }
-  .msg.user { margin-left: 12%; padding: 8px 12px; border-radius: 12px 12px 2px 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
-  .msg.assistant { padding: 2px 2px; }
-  .msg.voice { padding: 4px 10px; border-left: 3px solid var(--accent); font-size: 13px; }
-  .msg.voice .who { font-style: normal; }
-  .msg .who { font-size: 11px; font-weight: 600; color: var(--muted); display: block; margin-bottom: 2px; }
+  /* Chat: the person's words warm and on the right, Claude's neutral on the left with the lead's logo;
+     lines said aloud on the call carry a microphone and the call's green. Tools and notes stay quiet. */
+  :root { --call: #1f8f5f; --you: var(--accent); }
+  @media (prefers-color-scheme: dark) { :root { --call: #3fbf86; } }
+  .msg { margin: 14px 0 4px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+  .msg.cont { margin-top: 3px; }
+  .msg .hd { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11.5px; line-height: 18px; min-width: 0; }
+  .msg .hd b { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg .hd time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+  .msg .av { width: 18px; height: 18px; border-radius: 50%; font-size: 9.5px; }
+  .msg .av.you { display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--you); color: #fff; }
+  .fi { font-family: "tk-fa-s"; font-weight: 900; font-style: normal; line-height: 1; -webkit-font-smoothing: antialiased; }
+  .msg .mic { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; font-size: 8.5px; color: var(--call); background: color-mix(in srgb, var(--call) 16%, transparent); flex: none; }
+  .msg.you { margin-left: max(18%, 28px); }
+  .msg.you .hd { flex-direction: row-reverse; }
+  .msg.you > .md { padding: 7px 11px; border-radius: 14px 4px 14px 14px; background: color-mix(in srgb, var(--you) 15%, var(--card)); border: 1px solid color-mix(in srgb, var(--you) 32%, transparent); }
+  .msg.you.cont > .md { border-top-right-radius: 14px; }
+  .msg.claude > .md { padding: 0 2px 0 24px; }
+  .msg.voice > .md { font-size: 13px; }
+  .msg.claude.voice > .md { margin: 0 10% 0 24px; padding: 6px 10px; border-radius: 4px 14px 14px 14px; background: color-mix(in srgb, var(--call) 8%, transparent); border: 1px solid color-mix(in srgb, var(--call) 22%, transparent); }
+  .msg.you.voice > .md { border-style: dashed; border-color: color-mix(in srgb, var(--you) 55%, transparent); }  /* dashed: said aloud, as the lines on the bars */
   .md p { margin: 0 0 .55em; } .md p:last-child { margin-bottom: 0; }
   .md h4 { margin: .7em 0 .3em; font-size: 13.5px; }
   .md ul, .md ol { margin: .2em 0 .6em; padding-left: 1.3em; } .md li { margin: .1em 0; }
@@ -50,12 +65,14 @@
   .md table { border-collapse: collapse; font-size: .95em; }
   .md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
   .md th { background: color-mix(in srgb, var(--line) 35%, transparent); font-weight: 600; }
-  .note { margin: 0 0 10px; font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; }
-  .note::before { content: "•"; }
-  .note details summary { cursor: pointer; }
+  .note { margin: 4px 0 4px 24px; font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; opacity: .8; min-width: 0; }
+  .note::before { content: "·"; }
+  .note details { min-width: 0; } .note details summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note pre { white-space: pre-wrap; font-size: 11.5px; margin: 4px 0 0; }
-  .run { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; overflow: hidden; }
-  .run > button, .call > button { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: center; width: 100%; padding: 6px 10px; cursor: pointer; }
+  .note.sys .md { font-size: 12px; margin-top: 4px; }
+  .run { margin: 4px 0 4px 24px; border: 0; border-left: 2px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 0 6px 6px 0; font-size: 12px; color: var(--muted); overflow: hidden; }
+  .run.open, .run:has(.call.open) { border-left-color: var(--muted); color: var(--ink); background: color-mix(in srgb, var(--line) 14%, transparent); }
+  .run > button, .call > button { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: center; width: 100%; padding: 3px 8px; cursor: pointer; }
   .run > button:hover, .call > button:hover { background: color-mix(in srgb, var(--line) 30%, transparent); }
   .chev { width: 10px; flex: none; color: var(--muted); transition: transform .12s; }
   .open > button > .chev { transform: rotate(90deg); }
@@ -129,12 +146,14 @@
   #tllabels { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
   .sh { gap: 4px; pointer-events: auto; background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 2px 6px; }
   .tl-edge { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-size: 12px; color: var(--muted); z-index: 2; }
-  #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld)); overflow-y: auto; padding: 0 6px; scrollbar-width: thin; overscroll-behavior: contain; }
-  #tlchat .msg.user { border-left: 3px solid var(--accent); }
-  #tlchat .ci { padding: 3px 6px; margin: 0 -6px; border-radius: 9px; }
-  /* The highlight of the message at the bottom line: one box that moves, so no message restyles while scrolling. */
+  #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld)); overflow-y: auto; overflow-x: hidden; padding: 0 8px; scrollbar-width: thin; overscroll-behavior: contain; }
+  #tlchat .ci { padding: 1px 8px; margin: 0 -8px; border-radius: 10px; }
+  #tlchat .ci:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  /* The highlight of the message at the bottom line: one box that moves, so no message restyles while scrolling.
+     Its colour is that of the message's line to the bars (--hk). */
   #tlchatin { position: relative; }
-  #tlcur { position: absolute; left: -6px; right: -6px; top: 0; pointer-events: none; border-radius: 9px; display: none; background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
+  #tlcur { --hk: var(--muted); position: absolute; left: -8px; right: -8px; top: 0; pointer-events: none; border-radius: 10px; display: none; background: color-mix(in srgb, var(--hk) 7%, transparent); box-shadow: inset 3px 0 0 var(--hk), inset 0 0 0 1px color-mix(in srgb, var(--hk) 28%, transparent); transition: transform .12s ease-out, height .12s ease-out; }
+  @media (prefers-reduced-motion: reduce) { #tlcur { transition: none; } }
   .tl-detail { position: sticky; bottom: 0; z-index: 12; height: var(--tld); background: var(--card); border-top: 1px solid var(--line); padding: 6px 14px; overflow: hidden; }
   .tl-detail .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; font-size: 12.5px; }
   .tl-detail .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
