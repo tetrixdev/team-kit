@@ -167,7 +167,7 @@ class Summary:
             self.title = e.get("summary") or e.get("title") or None
         if e.get("type") == "system" and e.get("subtype") == "local_command":  # the last '/voice call' start or end
             mk = CALL_MARK.search(str(e.get("content") or ""))
-            if mk:
+            if mk and (self.call["open"] or mk.group(1) != "Not on a call"):
                 self.call = {"open": mk.group(1) == "Started a call", "since": e.get("timestamp")}
 
     def view(self):
@@ -203,7 +203,9 @@ def definitions(cwd):
     return defs
 
 
-CALL_MARK = re.compile(r"<local-command-stdout>(Started a call|Ended the call)")
+# A call ended by voice leaves no "Ended the call" row; "Not on a call" (the answer to a later
+# '/voice hangup') is then the first sign that it is over.
+CALL_MARK = re.compile(r"<local-command-stdout>(Started a call|Ended the call|Not on a call)")
 
 
 def session_view(sid):
@@ -316,6 +318,7 @@ class Conversation:
 
     def __init__(self):
         self.items, self.calls, self.heard, self.run = [], {}, set(), None
+        self.on_call = False
 
     def add(self, item):
         self.items.append(item)
@@ -344,8 +347,9 @@ class Conversation:
             return
         if kind == "system" and e.get("subtype") == "local_command":
             mk = CALL_MARK.search(str(e.get("content") or ""))
-            if mk:
-                add({"kind": "note", "text": "Call started" if mk.group(1) == "Started a call" else "Call ended", "detail": "", "time": when})
+            if mk and (self.on_call or mk.group(1) != "Not on a call"):
+                self.on_call = mk.group(1) == "Started a call"
+                add({"kind": "note", "text": "Call started" if self.on_call else "Call ended", "detail": "", "time": when})
             return
         if kind not in ("user", "assistant"):
             return

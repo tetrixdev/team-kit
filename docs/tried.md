@@ -415,3 +415,4 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - The test's flood from a frame inside failed about 1 in 5: the browser had slowed that frame's timer (300 messages in 3 s), so there was no flood. The test now counts what arrived and tries again.
   - Large pictures: the pixel count is read from the file's first bytes, and past 60 million for one or 100 million together it is left out and counted.
   - A page whose own rules (CSP) forbid inline styles still can't be drawn: the tool says so.
+- **"On a call" stayed after a call ended by voice** (fixed): such an end leaves no "Ended the call" row in the log, so the answer "Not on a call" to a later `/voice hangup` now closes an open call too (header and chat). It adds nothing when no call was open. Until that row comes the log gives no sign of the end. Test: `tools/test-call.py`, in `check.sh --quick`.
