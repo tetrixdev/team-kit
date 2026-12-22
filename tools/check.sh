@@ -120,7 +120,7 @@ TEAM_CHART_PROJECTS="$FX" python3 -I "$DIR/orgchart.py" "$SID" --port "$PORT" > 
 for i in $(seq 100); do grep -q 'http://127.0.0.1:' "$W/srv.log" && break; kill -0 $SRV 2>/dev/null || break; sleep 0.05; done
 URL=$(grep -o 'http://127.0.0.1:[0-9]*' "$W/srv.log" | head -1)
 if [ -z "$URL" ]; then bad "orgchart.py did not start: $(tail -5 "$W/srv.log")"; else
-  if out=$(python3 - "$URL" "$SID" "$(dirname "$SJ")/$SID/subagents" <<'PY'
+  if out=$(python3 - "$URL" "$SID" "$(dirname "$SJ")/$SID/subagents" "$DIR" <<'PY'
 import json, sys, glob, os, urllib.request
 base, sid, sub = sys.argv[1:4]
 def get(p, raw=False):
@@ -131,6 +131,15 @@ def need(c, m):
     if not c: errs.append(m)
 page = get("/", True).decode()
 need("<script" in page and "</html>" in page.lower(), "/ is not the page")
+import re
+src = re.findall(r'<script src="/static/js/([a-z]+\.js)">', open(os.path.join(sys.argv[4], "orgchart.html")).read())
+need(src and [m for m in re.findall(r"//# sourceURL=/static/js/([a-z]+\.js)\n</script>", page)] == src and '<style id="pagecss">' in page and "/static/orgchart.css\"" not in page.split("<body>")[0], "/ does not carry all its scripts and its stylesheet")
+need(len(re.findall(r"<script\b", page, re.I)) == len(src) == len(re.findall(r"</script", page, re.I)), "/: a script's own text opens or closes a script element")
+part = {d["part"]: d["data"] for d in map(json.loads, get(f"/api/first?id={sid}&window=3600", True).splitlines())}
+need(sorted(part) == sorted("sessions icons session timeline conversation usage resources strips".split()), f"/api/first: parts {sorted(part)}")
+now = get(f"/api/timeline?id={sid}&window=3600")
+need([a["id"] for a in part["timeline"]["agents"]] == [a["id"] for a in now["agents"]] and len(part["session"]["helpers"]) == len(now["agents"]) - 1, "/api/first: not what /api/timeline and /api/session say")
+need([d["part"] for d in map(json.loads, get("/api/first?id=none&window=3600", True).splitlines())] == ["sessions", "icons", "resources", "session", "timeline"], "/api/first of an unknown session: only what there is to say")
 need(any(s["id"] == sid for s in get("/api/sessions")), "/api/sessions misses the fixture session")
 s = get(f"/api/session?id={sid}")
 metas = glob.glob(os.path.join(sub, "agent-*.meta.json"))

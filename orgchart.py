@@ -4774,6 +4774,45 @@ PANE_CORS = {".js", ".mjs", ".css", ".wasm", ".woff2", ".woff", ".ttf", ".otf"}
 PANE_NO_LOOK = "a page shown by url can't be scrolled or read from here (only file and html can); if it has anchors, give its url with #anchor"
 
 
+def page_html():
+    """The page with its stylesheet and scripts put in: one request to the first picture instead of 17. The
+    files stay as they are (no build step; edit and reload); a script's errors still name its own file."""
+    def script(m):
+        try:
+            js = (HERE / "static" / "js" / m[1]).read_text(encoding="utf-8")
+        except OSError:
+            return m[0]
+        js = re.sub(r"<(?=!--|/?script)", r"\\x3C", js, flags=re.I)  # in a string or a comment: else it would end the element
+        return f"<script>{js}\n//# sourceURL=/static/js/{m[1]}\n</script>"
+    html = PAGE.read_text(encoding="utf-8").replace("{{TOKEN}}", TOKEN)
+    html = re.sub(r'<script src="/static/js/([a-z]+\.js)"></script>', script, html)
+    try:
+        css = CSS.read_text(encoding="utf-8")
+    except OSError:
+        return html
+    return html if "</style" in css.lower() else html.replace('<link rel="stylesheet" href="/static/orgchart.css">', f'<style id="pagecss">{css}</style>', 1)
+
+
+def first_parts(sid, window, step=None):
+    """What a page draws first, part by part: (name, data). A part that fails is left out: the page then asks for it."""
+    start = [None]
+
+    def line():
+        d = timeline(sid, window)
+        start[0] = d.get("start")
+        return d
+    since = lambda: max(0, start[0] - 120)
+    for name, make in (("sessions", lambda: [{**s, "path": None} for s in sessions()[:40]]), ("icons", lambda: icons_view(sid)), ("resources", resources_view),
+                       ("session", lambda: session_view(sid)), ("timeline", line), ("conversation", lambda: conversation(sid, "lead", start[0])),
+                       ("strips", lambda: resources_view(True, since())["hist"]), ("usage", lambda: usage_view(sid, True, since(), None, step))):
+        if name == "conversation" and start[0] is None:
+            return  # an unknown session: the rest goes by the timeline's start
+        try:
+            yield name, make()
+        except Exception as err:
+            print(f"/api/first: {name}: {type(err).__name__}: {err}", flush=True)
+
+
 class PaneError(Exception):
     pass
 
@@ -5681,7 +5720,20 @@ class H(BaseHTTPRequestHandler):
         if not self.own_page():
             return self.send_error(403)
         if u.path == "/":
-            self.send(PAGE.read_bytes().replace(b"{{TOKEN}}", TOKEN.encode()), "text/html")
+            self.send(page_html().encode(), "text/html")
+        elif u.path == "/api/first":  # one JSON line per part, each sent as soon as it is known
+            RES["wanted"] = time.time(); res_start()
+            num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            try:
+                for name, data in first_parts(q.get("id") or DEFAULT, int(num("window") or 0), num("step")):
+                    self.wfile.write(json.dumps({"part": name, "data": data}).encode() + b"\n")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         elif u.path == "/api/tweaks":
             if not self.token_ok():
                 return self.send_error(403)
@@ -6007,6 +6059,7 @@ if __name__ == "__main__":
         os._exit(128 + sig)
     for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", signal.SIGTERM)):
         signal.signal(sig, on_signal)
+    sys.setswitchinterval(0.0005)  # a thread that reads files waits this long (else 5 ms) per file for one that computes: 17 files make the page
     all_s = sessions()
     if not all_s:
         sys.exit("No Claude Code sessions found in ~/.claude/projects")

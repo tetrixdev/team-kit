@@ -1,7 +1,7 @@
 // The session list, refresh (what the server says now, and what Claude asked the page to show) and the live connection.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 async function loadSessions() {
-  const list = await (await fetch("/api/sessions")).json();
+  const list = await first("sessions") ?? await (await fetch("/api/sessions")).json();
   if (!sid && list.length) sid = list[0].id;
   $("#sessions").innerHTML = list.map(s =>
     `<option value="${esc(s.id)}" ${s.id === sid ? "selected" : ""}>${esc(s.project.replace(/^-/, "/").replace(/-/g, "/"))} · ${esc(s.id.slice(0,8))} · ${ago(s.mtime)}</option>`).join("");
@@ -12,7 +12,7 @@ async function refresh() {
   if (busy) { again = true; return; }  // one at a time; catch up once after
   busy = true;
   try {
-    const d = await (await fetch(`/api/session?id=${encodeURIComponent(sid)}`)).json();
+    const d = await first("session", sid) ?? await (await fetch(`/api/session?id=${encodeURIComponent(sid)}`)).json();
     lastData = d;
     const v = d.view;  // Claude can choose what the page shows
     const call = d.call || {};
@@ -56,9 +56,9 @@ function connect() {
   // canvas views repaint with the new colours. window.cssReady is false until the new one applies.
   live.addEventListener("css", e => {
     if (window.cssVersion && window.cssVersion !== e.data) {
-      const old = document.querySelector('link[rel="stylesheet"][href^="/static/orgchart.css"]');
+      const old = document.querySelector('#pagecss, link[rel="stylesheet"][href^="/static/orgchart.css"]');  // the server puts it into the page as <style id="pagecss">
       if (old) {
-        const nu = old.cloneNode(); nu.href = `/static/orgchart.css?v=${encodeURIComponent(e.data)}`;
+        const nu = Object.assign(document.createElement("link"), { rel: "stylesheet" }); nu.href = `/static/orgchart.css?v=${encodeURIComponent(e.data)}`;
         window.cssReady = false;
         nu.onload = () => { old.remove(); window.cssReady = true; dispatchEvent(new Event("resize")); };
         nu.onerror = () => { nu.remove(); window.cssReady = true; };

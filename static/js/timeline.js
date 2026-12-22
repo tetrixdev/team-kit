@@ -35,7 +35,7 @@ const endOf = a => a.done ? (a.last ?? a.first) : tl.end;
 function startTimeline() {
   document.body.classList.add("timeline"); document.documentElement.classList.add("tlv");
   const p = new URLSearchParams(location.search); if (p.has("view")) { if (p.get("view") === "overview") { tl.day = true; p.set("zoom", "day"); } p.delete("view"); history.replaceState(null, "", "?" + p); }  // view=overview: a tab that show_in_chart opened
-  loadTimeline(true);
+  return loadTimeline(true);
 }
 $("#tlzoom").innerHTML = ZOOMS.map(([v, l, t]) => `<button type="button" data-zoom="${v}" title="${t}">${l}</button>`).join("");
 $("#tlzoom").onclick = e => { const b = e.target.closest("[data-zoom]"); if (b && tl.lo !== null) setDay(b.dataset.zoom === "day"); };
@@ -96,10 +96,10 @@ async function loadTimeline(force) {
   try {
     tl.lastFetch = Date.now();
     if (tl.lo === null) {  // first load: the last hour (or ?win=), whole segments
-      const d = await api("timeline", `window=${tl.day ? Math.ceil(Date.now() / 1000 - dayStart() + 60) : tl.win}`);
+      const got = tl.day === FIRST.day && tl.win === (tl.day ? tl.win : FIRST.win), d = await (got ? first("timeline", sid) : undefined) ?? await api("timeline", `window=${tl.day ? Math.ceil(Date.now() / 1000 - dayStart() + 60) : tl.win}`);
       if (d.error) { $("#tledge").textContent = d.error; throw 0; }
       takeAgents(d); tl.lo = d.start; tl.end = d.end; tl.prev = d.prev; tl.msgs = new Map(d.messages.map(m => [m.id, m])); mergeSegs(d, null);
-      const srcs = convSrcs(), cs = await Promise.all(srcs.map(s => convQ(s, tl.lo)));  // the list once: tl.src may change while waiting
+      const srcs = convSrcs(), cs = await Promise.all(srcs.map(async s => (got && s === "lead" ? await first("conversation", sid) : undefined) ?? convQ(s, tl.lo)));  // the list once: tl.src may change while waiting
       srcs.forEach((s, i) => tl.conv[s] = cs[i].items || []);
     } else {  // live: the tail again, from a little before the last end
       const cut = Math.max(tl.lo, tl.end - 300), d = await api("timeline", `window=${Math.ceil(Date.now() / 1000 - cut + 5)}`);
@@ -111,7 +111,8 @@ async function loadTimeline(force) {
       srcs.forEach((s, i) => { const old = had[i] && tl.conv[s];  // asked for whole: it replaces what tlShow fetched meanwhile, else every row stands twice
         tl.conv[s] = old ? old.filter(it => it.t < from).concat(cs[i].items || []) : (cs[i].items || []); });
     }
-    await loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
+    const strips = loadRes(tl.resT ? tl.resT + 0.01 : tl.lo - 120);
+    if (await Promise.race([strips, new Promise(r => setTimeout(r, 40, "late"))]) === "late") { layout(); await strips; }  // the columns and the chat don't wait for the strips
     layout(); if (tl.day && tl.lo > dayStart() + 0.5) setTimeout(ensureDay);
   } catch (e) { if (e !== 0) { console.error(e); window.tlError = String(e?.stack || e); $("#tldetail").innerHTML = `<div class="muted">${e instanceof TypeError && /fetch/i.test(e.message) ? "Can't reach the org chart server." : "The timeline could not be drawn: " + esc(String(e.message || e))}</div>`; } }
   tl.busy = false;
@@ -224,7 +225,7 @@ function buildLanes() {
 // reset or a clean-up (a budget: Claude usage, disk space) is not. History kept by the server, also over restarts. ----
 async function loadRes(after, before) {
   try {
-    const h = (await (await fetch(`/api/resources?hist=1&after=${Math.max(0, after)}${before ? "&before=" + before : ""}`)).json()).hist || {};
+    const h = await (tl.resT || before ? undefined : first("strips", sid)) ?? (await (await fetch(`/api/resources?hist=1&after=${Math.max(0, after)}${before ? "&before=" + before : ""}`)).json()).hist ?? {};
     tl.res ||= {};
     for (const [n, v] of Object.entries(h)) {
       const m = tl.res[n] ||= { label: v.label, kind: v.kind, points: [] }; m.label = v.label; Object.assign(m.measure ||= {}, v.measure);

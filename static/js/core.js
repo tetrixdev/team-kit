@@ -140,8 +140,9 @@ let ICONS = {};
 const FA_FACE = { s: ["tk-fa-s", "fa-solid-900", 900], r: ["tk-fa-r", "fa-regular-400", 400], b: ["tk-fa-b", "fa-brands-400", 400] };
 async function loadIcons(strict = false) {  // strict: throw on failure, so start-up retries
   try {
-    const r = await fetch(`/api/icons?id=${encodeURIComponent(sid)}`); if (!r.ok) throw new Error(`icons ${r.status}`);
-    const d = await r.json(); ICONS = d.icons || {};
+    let d = await first("icons", sid);
+    if (!d) { const r = await fetch(`/api/icons?id=${encodeURIComponent(sid)}`); if (!r.ok) throw new Error(`icons ${r.status}`); d = await r.json(); }
+    ICONS = d.icons || {};
     if (!$("#fafaces") && d.fa) document.head.insertAdjacentHTML("beforeend", `<style id="fafaces">${Object.values(FA_FACE).map(([fam, file, w]) =>
       `@font-face{font-family:"${fam}";font-style:normal;font-weight:${w};font-display:block;src:url(/vendor/fontawesome/${file}.woff2?v=${encodeURIComponent(d.fa)}) format("woff2")}`).join("")}</style>`);
   } catch (e) { if (strict) throw e; }

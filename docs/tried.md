@@ -450,3 +450,22 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
     - A clear layer instead of `inert` (stayed): sees the press and the wheel, and passes them on to Claude's own HTML.
     - Test: `node tools/browser/keyboard.mjs`.
 - **Waiting with `while pgrep -f <name>`** (named in every role's rules). The loop's own shell holds the name in its command line, so it always runs to its timeout: `timeout 4 bash -c 'while pgrep -f "no-such-prog-xyz" ...'` took 4.0 s with no such program. Two Breakers used it four times in one hour, with timeouts of 100, 60, 60 and 170 s. A refusal in the hook, like the one for a leading `sleep`, is not built: it is a new block for everyone who uses the plugin, so the person decides.
+
+## Opening the page faster (December 2026)
+
+Measured with `tools/loadtime.mjs` on a frozen session (385 MB of logs, 106 helpers), old and new alternating, medians of 15, headless Edge from WSL, load 3-4 on 20 cores.
+
+| | before | now | floor (a page of one word) |
+|---|---|---|---|
+| first paint | 60 ms | 72 ms | 36 ms |
+| timeline and chat drawn | 449 ms | 174 ms | 48 ms |
+| last first request done | 374 ms | 193 ms | |
+| requests | 29 | 4 | |
+
+- **All first data in one request** (stayed; most of the gain): `/api/first` sends sessions, logos, resources, session, timeline, chat, strips and usage as lines, each as soon as it is known; `first.js` asks for it in the head. Before, five requests waited for each other, and three that ran at once shared one Python core: the timeline took 150-360 ms instead of its own 21 ms.
+- **Live connection after the first picture** (stayed): it starts with an `update`, which asked for the session and timeline again while the first were still being made. At the latest after 1.5 s.
+- **Stylesheet and scripts in the page** (stayed): 16 requests fewer. First paint did not get faster by it here (72 against 60 ms): the browser now runs the scripts before it paints. It matters where a round trip costs more (tailnet).
+- **The columns don't wait for the strips** (stayed): over 40 ms late, they are drawn without, then again.
+- **`sys.setswitchinterval(0.0005)`** (stayed): with the page put together from 17 files, a just started server gave it out after 150 ms: each file read waited up to 5 ms for a computing thread. Now 34-48 ms (before all this 76-115 ms).
+- **A just started server** is not helped: 3.6-3.9 s to the timeline before and after, the time it reads the logs.
+- Left: about 50-70 ms of the browser's own layout, most of it the chat's rows (all of the loaded hour are laid out, though about ten show).

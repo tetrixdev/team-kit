@@ -62,7 +62,7 @@ function gpuAt(p, t) {
   return `<div class="sm" style="margin-top:4px">Graphics card${w ? `: drawing ${Math.round(w[1])} W` : ""}</div>` +
     (who.length ? `<div style="font-size:12.5px">has the graphics card open: <b>${esc(who.join(", "))}</b></div><div class="muted" style="font-size:11.5px">${GPU_NOTE(Object.values(p[1]).some(v => v[3] != null))}</div>` : "");
 }
-async function loadUsage() { try { use = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
+async function loadUsage() { try { use = await FIRST.parts.get("usage")?.value ?? await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}`)).json(); useDrawn(); } catch {} }
 function useDrawn() { if (res) drawResources(); tl.headKey = ""; if (tl.lo !== null) paint();
   if (typeof tl !== "undefined" && tl.lo !== null && Date.now() - (uh.at || 0) > 20000) {  // the bands and the hover's tokens follow the samples
     uh.at = Date.now(); loadUseHist(tl.lo - 120).then(() => { resLines(); tl.headKey = ""; paint(); });
@@ -89,7 +89,8 @@ async function loadUseHist(after, before) {
   const live = !before, step = tl.day ? 60 : 0;
   const a = live && uh.lastT ? uh.lastT + 0.01 : after;
   try {
-    const d = await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
+    if (live) uh.at = Date.now();
+    const d = await (live && !uh.lastT ? first("usage", sid) : undefined) ?? await (await fetch(`/api/usage?id=${encodeURIComponent(sid)}&hist=1&after=${Math.max(0, a)}${before ? "&before=" + before : ""}${step ? "&step=" + step : ""}`)).json();
     if (d.cpus) { uh.cpus = d.cpus; uh.mem = d.memTotal || 0; }
     if (d.procHist?.length) {
       for (const p of d.procHist) greyOthers(p[1]);

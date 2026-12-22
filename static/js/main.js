@@ -13,7 +13,10 @@ if (missing.length) {
   let last = 0; try { last = +sessionStorage.getItem("teamKitReloadAt") || 0; } catch {}
   if (Date.now() - last > 10000) setTimeout(() => { try { sessionStorage.setItem("teamKitReloadAt", Date.now()); } catch {} location.reload(); }, 1000);
 } else startUp().then(async () => {
-  startTimeline(); refresh(); connect(); loadResources(); loadUsage();
+  const drawn = startTimeline(); refresh(); loadResources(); loadUsage();
+  // The live connection starts with an 'update' that asks for everything again: after the first picture, not
+  // while it is being made. A server that is slow to answer (it reads a big session for the first time) does not hold it back.
+  Promise.race([drawn, new Promise(r => setTimeout(r, 1500))]).finally(connect);
   // A link with panel=settings opens the Settings panel (panel=setup: the older name), panel=agents the Agents view.
   if (["settings", "setup", "agents"].includes(params.get("panel"))) { const p = new URLSearchParams(location.search); p.delete("panel"); history.replaceState(null, "", "?" + p); params.get("panel") === "agents" ? openAgents() : openSetup(); }
 });

@@ -122,5 +122,5 @@ function drawBudgets() {
   for (const el of old.values()) el.remove();
   if (budShown) budPop(budShown.isConnected ? budShown : null);
 }
-async function loadResources() { try { res = await (await fetch("/api/resources")).json(); drawResources(); } catch {} }
+async function loadResources() { try { res = await first("resources") ?? await (await fetch("/api/resources")).json(); drawResources(); } catch {} }
 setInterval(() => { if (res) drawResources(); }, 15000);  // keeps "checked 20s ago" current between updates
