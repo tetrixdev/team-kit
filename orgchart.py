@@ -4141,6 +4141,9 @@ PANE_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 PANES = {}  # session id -> {"stamp": the state file's mtime, "rev", "pane", "closed"}; see pane_load
 PANE_CALLS = {}  # session id -> [calls that came in, the number of the last one that changed what is shown]
 PANE_LOCK = threading.RLock()
+PANE_LOOKS = {}  # session id -> {number: a question to its tabs, "what is in view", with their answers}; see pane_look
+PANE_LOOKED = threading.Condition()
+PANE_SEEN_MAX = 64000  # characters a shown page may answer
 PANE_TYPES = {  # what a web page is made of; any other file next to it is not served
     ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
     ".json": "application/json", ".map": "application/json", ".wasm": "application/wasm", ".txt": "text/plain", ".csv": "text/csv",
@@ -4152,6 +4155,9 @@ PANE_TYPES = {  # what a web page is made of; any other file next to it is not s
 # Module scripts, fonts and wasm load only with a CORS header, since the sandboxed page's origin is
 # opaque ("null"). Only for these: a page shown from a folder must not read the data files beside it.
 PANE_CORS = {".js", ".mjs", ".css", ".wasm", ".woff2", ".woff", ".ttf", ".otf"}
+
+
+PANE_NO_LOOK = "a page shown by url can't be scrolled or read from here (only file and html can); if it has anchors, give its url with #anchor"
 
 
 class PaneError(Exception):
@@ -4307,17 +4313,44 @@ def frame_check(url, page):
 HTML_HEAD = 65536
 
 
-def html_whole(text):
-    """Whether `text` is a whole document (a doctype or <html> after blanks and comments), not a fragment."""
-    text, at = text[:HTML_HEAD], 0
+def html_start(text, at=0):
+    """Where `text` starts after blanks and comments; -1 when a comment does not end."""
     while True:
         at = re.compile(r"\s*").match(text, at).end()
         if not text.startswith("<!--", at):
-            return bool(re.compile(r"<(?:!doctype|html)\b", re.I).match(text, at))
+            return at
         end = text.find("-->", at + 2)  # + 2: "<!-->" is a whole comment
         if end < 0:
-            return False
+            return -1
         at = end + 3
+
+
+def html_whole(text):
+    """Whether `text` is a whole document (a doctype or <html> after blanks and comments), not a fragment."""
+    text = text[:HTML_HEAD]
+    at = html_start(text)
+    return at >= 0 and bool(re.compile(r"<(?:!doctype|html)\b", re.I).match(text, at))
+
+
+def pane_reader_at(head):
+    """Where in a page's first bytes the reader (static/js/panereader.js) goes: right after the doctype, so the
+    page stays in standards mode, and before anything of its own, a CSP in a <meta> too. None: leave this page alone."""
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16
+        return None
+    text = head[:HTML_HEAD].decode("latin-1")  # a character per byte
+    at = html_start(text, 3 if head[:3] == b"\xef\xbb\xbf" else 0)
+    if at < 0 or at >= HTML_HEAD:
+        return None
+    if re.compile(r"<!doctype\b", re.I).match(text, at):
+        return text.find(">", at) + 1 or None
+    return None if text.startswith(("<!", "<?"), at) else at  # a doctype may still follow those
+
+
+def pane_reader():
+    try:
+        return b"<script>" + (HERE / "static" / "js" / "panereader.js").read_bytes() + b"</script>"
+    except OSError:
+        return b""
 
 
 def html_title(text):
@@ -4438,12 +4471,28 @@ def pane_act(sid, body, tool, call):
     if width is not None and (isinstance(width, bool) or not isinstance(width, (int, float)) or not 20 <= width <= 100):
         raise PaneError("width must be a number from 20 to 100 (percent of the space beside the chat)")
     has = any(body.get(k) not in (None, "") for k in ("url", "file", "html"))
-    if not tool and (has or action in ("show", "reload")):
+    go, mark = body.get("section"), body.get("highlight")
+    if not tool and (has or action in ("show", "reload") or go or mark):
         raise PaneError("only the show_page tool can do that")
+    if go is not None and (not isinstance(go, str) or len(go) > 200) or mark is not None and not isinstance(mark, bool):
+        raise PaneError("section must be text of at most 200 characters, highlight true or false")
+    if mark and not (go or "").strip():
+        raise PaneError("highlight needs a section")
+    if go and action in ("minimise", "close"):
+        raise PaneError(f"section does not go with '{action}'")
+    if go and body.get("url"):
+        raise PaneError(PANE_NO_LOOK)
     if has and action not in (None, "", "show"):
         raise PaneError(f"'{action}' applies to what is already shown; leave url, file and html out")
+    if tool and not has and go:
+        with PANE_LOCK:
+            p = pane_load(sid)["pane"]
+            if not p:
+                raise PaneError("nothing is shown; give a file or html with the section")
+            if p["kind"] == "url":
+                raise PaneError(PANE_NO_LOOK)
     if tool and not has and not action and width is None and not body.get("title"):
-        return  # only asking
+        return  # only asking, or only going to a section
     new = pane_source(body) if has else None  # outside the lock: it may take 2 seconds
     title = " ".join(str(body.get("title") or "").split())[:200]
     with PANE_LOCK:
@@ -4478,6 +4527,60 @@ def pane_act(sid, body, tool, call):
         if tool:
             st["rev"] += 1
         pane_save(sid, st)
+
+
+def pane_look(sid, go, mark, fresh, opened):
+    """Asks the tabs showing this session what the side window has in view, after going to section `go` if given.
+    Returns {"state", "front", "view"} of the tab most in sight; None when no tab answers."""
+    wait = 6 if go or fresh else 3  # seconds the page gives the shown page
+    ask = {"n": time.time_ns() // 1000, "go": go, "mark": mark, "wait": wait, "got": []}
+    rank = lambda g: (g["state"] == "open", g["front"], bool(g["view"]))
+    end = time.time() + wait + (9 if opened else 2)
+    with PANE_LOOKED:
+        PANE_LOOKS.setdefault(sid, {})[ask["n"]] = ask  # the event streams pick it up, one that connects later too
+        try:
+            while (left := end - time.time()) > 0:
+                before = len(ask["got"])
+                PANE_LOOKED.wait_for(lambda: len(ask["got"]) > before, timeout=left)
+                if any(all(rank(g)) for g in ask["got"]) or len(ask["got"]) >= max(1, SEEN.get(sid, 0)):
+                    break
+                if ask["got"]:  # another tab may be asleep
+                    end = min(end, time.time() + 0.7)
+        finally:
+            del PANE_LOOKS[sid][ask["n"]]
+        return max(ask["got"], key=rank, default=None)
+
+
+def pane_seen(raw):
+    """The shown page's answer, checked field by field: numbers and plain text of a known length, or None.
+    That page can be anything, so nothing in it is believed or used for more than telling the caller."""
+    try:
+        d = json.loads(raw) if isinstance(raw, str) and len(raw) <= PANE_SEEN_MAX else None
+    except (ValueError, RecursionError):
+        d = None
+    if not isinstance(d, dict):
+        return None
+
+    def num(k):
+        v = d.get(k)
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e9 else 0
+
+    def txt(v, n):  # no control, direction or invisible characters
+        v = v[:n] if isinstance(v, str) else ""
+        return "".join(c if c.isprintable() or c == "\n" else " " for c in v)
+
+    def names(v, n):
+        return [{"id": txt(x.get("id"), 100).replace("\n", " "), "title": txt(x.get("title"), 100).replace("\n", " ")}
+                for x in (v if isinstance(v, list) else [])[:n] if isinstance(x, dict)]
+
+    y, height, view = num("y"), num("height"), num("view")
+    out = {"scroll": y, "height": height, "window": [num("width"), view], "percent": min(100, round(100 * y / (height - view))) if height > view else 0, "whole": height <= view + 4,
+           "here": names(d.get("here"), 5), "inView": names(d.get("seen"), 30), "text": txt(d.get("text"), 700), "total": num("total")}
+    if isinstance(go := d.get("go"), dict):
+        out["go"] = {"found": go.get("found") is True, "hidden": go.get("hidden") is True, **names([go], 1)[0]}
+        if not out["go"]["found"]:
+            out["sections"] = names(d.get("sections"), 120)
+    return out
 
 
 class H(BaseHTTPRequestHandler):
@@ -4547,7 +4650,7 @@ class H(BaseHTTPRequestHandler):
             if not html_whole(body):
                 body = ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
                         '<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:16px}</style></head><body>\n' + body + "\n</body></html>")
-            body = body.encode("utf-8", "replace")
+            head = body = body.encode("utf-8", "replace")
             size = len(body)
         else:
             real = pane_asset(Path(p["root"]), rel or os.path.relpath(p["file"], p["root"]))
@@ -4565,12 +4668,15 @@ class H(BaseHTTPRequestHandler):
                 if seen is not None and str(real) not in seen and len(seen) < 200:
                     seen[str(real)] = st.st_mtime_ns
                     pane_save(sid, now)
+            head = file.read(HTML_HEAD) if ext in (".html", ".htm") else b""
         ctype = PANE_TYPES[ext]
+        at = pane_reader_at(head) if ext in (".html", ".htm") else None
+        reader = pane_reader() if at is not None else b""
         self.framed_by = pane_framers()
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
-            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Length", str(size + len(reader)))
             self.send_header("Content-Security-Policy", PANE_CSP)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")  # the address holds the key
@@ -4578,14 +4684,18 @@ class H(BaseHTTPRequestHandler):
             if ext in PANE_CORS:
                 self.send_header("Access-Control-Allow-Origin", "null")
             self.end_headers()
+            if reader:
+                self.wfile.write(head[:at] + reader)
             if file:
-                left = size  # never more than announced, if the file grows meanwhile
+                head = head[:size]
+                self.wfile.write(head[at or 0:])
+                left = size - len(head)  # never more than announced, if the file grows meanwhile
                 while left > 0 and (chunk := file.read(min(left, 1 << 18))):
                     self.wfile.write(chunk)
                     left -= len(chunk)
                 self.close_connection = True
             else:
-                self.wfile.write(body)
+                self.wfile.write(body[at or 0:])
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
@@ -4627,10 +4737,34 @@ class H(BaseHTTPRequestHandler):
         host = "localhost" if p.get("kind") == "url" and urlparse(p["url"]).hostname == "localhost" else "127.0.0.1"
         shows = any(body.get(k) for k in ("url", "file", "html")) or body.get("action") in ("show", "restore")
         out["openedTab"] = open_page(sid, host=host) if shows else False
+        go = " ".join(str(body.get("section") or "").split())
+        if p.get("kind") == "html" and not overtaken and (go or not any(body.get(k) not in (None, "") for k in ("url", "file", "html", "title", "action", "width"))):
+            while not out["openedTab"] and SEEN.get(sid, 0) <= 0 and time.time() - STARTED < 5:
+                time.sleep(0.1)  # a tab reconnects within a few seconds after the server restarted
+            if out["openedTab"] or SEEN.get(sid, 0) > 0:
+                out["look"] = pane_look(sid, go, body.get("highlight") is True, shows, out["openedTab"]) or {"state": "silent", "front": False, "view": None}
         with TABS["lock"]:
             out["tabs"] = sorted(h for (i, h), n in TAB_HOSTS.items() if i == sid and n > 0)
         out["link"] = f"http://{host}:{PORT}/?id={sid}"
         self.send(out)
+
+    def pane_looked(self):
+        """A tab's answer to a `look` event."""
+        if not self.token_ok():
+            return self.send_error(403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n)) if 0 < n <= 8 * PANE_SEEN_MAX else None  # JSON in JSON: escapes take room
+        except (ValueError, RecursionError):
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("n"), int) or body.get("state") not in ("open", "minimised", "covered", "none"):
+            return self.send({"ok": False, "error": "bad request"})
+        with PANE_LOOKED:
+            ask = PANE_LOOKS.get(str(body.get("id") or ""), {}).get(body["n"])
+            if ask and len(ask["got"]) < 20:
+                ask["got"].append({"state": body["state"], "front": body.get("front") is True, "view": pane_seen(body.get("view"))})
+                PANE_LOOKED.notify_all()
+        self.send({"ok": bool(ask)})
 
     def token_ok(self):
         return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
@@ -4749,7 +4883,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver, cssv, res_seq, use_seq, pane = None, 0.0, None, None, None, None, None
+        last, beat, ver, cssv, res_seq, use_seq, pane, looked = None, 0.0, None, None, None, None, None, 0
         at = (s["id"], (self.headers.get("Host") or "").lower().rpartition(":")[0])
         with TABS["lock"]:
             TABS["open"] += 1
@@ -4767,6 +4901,9 @@ class H(BaseHTTPRequestHandler):
                 if (now := pane_view(s["id"])) != pane:  # the side window: the data itself, once on connect too
                     pane = now
                     self.wfile.write(b"event: pane\ndata: " + json.dumps(pane).encode() + b"\n\n"); self.wfile.flush()
+                for ask in [a for n, a in sorted((PANE_LOOKS.get(s["id"]) or {}).copy().items()) if n > looked]:  # after the window's own state
+                    looked = ask["n"]
+                    self.wfile.write(b"event: look\ndata: " + json.dumps({k: ask[k] for k in ("n", "go", "mark", "wait")}).encode() + b"\n\n"); self.wfile.flush()
                 if version() != ver:
                     ver = version()
                     self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
@@ -4838,6 +4975,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(403)
         if u.path == "/api/pane":
             return self.pane_post()
+        if u.path == "/api/pane-looked":
+            return self.pane_looked()
         if u.path in ("/api/tweaks", "/api/agents"):
             if not self.token_ok():
                 return self.send_error(403)

@@ -1,0 +1,119 @@
+// Not loaded by orgchart.html: orgchart.py puts this in front of the HTML that the side window shows
+// (pane_reader_at), never in the file itself. It runs inside the shown page, sandboxed as that page is.
+// It does nothing until the org chart page asks (paneRead in pane.js). An ask brings a port of its own;
+// the answer, one JSON string, goes back through that port only. Nothing here is trusted by the other side.
+(() => {
+  document.currentScript?.remove();
+  if (parent === window) return;  // opened in a tab of its own: nobody asks
+  const HEAD = "h1,h2,h3,h4,h5,h6,[role=heading]", BLOCK = "p,li,td,th,dt,dd,pre,summary,figcaption,blockquote,div,section,article," + HEAD;
+  const tidy = (s, n) => String(s ?? "").slice(0, n * 4).replace(/\s+/g, " ").trim().slice(0, n);
+  const plain = s => tidy(s, 200).toLowerCase();
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const drawn = el => el.checkVisibility ? el.checkVisibility({ checkVisibilityCSS: true }) : el.getClientRects().length > 0;
+
+  // The page's sections in order: every heading, under its own id or that of the box it opens; and named boxes without a heading.
+  function sections() {
+    const out = [];
+    for (const el of document.querySelectorAll(HEAD + ",section[id],article[id],details[id]")) {
+      if (out.length >= 3000) break;
+      if (!el.matches(HEAD)) { if (!el.querySelector(HEAD)) out.push({ el, id: el.id, level: 6, title: tidy(el.getAttribute("aria-label") || el.querySelector("summary")?.textContent, 100) }); continue; }
+      let id = el.id;
+      for (let a = el.parentElement; !id && a && a !== document.body && a.querySelector(HEAD) === el; a = a.parentElement) id = a.id;
+      out.push({ el, id, level: +(/^H(\d)$/.exec(el.tagName)?.[1] ?? el.getAttribute("aria-level") ?? 2) || 2, title: tidy(el.textContent, 100) });
+    }
+    return out;
+  }
+  const name = s => ({ id: tidy(s.id, 100), title: s.title });
+
+  function find(words) {
+    const w = plain(words), id = String(words).trim().replace(/^#/, "");
+    const el = document.getElementById(id); if (el) return { el, id };
+    const all = sections(), each = w.split(" ");
+    return all.find(s => s.id && s.id.toLowerCase() === id.toLowerCase()) || all.find(s => plain(s.title) === w) || all.find(s => plain(s.title).startsWith(w))
+      || all.find(s => plain(s.title).includes(w)) || all.find(s => each.every(x => plain(s.title).includes(x)));
+  }
+
+  // What scrolls: the page, or else the outermost big scrolling box in the middle of the window.
+  function scroller() {
+    const root = document.scrollingElement || document.documentElement, body = document.body;
+    const stuck = [document.documentElement, body].some(e => e && /hidden|clip/.test(getComputedStyle(e).overflowY));
+    if (root.scrollHeight > root.clientHeight + 4 && !stuck) return root;
+    let best = root;
+    for (let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); e; e = e.parentElement)
+      if (e !== root && e.scrollHeight > e.clientHeight + 4 && e.clientHeight > innerHeight * .4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) best = e;
+    return best;
+  }
+  function cover() {  // px at the top that a fixed or sticky bar takes
+    for (let e = document.elementFromPoint(innerWidth / 2, 1); e; e = e.parentElement) {
+      if (!/fixed|sticky/.test(getComputedStyle(e).position)) continue;
+      const r = e.getBoundingClientRect(); if (r.top <= 1 && r.bottom < innerHeight * .4) return r.bottom;
+    }
+    return 0;
+  }
+
+  function text(top) {  // the start of what is readable now
+    const walk = document.createTreeWalker(document.body, 5, { acceptNode(n) {
+      if (n.nodeType === 3) return n.data.trim() ? 1 : 3;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|IFRAME)$/i.test(n.tagName)) return 2;
+      const r = n.getBoundingClientRect();
+      return r.height > 0 && r.width > 0 && (r.bottom <= top || r.top >= innerHeight) ? 2 : 3;
+    } });
+    const range = document.createRange(), end = performance.now() + 80; let out = "", was = null, n;
+    while (out.length < 700 && performance.now() < end && (n = walk.nextNode())) {
+      range.selectNodeContents(n);
+      const r = range.getBoundingClientRect(), box = n.parentElement;
+      if (!r.height || r.bottom <= top + 1 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth || !drawn(box)) continue;
+      const block = box.closest(BLOCK); out += (out && block !== was ? "\n" : "") + n.data.slice(0, 700).replace(/\s+/g, " "); was = block;
+    }
+    return out.slice(0, 700);
+  }
+
+  function look() {
+    const s = scroller(), top = cover(), line = top + (innerHeight - top) * .3, all = sections(), seen = [];
+    let at = -1;
+    all.forEach((x, i) => {
+      const r = x.el.getBoundingClientRect(); if (!r.height || !drawn(x.el)) return;
+      if (r.top <= line) at = i;
+      if (r.bottom > top && r.top < innerHeight) seen.push(name(x));
+    });
+    const here = [];
+    for (let i = at, level = 9; i >= 0 && here.length < 5; i--) if (all[i].level < level && drawn(all[i].el)) { here.unshift(name(all[i])); level = all[i].level; }
+    let list = all; for (let l = 5; list.length > 120 && l > 1; l--) list = all.filter(x => x.level <= l);
+    return { y: Math.round(s.scrollTop), height: s.scrollHeight, view: s.clientHeight, width: innerWidth, here, seen: seen.slice(0, 30), sections: list.slice(0, 120).map(name), total: all.length, text: text(top) };
+  }
+
+  function place(el) {
+    el.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+    const gap = el.getBoundingClientRect().top - cover() - 8;  // out from under a bar at the top
+    if (gap < 0) { let s = el.parentElement; while (s && !(s.scrollTop > 0 && s.scrollHeight > s.clientHeight)) s = s.parentElement; (s || document.scrollingElement)?.scrollBy({ top: gap, behavior: "instant" }); }
+  }
+  function mark(el) {  // an animation: nothing in the page's own styles changes, and it is gone by itself
+    const room = el.getBoundingClientRect().left > 8, on = { outline: "3px solid #e8850c", outlineOffset: room ? "4px" : "-3px" };
+    el.animate?.([on, { ...on, offset: .75 }, { ...on, outlineColor: "transparent" }], { duration: 2600 });
+  }
+  async function go(words, marked) {
+    let hit;
+    while (!(hit = find(words)) && (document.readyState !== "complete" && performance.now() < 5000 || performance.now() < 2000)) await pause(80);  // a page that is still building itself
+    if (!hit) return { found: false };
+    for (let d = hit.el; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
+    place(hit.el); await pause(60); place(hit.el);
+    if (marked) mark(hit.el);
+    const s = hit.title === undefined ? sections().find(x => x.id === hit.id || x.el === hit.el) : hit;
+    return { found: true, id: tidy(hit.id, 100), title: s?.title ?? "", hidden: !drawn(hit.el) };
+  }
+
+  async function answer(ask) {
+    while (document.readyState === "loading" && performance.now() < 5000) await pause(40);
+    if (ask.go) while (document.readyState !== "complete" && performance.now() < 2500) await pause(40);  // pictures still move things
+    for (let i = 0; !innerHeight && i < 10; i++) await pause(40);  // just shown again
+    const went = ask.go ? await go(ask.go, ask.mark) : null;
+    return JSON.stringify({ ...look(), go: went });
+  }
+  let last = null, busy = null;  // an ask is repeated until it is answered: do it once, answer every port
+  addEventListener("message", e => {
+    if (e.source !== parent || e.data?.teamKit !== "look" || !e.ports[0]) return;
+    e.stopImmediatePropagation();  // not a message of the page's own
+    if (e.data.n !== last) { last = e.data.n; busy = answer(e.data).catch(() => ""); }
+    busy.then(s => e.ports[0].postMessage(s));
+  });
+})();

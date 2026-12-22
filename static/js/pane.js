@@ -4,7 +4,7 @@
 // Claude's actions carry a `rev`: each is applied once; in between, what the person does by hand wins.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 const PANE_TL = 460, PANE_WIN = 360, PANE_DEF = 50;  // px the timeline and the window each need; the first width, in percent
-const pane = { cur: null, sid: null, rev: null, min: false, width: null, frame: null, shown: "", late: 0, was: "" };
+const pane = { cur: null, sid: null, rev: null, min: false, width: null, frame: null, shown: "", late: 0, was: "", asked: 0 };
 const paneBox = $("#pane"), paneDiv = $("#panediv"), paneTab = $("#panetab");
 // The person's own width, remembered per session (minimised or not is the server's to remember).
 const paneOwn = {
@@ -31,6 +31,7 @@ function paneLive(es) {  // called with every new live connection; the server se
   if (pane.sid !== sid) { paneTake(null); pane.sid = sid; }
   const id = sid;
   es.addEventListener("pane", e => { if (id === sid) try { paneTake(JSON.parse(e.data).pane); } catch (err) { console.error("pane", err); } });
+  es.addEventListener("look", e => { if (id === sid) paneLook(JSON.parse(e.data)).catch(err => console.error("look", err)); });
 }
 function paneTake(p) {
   if (!p || !p.key) { if (pane.cur) { pane.cur = null; pane.rev = null; paneFrame(null); paneLayout(); } return; }
@@ -75,6 +76,32 @@ function paneFrame(p) {
   pane.frame = f;
   if (same) { f.classList.add("wait"); f.onload = swap; pane.late = setTimeout(swap, 3000); } else if (old) old.remove();
   f.src = at.href; body.append(f);
+}
+
+// ---- What is in view, and going to a section (show_page's `section`) ----
+// The server asks; the reader it put into the shown page (panereader.js) looks. The shown page can be anything:
+// each ask has a port of its own that takes one answer, so this page listens to no messages from it otherwise,
+// and the answer is passed on as it is: a string with a length limit, never read or drawn here. "*": a sandboxed
+// page has no origin to name; the ask holds nothing but the section's words.
+function paneRead(ask) {
+  return new Promise(done => {
+    const ports = []; let again = 0, late = 0;
+    const end = v => { clearInterval(again); clearTimeout(late); for (const p of ports) p.close(); done(v); };
+    const send = () => {
+      const f = pane.frame, { port1, port2 } = new MessageChannel(); if (!f?.contentWindow) return;
+      ports.push(port1);
+      port1.onmessage = e => { if (f === pane.frame) end(typeof e.data === "string" && e.data.length <= 64000 ? e.data : null); };
+      f.contentWindow.postMessage({ teamKit: "look", n: ask.n, go: ask.go, mark: ask.mark }, "*", [port2]);
+    };
+    again = setInterval(send, 200); late = setTimeout(end, ask.wait * 1000, null); send();  // again: a page that is still loading hears nothing
+  });
+}
+async function paneLook(ask) {
+  if (ask.n <= pane.asked) return;
+  pane.asked = ask.n;
+  const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : "open";
+  const view = state === "open" && pane.cur.kind === "html" ? await paneRead(ask) : null;
+  await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
 }
 const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));
 function paneHead(p) {
