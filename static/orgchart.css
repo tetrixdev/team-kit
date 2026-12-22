@@ -431,7 +431,7 @@
   /* Beside the rows where both fit, else over them; on a small window the page covers the chat too. */
   #agents.one #agbody { grid-template-columns: minmax(0, 1fr) clamp(400px, 44%, 760px); } .one #agdetail { border-left: 1px solid var(--line-2); }
   @container (max-width: 860px) { #agents.one #agbody { grid-template-columns: minmax(0, 1fr); } #agents.one #aglist { display: none; } .one #agdetail { border: 0; } }
-  @media (max-width: 760px) { #agents { left: 0; width: auto; } #aglist { padding: 14px 12px 30px; } .pjrow { padding: 12px; } #agents #agdetail { padding: 14px 14px 50px; } #agsub { display: none; } }
+  @media (max-width: 760px) { #agents { left: 0; width: auto; } #aglist { padding: 14px 12px 30px; } .pjrow { padding: 12px; } #agents #agdetail { padding: 14px 14px 50px; } #agdetail textarea:not(.short) { height: 34vh; } #agsub { display: none; } }
   .agx { position: sticky; top: 0; float: right; z-index: 1; margin: -4px -6px 0 8px; background: var(--bg); border-color: transparent; }
   .agx > span { display: none; } @container (max-width: 860px) { .hbtn.agx { float: none; position: static; width: auto; padding: 0 12px; margin: 0 0 12px; border-color: var(--line); color: var(--ink); font-size: var(--fs-s); } .agx > span { display: inline; } .agx > .fi { display: none; } }
   .pjfrom { border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); background: var(--sunk); font-size: 13.5px; } .pjfrom .pjtag { margin-bottom: 4px; }
