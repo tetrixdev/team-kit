@@ -45,6 +45,22 @@ function pinBoxes() {
   pins.late = late;
   return pins;
 }
+// The library copies every element with all its styles, and most of this page is scrolled out of sight (seen:
+// 220 of 2459 elements in sight, 2.9 s of drawing). A box out of sight keeps its place and size in the copy;
+// what is in it is left out. Kept whole: anything with a part in sight or within 200 px of it, and what takes
+// its size or text from its content (tables, menus, inline boxes, drawings).
+function shotFilter() {
+  const near = new Set(), W = innerWidth + 200, H = innerHeight + 200;
+  for (const e of document.body.querySelectorAll("*")) {
+    if (near.has(e)) continue;
+    const rects = [...e.getClientRects()];
+    if (rects.length ? rects.some(r => r.right > -200 && r.bottom > -200 && r.left < W && r.top < H) : getComputedStyle(e).display === "contents")
+      for (let p = e; p && !near.has(p); p = p.parentElement) near.add(p);
+  }
+  const whole = new Map(), keeps = p => p === document.documentElement || p === document.body || near.has(p) || !(p instanceof HTMLElement) || !!p.closest("head, table, select")
+    || /^(inline|contents)$/.test(getComputedStyle(p).display);
+  return n => { const p = n.parentElement; if (!p) return true; if (!whole.has(p)) whole.set(p, keeps(p)); return whole.get(p); };
+}
 async function takeShot(seq, session) {
   if (!await paneTurn(seq)) return;
   let pins = new Map();
@@ -58,7 +74,7 @@ async function takeShot(seq, session) {
     const frame = pane.frame?.getBoundingClientRect(), shown = await paneDraw(s).catch(() => ({ state: "failed" }));
     pins = pinBoxes();
     const drawn = await ms.domToCanvas(document.documentElement, { width: w, height: h, scale: s, backgroundColor: bg,
-      features: { restoreScrollPosition: true },
+      features: { restoreScrollPosition: true }, filter: shotFilter(),
       onCloneEachNode: c => { const p = c.getAttribute && pins.get(c.getAttribute("data-shot-pin"));
         if (p) for (const [k, v] of Object.entries(p)) c.style.setProperty(k, v, "important"); } });
     // The file has exactly that size whatever the library returned: no stretching, no strip.
