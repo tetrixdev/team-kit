@@ -1170,19 +1170,26 @@ AGENT_MAX = 64 * 1024  # the most of an own agent file that is shown or written
 JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
-def tweak_apply(f, label):
-    """One tweak file as the hook takes it: {label, text, replace, notes}, or None when missing or empty."""
+def file_cut(f, label):
+    """(the text of a file as the hook reads it, at most TWEAK_MAX of it; a note when it was cut)"""
     try:
         if not f.is_file():
-            return None
+            return "", []
         size = f.stat().st_size
         with open(f, "rb") as fh:
             raw = fh.read(TWEAK_MAX).decode("utf-8", "replace")
     except OSError:
-        return None
-    if size > TWEAK_MAX:
-        raw = re.sub("\ufffd\\Z", "", raw[:max(raw.rfind("\n"), 0) or len(raw)])
-    text, replace, notes = raw.lstrip(JS_SPACE), False, []
+        return "", []
+    if size <= TWEAK_MAX:
+        return raw.strip(JS_SPACE), []
+    raw = re.sub("\ufffd\\Z", "", raw[:max(raw.rfind("\n"), 0) or len(raw)])
+    return raw.strip(JS_SPACE), [f"{label} is {int(size / 1024 + 0.5)} KB; team-kit read only its first {TWEAK_MAX // 1024} KB and cut the rest."]
+
+
+def tweak_apply(f, label):
+    """One tweak file as the hook takes it: {label, text, replace, notes}, or None when missing or empty."""
+    text, cut = file_cut(f, label)
+    replace, notes = False, []
     fm = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(\r?\n|\Z)", text, re.S)
     if fm:
         head = re.sub("\r\n?|\u2028|\u2029", "\n", fm[1])
@@ -1196,9 +1203,7 @@ def tweak_apply(f, label):
     text = text.strip(JS_SPACE)
     if not text:
         return None
-    if size > TWEAK_MAX:
-        notes.append(f"{label} is {int(size / 1024 + 0.5)} KB; team-kit read only its first {TWEAK_MAX // 1024} KB and cut the rest.")
-    return {"label": label, "text": text, "replace": replace, "notes": notes}
+    return {"label": label, "text": text, "replace": replace, "notes": notes + cut}
 
 
 def tweak_view(f):
@@ -1207,31 +1212,37 @@ def tweak_view(f):
     return t and {**t, "mode": "replace" if got and got["replace"] else "add", "body": got["text"] if got else ""}
 
 
-def agent_effective(role, original, dirs):
+def agent_effective(role, original, dirs, project=None, team=None):
     """What the lead, or a new helper of a team-kit role, gets: its instructions and what the tweak files make of
     them. A role's own instructions always stay (a hook can't take them away); a replacement comes after them,
-    in the task, and says that it goes first."""
-    base, adds, notes = None, [], []
+    in the task, and says that it goes first. project: its goal and instructions come after its changes and before
+    those of the folder; the lead also gets who is added or left out (team)."""
+    base, adds, notes, after = None, [], [], []
     for scope, d in dirs.items():
-        label = "personal, ~/.claude/team-kit" if scope == "personal" else f"this project, {d}"
+        label = "personal, ~/.claude/team-kit" if scope == "personal" else f"project {project['name']}, {home_short(d)}" if scope == "team" else f"this project, {d}"
         t = tweak_apply(d / f"{role}.md", f"{label}/{role}.md")
         if t:
             notes += t["notes"]
             if t["replace"]:
                 base, adds = t, []
             else:
-                adds.append(t)
-        if role in ("lead", "challenger") and (d / "explorer.md").exists():
+                (after if project and scope == "project" else adds).append(t)
+        if scope != "team" and role in ("lead", "challenger") and (d / "explorer.md").exists():
             notes.append(f"{label}/explorer.md is not read: the Explorer role was renamed to Challenger. Rename the file to challenger.md.")
-    added = "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in adds)
+    listed = lambda ts: "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in ts)
+    added, block = listed(adds), ""
+    if project:
+        block, more = project_block(project, team)
+        notes += more
+        block = f"\n\n{block}" + (f"\n\n## Additions from this folder\n\n{listed(after)}" if after else "")
     noted = "\n\n## Notes from team-kit about these files\n\nTell the person, they may not know:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
     if role == "lead":
         own_text = base and base["text"].replace("{{root}}", str(HERE))
         text = f"{own_text}\n\n(These lead instructions come from {base['label']}, which replaces team-kit's own.)" if base else original
         if adds:
             text += f"\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n{added}"
-        return text + noted
-    if not (base or adds or notes):
+        return text + block + noted
+    if not (base or adds or notes or block):
         return original
     text = (original + "\n\n---\n\n# Standing instructions from this team\n\n"
             f"These are not part of the task above. They are this team's standing instructions for the {role} role, "
@@ -1239,11 +1250,11 @@ def agent_effective(role, original, dirs):
     if base:
         text += (" The first set replaces your role's built-in instructions: where they differ, these take precedence.\n\n"
                  f"## Your role's instructions (from {base['label']})\n\n{base['text']}")
-    elif adds:
+    elif adds or block:
         text += " They add to your role's built-in instructions."
     if adds:
         text += f"\n\n## Additions from this team\n\n{added}"
-    return text + noted
+    return text + block + noted
 
 
 def agent_split(text):
@@ -1333,8 +1344,12 @@ def agent_file(f, scope):
 
 def agent_files(sid, scope):
     """The own agents of one scope: {name: agent_file}. Two of one name: the nearest folder's, first by file name."""
+    return agent_files_in(agent_scopes(sid).get(scope, []), scope)
+
+
+def agent_files_in(dirs, scope):
     out = {}
-    for d in agent_scopes(sid).get(scope, []):
+    for d in dirs:
         for f in sorted(d.glob("*.md")):
             a = agent_file(f, scope)
             if a:
@@ -1356,13 +1371,19 @@ def agent_view(a, source):
             "editable": not a["why"], "why": a["why"], "hash": digest(a["raw"]), "path": home_short(a["file"])}
 
 
+AGENT_OURS = "team-kit's own file, which an update replaces; add to it or override it instead"
+
+
+def lead_view():
+    raw = (HERE / "lead.md").read_bytes()
+    return {"type": "lead", "name": "lead", "source": "lead", "description": "The main conversation with you", "model": "", "tools": "", "editable": False, "why": AGENT_OURS,
+            "original": raw.decode("utf-8", "replace").replace("{{root}}", str(HERE)), "hash": digest(raw), "path": home_short(HERE / "lead.md")}
+
+
 def agents_view(sid):
     dirs, agents = tweak_dirs(sid), []
-    own = "team-kit's own file, which an update replaces; add to it or override it instead"
     try:
-        raw = (HERE / "lead.md").read_bytes()
-        agents.append({"type": "lead", "name": "lead", "source": "lead", "description": "The main conversation with you", "model": "", "tools": "",
-                       "original": raw.decode("utf-8", "replace").replace("{{root}}", str(HERE)), "hash": digest(raw), "path": home_short(HERE / "lead.md")})
+        agents.append(lead_view())
     except OSError:
         pass
     for f in sorted((HERE / "agents").glob("*.md")):
@@ -1370,7 +1391,7 @@ def agents_view(sid):
         if a:
             agents.append({**agent_view(a, "plugin"), "type": f"team-kit:{a['name']}"})
     for a in agents:
-        a.update(editable=False, why=own, effective=agent_effective(a["name"], a["original"], dirs), tweaks={"personal": None, "project": None})
+        a.update(editable=False, why=AGENT_OURS, effective=agent_effective(a["name"], a["original"], dirs), tweaks={"personal": None, "project": None})
         for scope, d in dirs.items():
             a["tweaks"][scope] = tweak_view(d / f"{a['name']}.md")
     scopes = {}
@@ -1488,6 +1509,200 @@ def agent_write(sid, body):
     if action == "restore":
         backup_used(kept)
     return {"ok": True, "path": home_short(f), "hash": digest(data)}
+
+
+# ---- Projects: a goal, own instructions, a team and places (README, "Projects") ----
+# Personal, never in a project's own folder: ~/.claude/team-kit/projects/<id>/ holds project.json, instructions.md,
+# lead.md and <role>.md (changes for this project, in the format of the tweak files) and agents/<name>.md (members
+# added here). The template is what the Agents view shows. project_read, project_match and project_block give what
+# hooks/register.ts gives (readProject, findProject, projectBlock); tools/test-projects.py compares the two.
+
+PROJECTS_DIR = HOME / ".claude" / "team-kit" / "projects"
+PROJECT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+PROJECT_FORMAT = 1
+PROJECT_MAX = 256 * 1024  # the most of a project.json that is read
+MEMBER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+OWN_FILES = ("lead", "instructions")  # these names in a project's folder are not an agent's
+
+
+def project_dirs():
+    """{id: folder}. Only plain names, and nothing that leads out of the projects folder."""
+    try:
+        names = sorted(n for n in os.listdir(PROJECTS_DIR) if PROJECT_ID.fullmatch(n))
+        return {n: PROJECTS_DIR / n for n in names if (PROJECTS_DIR / n).is_dir() and os.path.realpath(PROJECTS_DIR / n) == os.path.join(os.path.realpath(PROJECTS_DIR), n)}
+    except OSError:
+        return {}
+
+
+def project_json(raw):
+    """A project.json's fields, checked: what is not as it should be raises ValueError, so nothing is guessed."""
+    def never(x):
+        raise ValueError(x)
+    if len(raw) > PROJECT_MAX:
+        raise ValueError("too big")
+    try:
+        d = json.loads(raw.decode("utf-8").removeprefix("\ufeff"), parse_constant=never)
+    except RecursionError:
+        raise ValueError("nested too deep")
+    text = lambda v: isinstance(v, str)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not isinstance(d, dict) or not text(d.get("name")) or not d["name"].strip(JS_SPACE) or not text(d.get("goal", "")):
+        raise ValueError("no name, or a goal that is not text")
+    if not num(d.get("format", 1)) or d.get("format", 1) > PROJECT_FORMAT:
+        raise ValueError("made by a newer version of team-kit")
+    places, out = d.get("places", []), d.get("left_out", [])
+    if not isinstance(places, list) or not all(isinstance(p, dict) and text(p.get("machine")) and text(p.get("path")) for p in places):
+        raise ValueError("places")
+    if not isinstance(out, list) or not all(map(text, out)):
+        raise ValueError("left_out")
+    if not num(d.get("order", 0)):
+        raise ValueError("order")
+    return d
+
+
+def project_read(pid, d):
+    """A project as its files say. broken: why its project.json can't be used (then only its texts are known)."""
+    p = {"id": pid, "dir": d, "name": pid, "goal": "", "places": [], "left_out": [], "order": 0, "raw": b"", "json": {}, "broken": None}
+    try:
+        with open(d / "project.json", "rb") as fh:
+            p["raw"] = fh.read(PROJECT_MAX + 1)
+        j = p["json"] = project_json(p["raw"])
+        p.update(name=j["name"].strip(JS_SPACE), goal=j.get("goal", "").strip(JS_SPACE), places=j.get("places", []), left_out=list(dict.fromkeys(j.get("left_out", []))), order=j.get("order", 0))
+    except FileNotFoundError:
+        p["broken"] = "Its project.json is missing, so this project is not used."
+    except OSError as e:
+        p["broken"] = f"Its project.json can't be read ({e.strerror}), so this project is not used."
+    except ValueError as e:
+        p["broken"] = "It was made by a newer version of team-kit, so this one doesn't use it." if "newer" in str(e) else "Its project.json is damaged, so this project is not used."
+    p["instructions"] = tweak_read(d / "instructions.md")
+    return p
+
+
+def projects_read():
+    return sorted((project_read(i, d) for i, d in project_dirs().items()), key=lambda p: (p["order"], p["id"]))
+
+
+def project_hash(p):
+    """Of what a save changes: name, goal, places and instructions. Leaving someone out is not a change of those."""
+    if p["broken"]:
+        return digest(p["raw"])
+    return digest(json.dumps([p["name"], p["goal"], [[x["machine"], x["path"]] for x in p["places"]], (p["instructions"] or {}).get("hash", "")]).encode())
+
+
+def place_real(path):
+    """Where a place on this computer really is, or None when it is no whole path."""
+    if path == "~" or path.startswith("~/"):
+        path = str(HOME) + path[1:]
+    return os.path.realpath(path) if os.path.isabs(path) else None
+
+
+def project_match(cwd):
+    """The project whose place on this computer holds this folder: the longest one; of two the same, the first by id."""
+    best, most = None, -1
+    if not cwd:
+        return None
+    here = os.path.realpath(cwd)
+    for p in sorted(projects_read(), key=lambda p: p["id"]):
+        for x in p["places"]:
+            at = place_real(x["path"]) if x["machine"] == "local" else None
+            if at and (here == at or here.startswith(at.rstrip(os.sep) + os.sep)) and len(at) > most:
+                best, most = p, len(at)
+    return best
+
+
+def template_members():
+    """{name: agent_view} of the plugin's roles, in their usual order, then the person's own agents for everything."""
+    order, out = list(ROLE_ICONS), {}
+    for f in sorted((HERE / "agents").glob("*.md"), key=lambda f: (order.index(f.stem) if f.stem in order else len(order), f.stem)):
+        a = agent_file(f, "plugin")
+        if a:
+            out[a["name"]] = {**agent_view(a, "plugin"), "type": f"team-kit:{a['name']}", "editable": False, "why": AGENT_OURS}
+    ours = {n.lower() for n in out} | {"lead"}
+    for n, a in sorted(agent_files_in([HOME / ".claude" / "agents"], "personal").items()):
+        if n.lower() not in ours:  # of two with one name only team-kit's can be told apart in a project
+            out[n] = agent_view(a, "personal")
+    return out
+
+
+def member_locked(name, m):
+    if m["source"] == "personal" and (name.lower() in OWN_FILES or not MEMBER_NAME.fullmatch(name)):
+        return "This agent's name can't be used as a file name, so a project can't change it. Rename the agent first."
+    return None
+
+
+def project_added(p, template):
+    """(the members added in this project {name: agent_file}, those that can't be used because the template has the name)"""
+    have, taken = agent_files_in([p["dir"] / "agents"], "project"), {n.lower() for n in template} | {"lead"}
+    good = lambda n: n.lower() not in taken and MEMBER_NAME.fullmatch(n)
+    return {n: a for n, a in sorted(have.items()) if good(n)}, {n: a for n, a in sorted(have.items()) if not good(n)}
+
+
+def one_line(s):
+    return re.sub(f"[{JS_SPACE}]+", " ", s).strip(JS_SPACE)
+
+
+def project_block(p, team=None):
+    """The part about the project in what the lead (with team: its team's changes) and each member gets."""
+    text, notes = file_cut(p["dir"] / "instructions.md", f"the instructions of project {p['name']}")
+    out = f"## This project: {one_line(p['name'])}\n\nThe person set this project up; it holds for the folder this session works in. It is kept in {home_short(p['dir'])}."
+    if p["goal"]:
+        out += f"\n\nGoal: {p['goal']}"
+    if text:
+        out += f"\n\n### Instructions for this project\n\n{text}"
+    if team and (team["added"] or team["left_out"]):
+        out += "\n\n### The team in this project\n"
+        out += "".join(f"\n- Added for this project: `team-kit:{n}`: {one_line(d)}" for n, d in team["added"])
+        if team["left_out"]:
+            out += "\n- Left out of this project: " + ", ".join(f"`{t}`" for t in team["left_out"]) + ". Don't start these here, unless the person asks for one."
+    return out, notes
+
+
+def project_team(p, template, added):
+    return {"added": [(n, agent_view(a, "added")["description"]) for n, a in added.items()], "left_out": [template[n]["type"] for n in p["left_out"] if n in template]}
+
+
+def project_view(p, template, lead):
+    """A project as the page gets it: every member with the template's text (original) and what it gets here (effective)."""
+    d, home = p["dir"], {"personal": HOME / ".claude" / "team-kit"}
+    added, clash = project_added(p, template)
+    team, notes = project_team(p, template, added), []
+
+    def member(name, a, kind):
+        change = tweak_view(d / f"{name}.md") if kind != "added" and not member_locked(name, a) else None
+        state = "added" if kind == "added" else "left_out" if name in p["left_out"] and kind != "lead" else "changed" if change and change["body"] else "template"
+        base = agent_effective(name, a["original"], home) if kind in ("lead", "role") else a["original"]
+        dirs = {**(home if kind != "own" else {}), "team": d} if kind != "added" else {}
+        return {**{k: v for k, v in a.items() if k != "tweaks"}, "state": state, "change": change, "locked": member_locked(name, a) if kind == "own" else None, "original": base,
+                "effective": base if p["broken"] else agent_effective(name, a["original"], dirs, p, team if kind == "lead" else None)}
+    members = [member(n, a, "role" if a["source"] == "plugin" else "own") for n, a in template.items()]
+    members += [member(n, {**agent_view(a, "added"), "type": f"team-kit:{n}"}, "added") for n, a in added.items()]
+    places = []
+    for x in p["places"]:
+        at, own = place_real(x["path"]) if x["machine"] == "local" else None, []
+        folder = project_tweak_dir(at) if at else None
+        if folder:
+            own = [n for n in tweak_names() if (t := tweak_apply(folder / f"{n}.md", "")) and t["text"]]
+        if own:
+            notes.append(f"{x['path']} has changes of its own in {home_short(folder)} ({', '.join(own)}). They still work there, after this project's.")
+        gone = x["machine"] == "local" and not (at and os.path.isdir(at))
+        if gone:
+            notes.append(f"There is no folder {x['path']} on this computer.")
+        places.append({"machine": x["machine"], "path": x["path"], "missing": gone, "own": own})
+    orphans = [{"kind": "change", "name": f.stem, "change": t} for f in sorted(d.glob("*.md")) if f.stem not in OWN_FILES and f.stem not in template and MEMBER_NAME.fullmatch(f.stem) and (t := tweak_view(f))]
+    orphans += [{"kind": "added", "name": n, "entry": {**agent_view(a, "added"), "state": "added"}} for n, a in clash.items()]
+    notes += [f"There are changes here for {o['name']}, who is not in the template any more." if o["kind"] == "change" else
+              f"{o['name']} was added here, but the template has that name now. The one from the template is used." for o in orphans]
+    return {"id": p["id"], "name": p["name"], "goal": p["goal"], "places": places, "instructions": (p["instructions"] or {}).get("text", ""), "hash": project_hash(p), "order": p["order"],
+            "effect": "place" if any(x["machine"] == "local" for x in places) else "later", "broken": p["broken"], "notes": ([p["broken"]] if p["broken"] else []) + notes, "dir": home_short(d),
+            "lead": member("lead", lead, "lead"), "members": members, "orphans": orphans}
+
+
+def projects_view(sid):
+    template, lead, here = template_members(), lead_view(), project_match(session_cwd(sid))
+    projects = projects_read()
+    machines = ["local"] + [s["name"] for s in res_sources(session_cwd(sid))[0] if s["kind"] == "machine" and s.get("ssh") and s["name"] != "local"]
+    return {"ok": True, "current": here and here["id"], "partner": {"later": True}, "machines": machines, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "dir": home_short(PROJECTS_DIR),
+            "projects": [project_view(p, template, lead) for p in projects], "removed": []}
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -4800,6 +5015,10 @@ class H(BaseHTTPRequestHandler):
             if not self.token_ok():
                 return self.send_error(403)
             self.send(agents_view(q.get("id") or DEFAULT))
+        elif u.path == "/api/projects":
+            if not self.token_ok():
+                return self.send_error(403)
+            self.send(projects_view(q.get("id") or DEFAULT))
         elif re.fullmatch(r"/static/(orgchart\.css|js/[a-z]+\.js)", u.path) and (HERE / u.path[1:]).is_file():
             # The page's own stylesheet and scripts: only these names, only from static/ (no other path gets here).
             self.send((HERE / u.path[1:]).read_bytes(), "text/css" if u.path.endswith(".css") else "text/javascript")
