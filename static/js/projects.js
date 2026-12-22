@@ -83,14 +83,14 @@ function pjFrom(a) {
     template: `The template. ${p.name} did not change this member, so a change to the template also counts here.` }[a.state];
   return `<div class="pjfrom">${pjTag(a.state)}<div>${esc(t)}</div></div>`;
 }
-const PJ_LIVE = false;  // whether a session that starts in a project's folder gets the project (hooks/register.ts)
-const PJ_SOON = "Not used yet: giving a session that starts in this project's folder its goal, instructions and team is the next step. Everything here is kept.";
 const PJ_LATER = "Not used yet: it has no folder on this computer. Everything here is kept, and is used once a project's Lead can be started on its own.";
 function pjWhen(a) {
   const p = pjOf(a.pid); if (!p) return "";
   if (p.effect === "later") return PJ_LATER.replace(/\bit has/, `${p.name} has`);
-  if (!PJ_LIVE) return PJ_SOON;
-  const who = a.source === "lead" ? "A change applies to the next session that starts there; one that is open keeps what it started with." : a.state === "added" || a.fresh ? "A change applies to the next one that is started there." : `A change applies to the next ${agName(a)} that starts there; one that is running keeps what it started with.`;
+  const who = a.source === "lead" ? "A change applies to the next session that starts there; one that is open keeps what it started with."
+    : a.state === "added" || a.fresh ? "The next session that starts there can use it, as it is then; one that is open keeps the members it started with."
+    : a.state === "left_out" ? "The next session that starts there is told not to start it. That is a request to the Lead, not a lock."
+    : `A change applies to the next ${agName(a)} that starts there, also in a session that is open; one that is running keeps what it started with.`;
   return `Used in sessions that start in this project's folder on this computer. ${who}`;
 }
 const pjGone = u => { const w = u.name === "lead" ? "Lead" : pjTitle(short(u.name || "")), p = u.projectName || pjOf(u.project)?.name || "the project";
@@ -106,7 +106,7 @@ const pjSay = () => `${ag.say ? `<div class="okbox" role="status">${esc(ag.say)}
 function pjPanel(d) {  // null: not one of this file's panels
   if (d?.proj) return pjForm(d);
   if (ag.sel === "partner") return `${pjHead("f2b5", "Partner", "For all your projects", "var(--lead-ink)")}<p class="agwhat">The one you will always talk to. It will know all your projects, pass work to the right Lead and tell you what came out.</p>
-    <div class="pjfrom"><b>Coming, it does not run yet.</b><div>The Partner and a Lead per project are not separate conversations yet. Today your main conversation does this work itself, with the Lead's instructions. ${PJ_LIVE ? "When it starts in a project's folder, it also gets that project's goal, instructions and team." : ""}</div></div>
+    <div class="pjfrom"><b>Coming, it does not run yet.</b><div>The Partner and a Lead per project are not separate conversations yet. Today your main conversation does this work itself, with the Lead's instructions. When it starts in a project's folder, it also gets that project's goal, instructions and team.</div></div>
     <div class="row"><button type="button" class="btn" data-ag="lead/lead">Read the Lead's instructions</button></div>`;
   if (ag.sel === "template") { const n = pjAll().length, m = pjTeam().length;
     return `${pjHead("f24d", "Template", "Not a running team", "var(--muted)")}<p class="agwhat">What every project starts with: a Lead and ${m} member${m === 1 ? "" : "s"}, each with its instructions.</p>
@@ -118,7 +118,7 @@ function pjPanel(d) {  // null: not one of this file's panels
     <div class="row"><button class="btn danger" type="button" data-do="remove">Delete the project</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
   if (p.broken) return `${pjHead("f07b", p.name, "Project")}${pjSay()}<div class="errbox">${esc(p.broken)}</div><div class="row">${agBtn("ask", "Delete", "danger")}</div>`;
   const own = pjEvery(p).filter(m => m.state !== "template"), orphans = p.orphans || [];
-  return `${pjHead("f07b", p.name, ag.data.pj.current === pid ? "Project; this session is in its folder" : "Project")}<div class="agwhen">${fi("f017")}<span>${p.effect === "later" ? PJ_LATER : !PJ_LIVE ? PJ_SOON : "Used in sessions that start in its folder on this computer, or in a folder under it. A session that is open keeps what it started with."}</span></div>${pjSay()}${agUnsaved("p/" + pid)}
+  return `${pjHead("f07b", p.name, ag.data.pj.current === pid ? "Project; this session is in its folder" : "Project")}<div class="agwhen">${fi("f017")}<span>${p.effect === "later" ? PJ_LATER : "Used in new sessions that start in its folder on this computer, or in a folder under it. In a session that is already open there, the next helper that starts gets a changed goal or changed instructions; the Lead keeps what it started with."}</span></div>${pjSay()}${agUnsaved("p/" + pid)}
     <div class="row agacts">${agBtn("editp", "Edit project")}<button class="btn" type="button" data-ag="add/${esc(pid)}">Add a member</button>${agBtn("ask", "Delete", "danger")}</div>
     <h3 class="agh">Goal</h3><p>${esc(p.goal) || '<span class="muted">None written yet.</span>'}</p><h3 class="agh">Places</h3><p>${p.places.map(x => esc(pjPlace(x))).join("<br>") || "No folders"}</p>
     ${(p.notes || []).map(n => `<div class="warnbox">${esc(n)}</div>`).join("")}
