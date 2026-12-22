@@ -99,6 +99,7 @@ try:
 
     for t, w in ("a", 1270), ("b", 900):
         ask(tab=t, url=f"http://127.0.0.1:{PORT}/?id={SID}", width=w)
+    r = page("return [sayBox.clientHeight>=sayBox.scrollHeight,sayBox.clientHeight]"); need(r and r[0] is True and r[1] >= 26, f"the empty box shows its words: {r}")
     page("await until(()=>say.now.on);sayBox.focus();return 1"); ask(tab="a", text="really typed", enter=True)
     r = page("""await until(()=>inChat("really typed")&&!out());return [sayBox.value,inChat("really typed")]"""); need(r == ["", 1], f"real typing and Enter: {r}")
     r = page("""sayBox.focus();type("idle one");key({shiftKey:true});key({isComposing:true});key({keyCode:229});await nap(150);const kept=sayBox.value;const seen=new Set();const i=setInterval(()=>seen.add(inChat("idle one")+(out().includes("idle one")?1:0)),15);

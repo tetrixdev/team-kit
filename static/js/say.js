@@ -23,15 +23,17 @@ function sayMine(list) { say.mine = list; sayStore("out", list.length ? JSON.str
 // Another session picked, or the page just loaded: that session's draft and unconfirmed messages.
 function sayTurn() {
   say.sid = sid; if (say.now?.id !== sid) say.now = null;  // the live connection may have been first
-  sayBox.value = sayStored("draft"); sayGrow();
+  sayBox.value = sayStored("draft");
   try { say.mine = JSON.parse(sayStored("out") || "[]"); } catch { say.mine = []; }
   for (const m of say.mine) if (m.state === "sending") {  // the page went away before the answer: the same id is never delivered twice
     if (Date.now() - m.at < 60000) sayPost(m); else Object.assign(m, { state: "failed", why: "The page closed before the server answered. Trying again never sends it twice." });
   }
 }
 function saySync() {
-  if (say.sid !== sid) sayTurn();
+  const turn = say.sid !== sid, was = $("#say").hidden;
+  if (turn) sayTurn();
   $("#say").hidden = tl.src !== "lead" || !!tl.msg || tl.day;
+  if (turn || was) sayGrow();  // measured once it is shown: hidden, its text has no height
   const at = !$("#say").hidden && +sayStored("focus");  // it was being written in when the page reloaded itself
   if (at) { sayStore("focus", ""); if (document.activeElement === document.body) { sayBox.focus({ preventScroll: true }); sayBox.setSelectionRange(at - 1, at - 1); } }
   sayDraw();
@@ -40,7 +42,7 @@ function sayRoom() { document.documentElement.style.setProperty("--sayh", ($("#s
 new ResizeObserver(() => { sayRoom(); if (typeof tl !== "undefined" && tl.lo !== null && !tl.day) chatReflowed(); }).observe($("#say"));
 
 function sayGrow() {
-  sayBox.style.height = "auto"; sayBox.style.height = sayBox.scrollHeight + "px";
+  if (!$("#say").hidden) { sayBox.style.height = "auto"; sayBox.style.height = sayBox.scrollHeight + "px"; }
   $("#saygo").disabled = !sayBox.value.trim() || say.now?.own === false;
 }
 
