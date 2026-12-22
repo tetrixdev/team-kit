@@ -433,3 +433,12 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - The server logs one line with time and reason at each start and stop. A start without a stop before it means a kill that no process can log (SIGKILL, out of memory).
   - Found on the way: under WSL with mirrored networking a port nobody listens on may never answer, so asking 8765-8784 one after another took 27 s before a server started. Now all at once and the first hit ends it: 1.5 s at most. Went: waiting for all of them, which used up the 1.5 s that `session.end` has after a plugin reload.
   - Known limit, left: after `/clear` the process goes on under a new session id; the old session's server stops and the new one gets none until `/team-chart` or a tool asks for it.
+- **Writing to Claude on the page** (stayed, the person's request; contract in `docs/typing.md`).
+  - Delivery: the page server keeps the message, the plugin asks with a long poll (one request a minute when idle). Went: a short interval (delay or cost), and the poll handing out the text itself: an answer sent to a plugin that had just been reloaded would lose it. So the poll gives ids and a second request takes one.
+  - `wait: false`: the message is read at the next step of a running turn, with the same words around it as Enter in the terminal. Went: the default, which waits until the whole turn is over.
+  - No `consent`: it stands for a press or an answer inside Claude Code, which a web page can't show; every program of the same user can reach the server.
+  - "Arrived" comes from the plugin's call or from the session's log, whichever is first, so a reload of the plugin in between is no loss. The conversation row carries the message's id, so the page shows it once.
+  - What was typed in the terminal while Claude worked was missing in the chat: Claude Code logs it as an attachment. Now shown.
+  - Looking for the page server tried 20 ports in a row; where nothing listens WSL answers only after the 1.5 s timeout, so a miss took 30 s. Now all at once.
+  - A `/reload-plugins` with nothing changed does not start the plugin's code again, so the page's advice when nothing listens is `/team-chart`.
+  - Real-session tests without a login: `tools/fake/api.mjs` stands in for the API.

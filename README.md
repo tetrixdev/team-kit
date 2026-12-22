@@ -10,6 +10,15 @@ A lead and eight helper roles for Claude Code, as a plugin.
 - `pace.py`: per helper, share of the last hour spent waiting on tools.
 - `/team-chart`: opens a live org chart of the session in your browser (`orgchart.py`, `orgchart.html`): a timeline with a column per agent (the lead first, then the helpers grouped by role: Builders, Breakers, then the other roles, each group under one label with how many work now), time running down, what each one was doing, the messages between them, and the chat beside it. **Overview** shows the whole day on one screen: stretches of work, how busy the team was, and a "Today" column with what you said, helpers starting and finishing, failures and long waits. Click a column's logo for that role's instructions; `show_in_chart` opens any agent's conversation in a drawer and switches between the timeline and Overview. It keeps running across plugin reloads (`/reload-plugins`) and stops when the session ends, on `/team-chart stop`, or after 12 hours without activity in the session. When you continue a session whose page was running as it ended, it starts again on the same port and a tab still open reconnects by itself; after `/team-chart stop` it stays off. Each start and stop, with the reason, is a line in `~/.cache/team-kit/server-<port>.log`. Needs `python3`; reads only Claude Code's own logs and serves on 127.0.0.1.
 
+## Writing to Claude on the page
+
+Under the lead's chat is a text box: what you write there goes to the session the page belongs to, as if you had typed it in the terminal. Enter sends, Shift+Enter starts a new line. While Claude works it reads your message at its next step. The page shows how far a message is (sending, waiting because Claude is busy, arrived, or failed with the reason and a way to try again); a draft survives a reload and looking at another conversation.
+
+- **It does not count as your permission.** Claude reads the words as yours, but Claude Code does not take a message from the page as your consent: a "yes, delete it" may still be blocked in auto mode, and an open permission prompt or question is answered in the terminal only. The page tells you when Claude waits for that.
+- Commands (`/clear`), `@file` and pictures work in the terminal only.
+- Only the lead's chat has the box, and only for the page's own session.
+- Only the page itself can send: not the side window, another website or app, or another user of the computer. What you write is kept in `~/.cache/team-kit/say/` (readable by you only) until it has arrived. Details: `docs/typing.md`.
+
 ## The side window
 
 Claude can show you something beside the chat and the timeline: just say so ("show me the app", "make a mock-up and show it", "make it wider", "hide it"). The `show_page` tool takes one of:

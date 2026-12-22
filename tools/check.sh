@@ -11,6 +11,7 @@
 #  4 orgchart.py serves a frozen copy of a real session: every endpoint answers, and the
 #    numbers agree with the files (helpers = meta files, timeline rows = helpers + lead, ...)
 #    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one), tools/test-winload.py (the same for the Windows counters) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
+#    and tools/test-say.py: writing to Claude on the page: who may, at most once, restarts, what arrived
 #    and tools/test-net.py: the speed test, against a local stand-in for the service
 #    and tools/test-agents.py: agent types: what the page shows is what the hook gives; writes only from the page
 #    and tools/test-projects.py: projects: which one a folder belongs to, the page against the hook, writes and undo
@@ -98,6 +99,7 @@ timeout 30 node "$HERE/test-settings.mjs" "$DIR" > "$W/set.out" 2>&1 & SETT=$!
 timeout 30 node "$HERE/test-stop.mjs" "$DIR" > "$W/stop.out" 2>&1 & STOPT=$!
 timeout 30 python3 "$DIR/tools/test-winload.py" > "$W/win.out" 2>&1 & WINT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
+timeout 40 python3 "$HERE/test-say.py" "$DIR" > "$W/say.out" 2>&1 & SAYT=$!
 timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
 timeout 40 python3 "$HERE/test-agents.py" "$DIR" > "$W/agents.out" 2>&1 & AGT=$!
 timeout 60 python3 "$HERE/test-projects.py" "$DIR" > "$W/projects.out" 2>&1 & PRJ=$!
@@ -160,6 +162,7 @@ PY
   grep -i 'traceback\|error' "$W/srv.log" | head -5 | sed 's/^/        server: /'
   grep -qi traceback "$W/srv.log" && bad "server printed a traceback"
   if wait $PANE; then ok "side window: $(cat "$W/pane.out")"; else bad "side window (tools/test-pane.py):"; sed 's/^/        /' "$W/pane.out" | head -15; fi
+  if wait $SAYT; then ok "writing to Claude: $(cat "$W/say.out")"; else bad "writing to Claude (tools/test-say.py):"; sed 's/^/        /' "$W/say.out" | tail -15; fi
   if wait $NET; then ok "speed test: $(cat "$W/net.out")"; else bad "speed test (tools/test-net.py):"; sed 's/^/        /' "$W/net.out" | tail -15; fi
   # 5
   if [ $PAGE = 1 ]; then
