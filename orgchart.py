@@ -4603,8 +4603,30 @@ PORT = None  # the port this server listens on, set at start
 TABS = {"open": 0, "lock": threading.Lock(), "opened_at": 0.0}  # page tabs connected to /api/events
 
 
+def own_server():
+    """Whether this is the person's real server, not a test's or a helper's: only that one may open
+    their browser. Not real: TK_NO_OPEN=1, code in a git worktree, a home folder other than the
+    account's, or another projects folder than the one in it."""
+    if os.environ.get("TK_NO_OPEN") == "1":
+        return False
+    try:  # in a worktree .git is a file that points into <repo>/.git/worktrees/ (a submodule's points into modules/)
+        if "/worktrees/" in (HERE / ".git").read_text(errors="replace").replace("\\", "/"):
+            return False
+    except OSError:  # a folder (a clone), or none (an installed copy)
+        pass
+    try:
+        import pwd
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    except (ImportError, KeyError):  # the account has no entry (some containers): nothing to compare with
+        home = HOME.resolve()
+    return HOME.resolve() == home and PROJECTS.resolve() == (home / ".claude" / "projects").resolve()
+
+
 def open_page(sid, panel=None, view=None, host="127.0.0.1"):
-    """Opens the page in the person's default browser when no tab shows this session; at most once per 30 s."""
+    """Opens the page in the person's default browser when no tab shows this session; at most once per
+    30 s, and only from their real server (own_server)."""
+    if not own_server():
+        return False
     with TABS["lock"]:
         if SEEN.get(sid, 0) > 0 or time.time() - TABS["opened_at"] < 30 or not PORT:
             return False
