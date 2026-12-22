@@ -293,7 +293,7 @@ async function agSave() {
     return;
   }
   const more = JSON.stringify(agFields(d)) !== JSON.stringify(agFields(sent));  // typed on while it was being saved
-  const kept = ag.drafts[d.key] === d, made = d.fresh && (d.proj ? `p/${r.id}` : d.pid ? `m/${d.pid}/${sent.name}` : `${sent.scope}/${sent.name}`), turned = more && kept && d.fresh;
+  const kept = ag.drafts[d.key] === d, made = d.fresh && (d.proj ? `p/${r.id}` : d.pid ? `m/${d.pid}/team-kit:${sent.name}` : `${sent.scope}/${sent.name}`), turned = more && kept && d.fresh;
   if (turned) {  // the agent is there now: what was typed since is an unsaved change to it
     const here = ag.edit === d.key, to = made; delete ag.drafts[d.key];
     Object.assign(d, { key: to + (d.proj ? "|proj" : "|own"), id: to, fresh: false, ...(d.proj ? {} : { name: sent.name, scope: sent.scope }), hash: r.hash, start: JSON.stringify(agFields(sent)) }); ag.drafts[d.key] = d;
@@ -392,7 +392,8 @@ agBox.addEventListener("click", e => {
     both: () => {
       const c = agNow(d); if (!c) return;
       if (c.T && agOwn(c.T)) { const kind = agKind(c.T), key = `${d.id}|${d.scope}|${kind}`; delete ag.drafts[d.key]; Object.assign(d, { kind, key, head: agHead(c.T.text), turn: false }); ag.drafts[key] = d; ag.edit = key; }
-      d.text = `${c.text.trim()}\n\n${d.text.trim()}\n`; d[d.own || d.proj ? "hash" : "base"] = c.hash; agDrawAll(); agKeep(); agFocus('textarea[data-f="text"]');
+      if (d.proj) pjMix(d);
+      d.text = `${c.text.trim()}\n\n${d.text.trim()}\n`.trimStart(); d[d.own || d.proj ? "hash" : "base"] = c.hash; agDrawAll(); agKeep(); agFocus('textarea[data-f="text"]');
     },
     shut: () => { const id = ag.sel; agPick(null); agFocus(`[data-ag="${CSS.escape(id)}"]`); }, ...pjDoes(a, d, b),
   }[b.dataset.do];

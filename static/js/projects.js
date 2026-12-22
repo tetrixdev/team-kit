@@ -153,6 +153,13 @@ function pjNow(d) {
   return p.hash === d.hash ? null : { hash: p.hash, text: p.instructions || "", all: `Name: ${p.name}\nGoal: ${p.goal}\nPlaces: ${(p.places || []).map(pjPlace).join(", ") || "none"}\n\n${p.instructions}` };
 }
 
+// Changed in two tabs: what was not touched here is taken from the saved project; the instructions go under each other.
+function pjMix(d) {
+  const p = pjOf(d.id.slice(2)), [name, goal, places] = JSON.parse(d.start), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (d.name === name) d.name = p.name; if (d.goal === goal) d.goal = p.goal || "";
+  if (same(d.places, places)) d.places = (p.places || []).map(({ machine, path }) => ({ machine, path }));
+}
+
 // ---- Saving, removing ----
 const pjPost = body => saveTweak(body, "/api/projects");
 function pjSend(a, d) {
