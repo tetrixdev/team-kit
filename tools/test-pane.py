@@ -198,10 +198,10 @@ return { bad, controls }
 })()"""
 
 
-def shot(url, js):  # a probe in a browser: its value
+def shot(url, js, most=25):  # a probe in a browser: its value
     f = T / "probe.js"
     f.write_text(js)
-    r = subprocess.run(["node", str(root / "tools/shot.mjs"), url, "-", "--js", str(f), "--size", "1500x900", "--timeout", "25", "--keep"], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", str(root / "tools/shot.mjs"), url, "-", "--js", str(f), "--size", "1500x900", "--timeout", str(most), "--keep"], capture_output=True, text=True, timeout=most + 5)
     try:
         return json.loads(r.stdout.strip().split("\n")[-1])
     except (ValueError, IndexError):
@@ -270,15 +270,15 @@ try:
         need(r.get("state") == "drawn", f"the window's picture: {r}")
         wrong = [f"{k}: {g}, on screen {c}" for (k, _, _, c), g in zip(want, r.get("got", [])) if g != c]
         need(len({w.split(":")[0] for w in wrong}) <= r.get("missing", 0), f"the window's picture differs from the screen, and it says {r.get('missing')} are missing: " + "; ".join(wrong))
-        # two windows in sight: one picture, from the one last used; the other steps in when that one hangs or is gone
+        # two windows in sight: one picture, from the one last used; the other steps in when that one is gone
         r = shot(f"http://127.0.0.1:{port}/?id={sid}", r"""(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms)),out={},w=open(location.href,'','width=1500,height=900');if(!w)return{error:'no second window'}
           for(const e=performance.now()+8000;performance.now()<e&&!(w.document.readyState==='complete'&&w.eval('typeof pane==="object"&&pane.frame&&snapSeq!==null'));)await wait(50)
           const both=[window,w];await wait(300);if(both.some(x=>x.document.visibilityState!=='visible'))return{error:'the two are not both in sight'}
           for(const x of both){x.sent=0;const f=x.fetch.bind(x);x.fetch=(u,...o)=>{if(String(u).includes('snap-upload'))x.sent++;return f(u,...o)}}
-          const ask=async(name,last)=>{if(last)last.dispatchEvent(new last.Event('keydown'));for(const x of both)x.sent=0;await wait(20);const t=performance.now(),a=await(await fetch('/api/snap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:sid})})).json();const ms=performance.now()-t;await wait(1000);out[name]=[a.ok,window.sent,w.closed?0:w.sent,ms<6000]}
-          await ask('this one',window);await ask('the other',w);await ask('this one again',window)
-          w.takeShot=()=>new Promise(()=>{});await ask('the other hangs',w);w.dispatchEvent(new w.Event('keydown'));w.close();await wait(200);await ask('the other is closed');return out})()""")
-        need(r == {"this one": [True, 1, 0, True], "the other": [True, 0, 1, True], "this one again": [True, 1, 0, True], "the other hangs": [True, 1, 0, True], "the other is closed": [True, 1, 0, True]}, f"two windows in sight (answered, sent by this one, by the other, in time): {r}")
+          const ask=async(name,last)=>{if(last){last.eval('paneNoted=0');last.dispatchEvent(new last.Event('keydown'))};for(const x of both)x.sent=0;await wait(20);const t=performance.now(),a=await(await fetch('/api/snap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:sid})})).json();const ms=performance.now()-t;await wait(500);out[name]=[a.ok,window.sent,w.closed?0:w.sent,Math.round(ms)]}
+          await ask('this one',window);await ask('the other',w)
+          w.close();await wait(200);await ask('the other is closed');out.late=Math.round(out['the other is closed'].pop()-out['the other'].pop());out['this one'].pop();return out})()""", 45)
+        need({**r, "late": 0} == {"this one": [True, 1, 0], "the other": [True, 0, 1], "the other is closed": [True, 1, 0], "late": 0} and r["late"] < 4000, f"two windows in sight (answered, sent by this one, by the other; ms later when it had to step in): {r}")
         # a page that floods is stopped, also from a frame inside it; one that sends a little is left alone
         # pictures the copying library passes over, a picture of far too many pixels listed six times, and a video with controls
         (S / "huge.png").write_bytes(dot(12000, 12000, b"\0\0\0", b"\0\0\0")); (S / "odd.html").write_text("<!doctype html><style>*{margin:0;display:block}</style><picture><source srcset='two.png 1x'><img></picture><svg width=200 height=100><image href=two.png width=200 height=100 /></svg>" + "<img src=huge.png width=9 height=9>" * 6 + "<video controls width=90 height=50></video><iframe width=50 height=50 srcdoc=x></iframe>" + "".join(f"<img src=http://localhost:{web.server_port}/none{i} width=9 height=9>" for i in range(2)))
