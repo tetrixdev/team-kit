@@ -161,7 +161,7 @@ function agRead(a) {
 const agPath = (a, s) => a.pid ? a.source === "added" ? a.path || "" : `${pjOf(a.pid).dir}/${agFile(a)}.md` : a.source === "personal" || a.source === "project" ? a.path || "" : `${ag.data.scopes?.[s]?.dir || (s === "personal" ? "~/.claude/team-kit" : ".claude/team-kit")}/${agFile(a)}.md`;
 function agDraw() {
   if (!ag.sel || !ag.data) { agDet.innerHTML = ""; return; }
-  const a = agBy(ag.sel), d = ag.drafts[ag.edit], shut = `<button class="hbtn icon agx" type="button" data-do="shut" title="Close" aria-label="Close">${fi("f00d")}</button>`, own = pjPanel(d);
+  const a = agBy(ag.sel), d = ag.drafts[ag.edit], shut = `<button class="hbtn icon agx" type="button" data-do="shut" title="Close" aria-label="Close">${fi("f00d")}<span>&larr; All projects</span></button>`, own = pjPanel(d);
   if (own) { agDet.innerHTML = shut + own; if (d) { agConf(); agCount(); } return; }
   if (!a && !d) { agDet.innerHTML = `${shut}<p class="muted" id="agname" tabindex="-1">This is no longer there.</p>`; return; }
   agDet.innerHTML = `${shut}${a ? agTop(a) : `<div class="agtop"><h2 id="agname" tabindex="-1">${d.fresh ? `New member${d.pid ? ` for ${esc(pjOf(d.pid)?.name || "")}` : " of the template"}` : esc(d.name || "Agent")}</h2></div>`}<div class="agwhen">${fi("f017")}<span>${esc(agWhen(a || d))}</span></div>
@@ -171,11 +171,11 @@ function agDraw() {
 const agBtn = (act, t, cls = "") => `<button class="btn ${cls}" type="button" data-do="${act}">${t}</button>`;
 const agUnsaved = id => agDrafts(id).map(d => `<div class="warnbox">You have text here that is not saved yet${d.own || d.proj || d.scope === "here" ? "" : ` (${agWhere(d.scope)})`}. <button class="link" type="button" data-edit="${esc(d.key)}">Continue writing</button></div>`).join("");
 function agActs(a) {
-  const has = k => agScopes(a).some(s => agKind(a.tweaks?.[s]) === k), room = agScopes(a).some(s => agKind(a.tweaks?.[s]) !== "replace"), here = a.pid ? " for this project" : "";
+  const has = k => agScopes(a).some(s => agKind(a.tweaks?.[s]) === k), room = agScopes(a).some(s => agKind(a.tweaks?.[s]) !== "replace"), here = a.pid ? "here" : "of my own";
   const no = `<span class="muted">Can't be changed here: ${esc(a.why || "the file can't be written")}.</span>`;
   return `${agUnsaved(agId(a))}
-    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked)}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions${here || " of my own"}`) : "")
-      + agBtn("replace", has("replace") ? "Change my own version" : a.source === "lead" ? `Replace with my own version${here}` : `Add my own version${here} that goes first`)
+    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked)}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions ${here}`) : "")
+      + agBtn("replace", has("replace") ? "Change my own version" : a.source === "lead" ? "Replace with my own version" : "Add my own version that goes first")
       + (agMine(a).length ? agBtn("ask", a.pid ? "Follow the template again" : "Back to the original") : "") + (a.pid && a.source !== "lead" ? agBtn("leave", "Leave out of this project") : "")
       : a.editable ? agBtn("own", "Change") + agBtn("ask", a.pid ? "Remove from this project" : "Delete", "danger") : no}</div>${ag.bad ? `<div class="errbox" role="alert">${esc(ag.bad)}</div>` : ""}`;
 }

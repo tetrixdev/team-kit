@@ -28,7 +28,7 @@ try {
       netOpen() {}, paneLayout() {}, fi: () => '', badge: () => '', short: s => s.split(':').pop(), md: s => s, esc: s => String(s ?? ''), document: { body: el(), addEventListener() {}, visibilityState: 'hidden' },
       askOwn: (p, o = {}) => fetch(url + p, { ...o, headers: { ...o.headers, 'X-Team-Kit-Token': token } }) })
     const js = x => vm.runInContext(x, page)
-    js(src('setup.js')); js(src('agents.js'))
+    js(src('setup.js')); js(src('agents.js')); js(src('projects.js'))
     js(`ag.sid = sid; ag.open = true`); await js('agLoad()')
     return { $, js, gone: () => js('agGone()'),
       remove: async (id, scopes) => { js(`agPick(${JSON.stringify(id)})`); const a = js('agBy(ag.sel)'); $('#agdetail').querySelectorAll = () => (scopes || []).map(s => ({ dataset: { gone: s, hash: a.tweaks[s].hash } })); await js('agRemove')({ dataset: { hash: a.hash } }) },

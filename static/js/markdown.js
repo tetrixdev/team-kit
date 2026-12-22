@@ -18,7 +18,7 @@ const MD_SEP = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 // A small markdown reader: paragraphs, line breaks, headings, lists, code, bold, links, tables.
 function md(src) {
   const out = [], code = [];
-  let s = String(src ?? "").replace(/```[^\n]*\n([\s\S]*?)```/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
+  let s = String(src ?? "").trimEnd().replace(/```[^\n]*\n([\s\S]*?)```/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
   const inline = x => esc(x)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
