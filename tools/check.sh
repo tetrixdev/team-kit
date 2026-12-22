@@ -1,7 +1,7 @@
 #!/bin/bash
 # tools/check.sh [plugin-dir] [--page|--quick]   Fast checks of the plugin, in seconds. Exit 0 = all pass.
 #  TK_SKIP_VALIDATE=<reason> skips 3 (tools/wt.sh land sets it when no plugin file changed).
-#  --quick: only 1, 2, the sleep hook and tools/test-call.py (about 0.5 s), for after each save of the page; tools/wt.sh land runs the full one.
+#  --quick: only 1, 2, the sleep hook, tools/test-call.py and tools/test-open.py (about 0.5 s), for after each save of the page; tools/wt.sh land runs the full one.
 #  1 orgchart.py compiles          2 every inline <script> in orgchart.html parses (node --check)
 #  3 claude plugin validate (manifests, agents, skills, hooks/register.ts types); fails on TS errors
 #    and on 'not type-checked' too (validate itself exits 0 on both). It runs on a copy without the
@@ -32,6 +32,7 @@ trap cleanup EXIT
 # Never the real nvidia-smi in a check, nor its guard's real state: with a hung driver each one started stays forever.
 # Nor a real PowerShell on Windows (TK_WINLOAD=0).
 export PATH="$HERE/fake:$PATH" TK_GPU_DIR="$W/gpu" TK_WINLOAD=0
+export TK_NO_OPEN=1   # never a tab in the person's browser
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
@@ -79,6 +80,7 @@ fi
 [ $n -gt 0 ] && [ $FAIL = 0 ] && ok "page scripts parse ($n: inline blocks and static/js)"
 out=$(timeout 20 node "$HERE/test-sleep.mjs" 2>&1) && ok "sleep hook: $out" || bad "sleep hook: $(tr '\n' ' ' <<<"$out")"
 out=$(timeout 10 python3 "$HERE/test-call.py" 2>&1) && ok "voice call: $out" || bad "voice call: $(tr '\n' ' ' <<<"$out")"
+out=$(timeout 10 python3 "$HERE/test-open.py" 2>&1) && ok "browser: $out" || bad "browser: $(tr '\n' ' ' <<<"$out")"
 if [ $QUICK = 1 ]; then printf '%s in %.1fs (quick: no validate, no server)\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"; exit $FAIL; fi
 # the fixture, and the side window's test on it: it runs beside 3 and 4 and is read at the end
 FX=${TK_FIXTURE:-${TMPDIR:-/tmp}/team-kit-fixture}

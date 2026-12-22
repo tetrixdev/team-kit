@@ -54,7 +54,7 @@ serve)
   free() { python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1])))' "$1" 2>/dev/null; }
   for i in $(seq 80); do free $port && break; port=$((8820 + (port - 8819) % 80)); done
   log=$D/.wt-server.log
-  ( cd "$D" && exec python3 -I orgchart.py "$sid" --port "$port" ) < /dev/null > "$log" 2>&1 &
+  ( cd "$D" && TK_NO_OPEN=1 exec python3 -I orgchart.py "$sid" --port "$port" ) < /dev/null > "$log" 2>&1 &
   pid=$!
   for i in $(seq 100); do grep -q 'http://127.0.0.1:' "$log" && break; kill -0 $pid 2>/dev/null || break; sleep 0.05; done
   url=$(grep -o 'http://127.0.0.1:[0-9]*' "$log" | head -1)
