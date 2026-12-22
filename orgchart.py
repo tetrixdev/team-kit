@@ -695,36 +695,68 @@ def log_row(data, needle, kind, block, field, use):
 
 
 class Written:
-    """The agent's own words with their times, [(time, text)], fed row by row (see fold)."""
+    """The agent's own words with their times, [(time, text)], and its replies, fed row by row (see fold).
+    One reply (API response) is logged as several rows with the same message id and the same usage:
+    it is one entry here, so its tokens count once."""
 
     def __init__(self):
-        self.rows = []
+        self.rows, self.replies = [], {}
 
     def feed(self, e):
         t = ts(e.get("timestamp") or "") if e.get("type") == "assistant" else None
         if t is None:
             return
-        for b in (e.get("message") or {}).get("content") or []:
-            if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip():
+        m = e.get("message") or {}
+        u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
+        r = self.replies.setdefault(m.get("id") or e.get("uuid") or t, {"first": t, "last": t, "opens": False, "thought": 0, "notes": [], "calls": [], "tokens": None, "thinking": None})
+        last, r["last"] = r["last"], t
+        det = u.get("output_tokens_details")
+        n, k = u.get("output_tokens"), det.get("thinking_tokens") if isinstance(det, dict) else None
+        if isinstance(n, int) and isinstance(k, int):  # an older log has no split: then no tokens at all
+            r["tokens"], r["thinking"] = n, k
+        for b in m.get("content") or []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text" and (b.get("text") or "").strip():
                 self.rows.append((t, b["text"].strip()))
+            elif b.get("type") in ("thinking", "redacted_thinking"):
+                if t == r["first"]:
+                    r["opens"] = True  # it began with thinking: from the start of the stretch to here
+                r["thought"] += max(0, t - last)
+                if (b.get("thinking") or "").strip():
+                    r["notes"].append((t, b["thinking"].strip()))
+            elif b.get("type") == "tool_use":
+                r["calls"].append(b.get("name") or "a tool")
 
-    def view(self):
-        return list(self.rows)
-
-
-def written_rows(path):
-    return fold(path, Written)
+    def view(self, t0, t1):
+        """What was written from t0 to just after t1, and the replies with a row in (t0, t1]."""
+        return ([w for t, w in self.rows if t0 <= t <= t1 + 2],
+                [{**r, "notes": list(r["notes"]), "calls": list(r["calls"])} for r in self.replies.values() if r["first"] <= t1 and r["last"] > t0])
 
 
 def written_text(sid, aid, t0, t1):
-    """What the agent wrote (its text, not tool calls) from t0 to just after t1: the words a
-    thinking stretch ended with."""
+    """What the agent did in a stretch without a call out (t0 to t1): its text, what its thinking
+    blocks say (mostly nothing: a summary or a progress note at best), and `did`: seconds and tokens
+    of thinking and of writing, and the calls it ended in. Tokens are null when the log has none."""
     path = agent_log(sid, aid)
     if not path:
         return {"error": "no such agent"}
-    out = [w for t, w in written_rows(path) if t0 <= t <= t1 + 2]
-    text = "\n\n".join(out)
-    return {"text": cut_text(text), "chars": len(text)}
+    words, replies = fold(path, Written, t0, t1)
+    text = "\n\n".join(words)
+    notes = "\n\n".join(w for r in replies for t, w in r["notes"] if t0 < t <= t1)
+    new = [r for r in replies if r["first"] > t0]  # a reply counts in the stretch it began in
+    did = None
+    if new:
+        think, start = 0, t0
+        for r in new:
+            think += r["thought"] + (max(0, r["first"] - start) if r["opens"] else 0)
+            start = r["last"]
+        counted = all(r["tokens"] is not None for r in new)
+        did = {"thinkSecs": round(think, 1), "writeSecs": round(new[-1]["last"] - t0 - think, 1),
+               "thinkTokens": sum(r["thinking"] for r in new) if counted else None,
+               "writeTokens": sum(r["tokens"] - r["thinking"] for r in new) if counted else None,
+               "calls": new[-1]["calls"]}
+    return {"text": cut_text(text), "chars": len(text), "notes": cut_text(notes), "did": did, "more": bool(replies) and not new}
 
 
 def helper_metas(folder):

@@ -988,13 +988,25 @@ function segPop(ev, h, pin) {
   if (tl.segPop !== key || pin) { tl.segPop = key; tl.segAt = { a, s, x: ev.clientX, y: ev.clientY }; clearTimeout(tl.segT); if (segKey(a, s)) tl.segT = setTimeout(() => segFetch(a, s), pin ? 0 : 150); }
   pop.classList.toggle("pinned", !!pin); segPopDraw();
 }
+// What a stretch without a call out was, in words: thinking or writing (whichever took more tokens),
+// each with its time and tokens where the log has them, and the call it ended in.
+function didWhat(r) {
+  const d = r?.did, n = d?.calls.length || 0, tok = k => `${k.toLocaleString("en-US")} tokens`, secs = s => s < 0.5 ? "under 1s" : dur(s);
+  if (!d) return { what: "", line: r?.more ? "Went on with the reply of the stretch before (its tokens are counted there)" : "" };
+  const then = n ? `then started ${d.calls[0].replace(/^mcp__.*__/, "")}${n > 1 ? ` and ${n - 1} more call${n > 2 ? "s" : ""}` : ""}` : "";
+  if (d.thinkTokens == null) return { what: "", line: then && then[0].toUpperCase() + then.slice(1) };
+  const wrote = `${secs(d.writeSecs)} · ${tok(d.writeTokens)}`, thought = `${secs(d.thinkSecs)} · ${tok(d.thinkTokens)}`;
+  if (d.thinkTokens > d.writeTokens) return { what: "Thinking", line: [`Thought for ${thought}`, `wrote for ${wrote}`, then].filter(Boolean).join(" · ") };
+  return { what: "Writing", line: [`Wrote for ${wrote}`, d.thinkTokens && `thought before it for ${thought}`, then].filter(Boolean).join(" · ") };
+}
 function segPopDraw() {
   const { a, s, x: cx, y: cy } = tl.segAt || {}; if (!a) return;
-  const r = segOut.get(segKey(a, s)), pop = $("#tlpop"), think = s[2] === "thinking";
-  const out = !segKey(a, s) ? "" : r === undefined || r === null ? "loading…" : r.error ? r.error : r.pending ? "(still running: no output yet)" : (r.text || (think ? "(no text written here: the stretch ended in a tool call)" : "(no output)"));
-  pop.innerHTML = fill("t-segpop", { badge: agentBadge(a, "sm"), name: esc(nameOf(a)), what: `· ${KLABEL[s[2]] || s[2]}`,
+  const r = segOut.get(segKey(a, s)), pop = $("#tlpop"), think = s[2] === "thinking", did = think ? didWhat(r) : {};
+  const out = !segKey(a, s) ? "" : r === undefined || r === null ? "loading…" : r.error ? r.error : r.pending ? "(still running: no output yet)" : (r.text || (think ? "" : "(no output)"));
+  pop.innerHTML = fill("t-segpop", { badge: agentBadge(a, "sm"), name: esc(nameOf(a)), what: `· ${did.what || KLABEL[s[2]] || s[2]}`,
     when: `${clock(s[0], true)}–${clock(s[1], true)} · ${dur(s[1] - s[0])}${r?.secs != null && !think ? ` · the call took ${dur(r.secs)}` : ""}`,
-    use: useText(a.id, a.status !== "done"), cmd: s[3] || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""), outhead: segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
+    use: useText(a.id, a.status !== "done"), cmd: s[3] || did.line || (s[2] === "idle" ? "(waiting: the turn had ended)" : ""),
+    notehead: r?.notes ? "From its thinking: a summary or progress note, not the full thinking" : "", note: r?.notes || "", outhead: out && segKey(a, s) ? (think ? "What it wrote at the end" : r?.isError ? "Output (failed)" : "Output") + (r?.chars > 4096 ? ` · ${r.chars.toLocaleString()} characters, start and end shown` : "") : "",
     out, outcls: `out${r?.isError ? " err" : ""}`, hint: pop.classList.contains("pinned") ? "Pinned: select or scroll the text; Esc or a click elsewhere closes it." : "Click the bar to pin this." });
   pop.classList.add("show", "seg");
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
