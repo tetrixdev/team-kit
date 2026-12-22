@@ -4,6 +4,7 @@ How the person and the lead turn a wish into a goal, tests and scores, and what 
 
 ## 1. The lead starts it
 - **At the start of every project or larger piece of work the lead starts this loop, without being asked.** Why: people forget to ask for it, and without a goal nobody can say whether the work is good.
+- **Each project has its own loop, run by its own lead. The Partner sees to it that no project goes without.** It brings the lead's proposals to the person one at a time and takes the answers back in their exact words. For a long talk about the goal, the person can best talk to the lead directly. Why: a goal gets sharper by talking back and forth, and that goes badly through someone else.
 - **Not for** a question or one small change (a value, a text, a style). That goes under the goal that already runs, or needs none.
 - **Joining a project, or coming back to one:** the lead first reads the goal, the tests and the scores, and tells the person where it stands. Is there no goal file? Then the lead drafts one from what is there (README, tests, notes, what the person said) and puts it to them.
 
@@ -77,6 +78,7 @@ Claude Code has a command with nearly the same name. It doesn't replace this loo
 | Role | In the loop |
 |-|-|
 | The person | describes the goal, agrees on the tests, says whether the score matches what they see |
+| Partner | sees to it that every project has a loop, carries questions and answers, plans the looks together |
 | Lead | starts the loop, splits the goal, proposes tests, keeps `docs/goal.md`, calls in Challengers, chooses the path |
 | Reference | finds the real thing to compare with, and how others solved it |
 | Breaker | builds and guards the tests, scores versions, scores old ones again after a change |

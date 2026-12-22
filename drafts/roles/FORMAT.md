@@ -23,7 +23,7 @@ One file per role. The top part is the role's prompt. The bottom part is for who
 
 ## A measure (KPI)
 
-Three per role (the lead has five), plus two that hold for every helper, in `shared.md`. Each one says:
+Three per role (the Partner has four, the lead five), plus two that hold for every helper, in `shared.md`. Each one says:
 
 - **Measured:** `now` (it can be read from the logs we have), `small tool` (a short script is needed first) or `rubric` (someone judges).
 - **How**, then **Poor / Good / Excellent** with a concrete example.
@@ -47,7 +47,7 @@ This hides the scoring, it does not lock it away: a helper can read files. The f
 - `shared.md` holds what is the same for every helper: the working rules, ten requirements and two measures. It is written once.
 - A role's file holds only what is its own.
 - The helper's prompt is: role file above the line, then `shared.md` above its line, then your own additions, as now. `build.py --prompts <folder>` puts the first two together.
-- The lead does not get `shared.md`: it is the main conversation, not a helper. Its own file is complete, plus the table of models and effort for all roles.
+- The Partner and the lead do not get `shared.md`: they are conversations of their own, not helpers. Their own files are complete. The lead's own file is complete, plus the table of models and effort for all roles.
 - Three texts belong to all roles together: `goal-loop.md` (with `goal-template.md`), `team-docs.md` and `models.md`. After your yes they go into the plugin's `docs` folder.
 
 ## Where this comes from

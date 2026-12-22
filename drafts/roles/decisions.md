@@ -5,6 +5,26 @@
 - D: none.
 - Recommend: A. All three kinds of work are being done already, by the wrong role or with a brief written from nothing each time. You can drop one later.
 
+### Reviewer
+- Real case: a new window on the team page was finished, and its own 183 checks passed. A Breaker then went through it for security, beside its other work, and found eight faults. One let any website load the page in a hidden frame; another could freeze the server for 5 seconds with one small text. All eight were fixed the same evening. A Reviewer looks for such faults in the change itself, every time; running the attacks stays with the Breaker.
+- Without it: it depends on whether someone thinks of asking. The Breaker does it on the side, and runs the thing rather than reading the change. Faults that nobody runs into stay in.
+- Cost: that case, three rounds, took about 4 dollars at the list price and 36 minutes. Not every change needs that; small ones skip it.
+
+### Reader
+- Real case: new working rules had been written into every role. A fresh reader found three real contradictions, for example "one test at a time" in one place and "run them side by side" in another. All helpers would have worked with both.
+- Without it: the writer checks their own text and reads what they meant. The Critic was used for this three times, and then didn't do what it is for: comparing results blind.
+- Cost: that case took about 35 cents. It is the cheapest of the three.
+
+### Designer
+- Real case: a design was found dull, a drawing confusing, and the chat was built on another side than agreed. You found all three yourself. A Designer would have drawn the variants, and laid the built page beside the agreed picture before you saw it.
+- Without it: the lead or a Builder draws, as now, and you are the one who checks whether it looks as agreed.
+- Cost: the latest mock-up, drawn by a Builder, took about 2 dollars and 22 minutes. A Designer costs about the same for that; new is the check afterwards, not measured yet.
+
+### Partner (already agreed)
+- Real case: one conversation did everything: listening, briefing, following dozens of helpers and answering. Several previews and reports came at once, and a request for a page was first built as a chat command.
+- Without it: with several projects you keep a conversation open for each, repeat what you said elsewhere, and look for yourself which one waits for you.
+- Cost: one more conversation, and every message between two conversations counts like one you type. Each lead also has its own Flow watcher while its team works. Not measured yet.
+
 ## 2. How much of its measures does a helper see?
 - A: its goals, the requirements and the names of the measures. Not the scoring, the examples or the notes on gaming.
 - B: everything.
@@ -69,3 +89,17 @@
 - B: cheaper models now, for rounds, short questions and small changes.
 - C: the strongest model and high effort everywhere.
 - Recommend: A. We have no figures yet on what a cheaper model misses. B may save more, but the price could be faults nobody sees.
+
+## 13. Who gives a lead your yes for what can't be undone?
+- Situation: this is about merging into the main branch, spending money, deleting for good, a new paid service. Claude Code tells a lead that a message from another conversation never counts as your permission. So "the person agrees", said by the Partner, is not enough. Your wishes and choices do go through the Partner.
+- A: you say it in the lead's own chat; the Partner tells you what waits and where. For what comes back often, you write it once in the project's instructions, for example "merge when the Breaker has passed it".
+- B: only in the lead's chat, each time. Nothing beforehand.
+- C: broad permission beforehand, in the template for all projects.
+- Recommend: A. You decide per project how much runs without you. With B, finished work waits for you every time. With C, one wrong sentence counts everywhere.
+
+## 14. Which project goes first when two want the same?
+- Situation: all projects share your weekly Claude budget and your machines. Two teams at work use it up about twice as fast, and two heavy jobs on one graphics card get in each other's way.
+- A: you give the projects an order. The Partner follows it, also when you are away: the first one gets what it needs, the others what is left. You can change the order at any time.
+- B: the Partner asks you each time.
+- C: everyone gets an equal share.
+- Recommend: A. It is one answer that lasts. With B, work stands still when you are away. With C, the most important project is slowed as much as the least important one.

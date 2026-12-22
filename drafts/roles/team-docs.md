@@ -14,7 +14,7 @@ One known place per project where every helper finds how we work here. It starts
 | How to run and check things | the project's README or CLAUDE.md, and the tests' README | Builder, Breaker |
 | How we work in every project | the plugin: the rules in each role's prompt, and `docs/way-of-working.md` | the person says yes to each change |
 
-**Which wins:** what the person decided, then the project's own rules (CLAUDE.md, CONTRIBUTING), then this project's working agreements, then the plugin's general text. One exception: a working agreement can never loosen a rule about safety, privacy or checking.
+**Which wins:** what the person decided, then the project's own instructions and rules (its instructions in the project list, CLAUDE.md, CONTRIBUTING), then this project's working agreements, then the plugin's general text. One exception: a working agreement can never loosen a rule about safety, privacy or checking.
 
 ## Reading it
 - **Every helper reads the index and the agreements that touch its job before it starts.** Agreements stand under topic headings, so it can skip the rest. A brief points there and doesn't repeat it. Why: a repeated rule goes stale.
@@ -45,4 +45,4 @@ Made-up example: *Take pictures of the page with the browser that is already ope
 - **Only as a proposal, to the lead and the person:** the roles and shared rules of the plugin, the goal, the tests, rules about safety and privacy, and whatever the person decided.
 - **Never:** weaken a check to go faster.
 - **Someone else judges it:** the Breaker counts whether its changes helped, from the logs before and after.
-- **A lesson that would hold in every project** is proposed for the plugin, through the lead, without names or details of this project.
+- **A lesson that would hold in every project** is proposed for the plugin, through the lead and the Partner, to the project that keeps the process itself, without names or details of this project.

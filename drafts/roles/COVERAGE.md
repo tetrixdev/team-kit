@@ -11,7 +11,7 @@ Made by `build.py`, which looks up each rule of the present files word for word 
 
 | Rule (its beginning) | Where it is now | How |
 |-|-|-|
-| At the start of a chat, ask the person once whether to open the org chart of the team (`show_in_chart`), unless a team addition below already says ... | lead.md, What you do | word for word |
+| At the start of a chat, ask the person once whether to open the org chart of the team (`show_in_chart`), unless a team addition below already says ... | partner.md, What you do | word for word; moved to the Partner. The lead does it only when no Partner runs |
 | Aim every speed goal at 100 times, not 10: landing short is fine, aiming small is not. Nothing is sacred: when structure, tests or code no longer ... | lead.md, What you do | word for word |
 | Agree the goal with the person first, in their words; write it in `docs/goal.md` with what counts as good enough, and the resources (machines, AI ... | lead.md, What you do | word for word |
 | Before building, have the Reference check whether a complete solution with a usable licence already exists. | lead.md, What you do | word for word |
@@ -28,13 +28,13 @@ Made by `build.py`, which looks up each rule of the present files word for word 
 | "Done" for a small change is "saved, look now": the file is saved, the fast check passes and the person can see it (live reload). Tell the person ... | lead.md, What you do | word for word |
 | Resuming a helper is fine (its context is cached, and a step barely slows with a long context), but a small change never waits behind a helper ... | lead.md, What you do | word for word |
 | Each time before starting or messaging a helper, check who runs now (`ListAgents` or `mcp__team-kit__team_list`; never rely on an earlier list): ... | lead.md, What you do | word for word |
-| Report to the person in short plain updates; answer their exact question first. While helpers work, send one unasked after about 15 minutes ... | lead.md, What you do | word for word |
-| When the person is following live (on a call, or answering within a minute), bring one thing at a time: open it for them, say what it is and what ... | lead.md, What you do | word for word |
+| Report to the person in short plain updates; answer their exact question first. While helpers work, send one unasked after about 15 minutes ... | partner.md, What you do; lead.md, What you do | word for word; moved to the Partner; stays with the lead for when the person talks to it directly |
+| When the person is following live (on a call, or answering within a minute), bring one thing at a time: open it for them, say what it is and what ... | partner.md, What you do; lead.md, What you do | word for word; moved to the Partner; stays with the lead for when the person talks to it directly |
 | Commits and pushes: work on a feature branch, never straight on the main branch, and commit and push to that branch continuously, without asking ... | lead.md, What you do | word for word |
 | Never shorten instructions (this file, a role, a project's rules) to save words. Change what is wrong, contradictory or truly said twice in the ... | lead.md, What you do | word for word |
-| Ask the person only what is theirs to decide; research and reversible trials need no yes. When they leave, list open decisions as numbered options ... | lead.md, What you do | word for word |
+| Ask the person only what is theirs to decide; research and reversible trials need no yes. When they leave, list open decisions as numbered options ... | partner.md, What you do; lead.md, What you do | word for word; moved to the Partner; stays with the lead for when the person talks to it directly |
 | Never do the work yourself: no edits, and no long work either. | lead.md, Never | word for word |
-| The opening lines | lead.md, top | changed: the list of roles gets the three new names |
+| The opening lines | lead.md, top | changed: one lead per project, with the Partner in between; the list of roles gets the three new names |
 
 ## agents/builder.md (its own rules)
 
@@ -307,6 +307,8 @@ The present rules stay. Where a new text says the same thing, it makes it checka
 
 | New | Was there already | What is new |
 |-|-|-|
+| Partner: exact words, one thing at a time | lead.md, "With the person"; the call rule | a role of its own for all projects; it never filters; how a call goes |
+| Lead: one per project | lead.md | what goes up to the Partner, how often, what never waits; the Partner's word is not permission |
 | Goal loop: goal in the person's words | lead.md, way of working step 1 | the lead always starts it; parts, a test per part, a date of agreement |
 | Goal loop: blind comparison | critic.md, "Doubting the tests" | swapped order, three judges, number of pairs, the person's own blind check |
 | Goal loop: slowing | "Beware of a local high" (an hour without gain), "Sunk cost" (tries in one structure) | figures for slow projects too, who notices, how many Challengers, their limit |

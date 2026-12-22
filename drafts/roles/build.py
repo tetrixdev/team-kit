@@ -6,7 +6,7 @@
 import html, os, re, sys
 D = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(D))
 OLD = ['lead', 'builder', 'breaker', 'critic', 'challenger', 'teacher', 'reference', 'speed', 'flow-watcher']
-NEW = ['reviewer', 'reader', 'designer']
+NEW = ['partner', 'reviewer', 'reader', 'designer']
 NAMES = {'flow-watcher': 'Flow watcher'}
 rd = lambda p: open(p, encoding='utf-8').read()
 nm = lambda r: NAMES.get(r, r.capitalize())
@@ -120,6 +120,9 @@ STEPS = [('You', 'Describe the goal', 'High level, in your own words.'), ('Lead'
 def loop_pic():
     return '<ol class="loop">' + ''.join(f'<li class="s{i}"><span>{w}</span><b>{i}. {a}</b><em>{b}</em></li>' for i, (w, a, b) in enumerate(STEPS, 1)) + '''</ol>
 <p class="back"><b>After step 6:</b> the score matches and the goal is not reached: on with step 4. The score doesn't match what you see: back to step 2, the test gets better and older versions are scored again. No slowing: step 5 is skipped.</p>'''
+def tree_pic():
+    pr = [('A project', 'Its own goal, tests and team'), ('Another project', 'Its own goal, tests and team'), ('The way of working', 'A project too: gets proposals from the others')]
+    return '<div class="tree"><div class="me">You</div><i>\u2195</i><div class="pa"><b>Partner</b>All projects. Your exact words down, what matters up.</div><i>\u2195</i><div class="ps">' + ''.join(f'<div><span>{a}</span><b>Lead</b>{b}</div>' for a, b in pr) + '</div></div>'
 def folds(t, first=False):
     top, *parts = re.split(r'^## ', re.sub(r'^# .*\n', '', t), flags=re.M)
     return md(top) + ''.join(f'<details><summary>{inl(p.split(chr(10), 1)[0])}</summary>{md(p.split(chr(10), 1)[1])}</details>' for p in parts)
@@ -130,6 +133,8 @@ The present rules stay. Where a new text says the same thing, it makes it checka
 
 | New | Was there already | What is new |
 |-|-|-|
+| Partner: exact words, one thing at a time | lead.md, "With the person"; the call rule | a role of its own for all projects; it never filters; how a call goes |
+| Lead: one per project | lead.md | what goes up to the Partner, how often, what never waits; the Partner's word is not permission |
 | Goal loop: goal in the person's words | lead.md, way of working step 1 | the lead always starts it; parts, a test per part, a date of agreement |
 | Goal loop: blind comparison | critic.md, "Doubting the tests" | swapped order, three judges, number of pairs, the person's own blind check |
 | Goal loop: slowing | "Beware of a local high" (an hour without gain), "Sunk cost" (tries in one structure) | figures for slow projects too, who notices, how many Challengers, their limit |
@@ -145,7 +150,10 @@ CHANGED = {
   'Other helpers may be running.': 'the list of roles gets reviewer, reader and designer; nothing else',
   'Sharing a git repo with other helpers': 'one text for all. Five roles have the longer version with the push rule; three (critic, reference, teacher) have the shorter one. The longer one now holds for everyone who commits, "(your tests too)" became "(tests too)"',
 }
-MOVED = {'Asked to review instructions': 'also the reason why the Reader exists; until you say yes to that role, it stays with the Critic'}
+BOTH = 'moved to the Partner; stays with the lead for when the person talks to it directly'
+MOVED = {'At the start of a chat, ask the person once': 'moved to the Partner. The lead does it only when no Partner runs',
+  'Report to the person in short plain updates': BOTH, 'When the person is following live': BOTH, 'Ask the person only what is theirs': BOTH,
+  'Asked to review instructions': 'also the reason why the Reader exists; until you say yes to that role, it stays with the Critic'}
 def coverage(files):
     norm = lambda x: re.sub(r'\s+', ' ', x).strip()
     where = {}
@@ -165,7 +173,7 @@ def coverage(files):
         sys.exit(f'A rule of {src} has no place: {l[:120]}')
     T = '\n| Rule (its beginning) | Where it is now | How |\n|-|-|-|\n'
     out.append('## lead.md\n' + T + '\n'.join(row(l, 'lead.md') for l in rd(f'{ROOT}/lead.md').splitlines() if l.startswith('- ')))
-    out[-1] += '\n| The opening lines | lead.md, top | changed: the list of roles gets the three new names |'
+    out[-1] += '\n| The opening lines | lead.md, top | changed: one lead per project, with the Partner in between; the list of roles gets the three new names |'
     shared_seen = {}
     for r in OLD[1:]:
         t = rd(f'{ROOT}/agents/{r}.md'); own, sh = t.split('## Rules for every helper')
@@ -197,6 +205,11 @@ Made by `build.py`, which looks up each rule of the present files word for word 
     return head + '\n' + '\n\n'.join(out) + '\n', tot
 
 CSS = '''
+.tree{display:grid;justify-items:center;gap:4px;margin:14px 0}.tree i{font-style:normal;font-size:24px;line-height:1.1;color:var(--acc);font-weight:700}.tree b{display:block;font-size:18px}
+.me,.pa,.ps>div{border:2px solid var(--acc);border-radius:10px;padding:8px 16px;background:var(--accbg);font-size:15px}.me{font-weight:700}.pa{max-width:460px;text-align:center}
+.ps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;width:100%}.ps span{font-size:13px;color:var(--soft)}
+.dec.wide{grid-column:1/-1}.case{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.case dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 22px;margin:0}.case dt{font-weight:700;font-size:14px;color:var(--acc)}.case dd{margin:0;font-size:15px}
+@media(min-width:1000px){nav{flex-wrap:wrap}html{scroll-padding-top:84px!important}}
 .loop{list-style:none;padding:0;margin:14px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:34px}
 .loop li{position:relative;margin:0;border:2px solid var(--acc);border-radius:10px;padding:10px 14px;background:var(--accbg)}.loop li *{display:block;font-style:normal}.loop span{font-size:13px;color:var(--soft)}.loop b{font-size:18px}.loop em{font-size:15px}
 .loop .s4{grid-area:2/3}.loop .s5{grid-area:2/2;border-style:dashed;border-color:var(--new);background:var(--newbg)}.loop .s6{grid-area:2/1}
@@ -228,17 +241,23 @@ table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left
 @media print{nav{display:none}}
 '''
 def main():
-    roles = [OLD[0], *OLD[1:], *NEW]
+    roles = [NEW[0], *OLD, *NEW[1:]]
     files = {r: rd(f'{D}/{r}.md') for r in ['shared', *roles]}
     for r, t in files.items(): check(r, t)
     cov, tot = coverage(files)
     open(f'{D}/COVERAGE.md', 'w', encoding='utf-8').write(cov)
     decs = ''; nd = 0
+    def cases(b):  # '### Role' blocks under a decision: what it would have done, without it, cost
+        out = ''
+        for c in re.split(r'^### ', b, flags=re.M)[1:]:
+            h, *cl = c.strip().splitlines(); kv = [re.match(r'- ([\w ]+): (.*)', l).groups() for l in cl if l.strip()]
+            out += f'<div class="case"><h4>{inl(h)}</h4><dl>' + ''.join(f'<div><dt>{k}</dt><dd>{inl(v[0].upper() + v[1:])}</dd></div>' for k, v in kv) + '</dl></div>'
+        return out
     for b in re.split(r'^## ', rd(f'{D}/decisions.md'), flags=re.M)[1:]:
-        q, *ls = b.strip().splitlines(); nd += 1; n = q.split('.')[0]; rec = next(l for l in ls if 'Recommend:' in l)
+        cs = cases(b); q, *ls = b.split('\n### ')[0].strip().splitlines(); nd += 1; sit = next((l[13:] for l in ls if l.startswith('- Situation: ')), ''); n = q.split('.')[0]; rec = next(l for l in ls if 'Recommend:' in l)
         pick = re.search(r'Recommend: (\w)', rec)[1]; why = re.sub(r'^- Recommend: \w\. ', '', rec)
         li = ''.join(f'<li class="{"rec" if l[2] == pick else ""}"><b>{n}{l[2]}</b> {inl(l[5].upper() + l[6:])}</li>' for l in ls if re.match(r'- [A-D]: ', l))
-        decs += f'<div class="dec" id="d{n}"><h3>{inl(q)}</h3><ul>{li}</ul><p><b>My advice: {n}{pick}.</b> {inl(why)}</p></div>'
+        decs += f'<div class="dec{" wide" if cs else ""}" id="d{n}"><h3>{inl(q)}</h3>{"<p>" + inl(sit[0].upper() + sit[1:]) + "</p>" if sit else ""}<ul>{li}</ul><p><b>My advice: {n}{pick}.</b> {inl(why)}</p>{cs}</div>'
     rows = ''
     for r in roles:
         _, p, j, _ = split(files[r]); s = sections(p)
@@ -246,11 +265,15 @@ def main():
         rows += f'<tr><td><a href="#{r}"><b>{nm(r)}</b></a> {"<span class=\'tag new\'>new</span>" if r in NEW else ""}</td><td data-l="Why it exists">{inl(s["Purpose"])}</td><td data-l="Primary goal">{inl(s["Primary goal"])}</td><td data-l="Judged on">{k}</td></tr>'
     _, sp, sj, sr = split(files['shared']); ss = sections(sp); allk = [v['Measured'] for t in files.values() for _, v in kpis(split(t)[2])]
     count = {k: allk.count(k) for k in BADGE}
-    nav = '<nav><a href="#top">Goal loop</a><a href="#decs">Decisions</a><a href="#ov">All roles</a><a href="#models">Models</a><a href="#docs">Shared docs</a>' + ''.join(f'<a href="#{r}">{nm(r)}</a>' for r in roles) + '<a href="#shared">Shared</a><a href="#more">Format and rules</a></nav>'
+    nav = '<nav><a href="#top">Partner and leads</a><a href="#loop">Goal loop</a><a href="#decs">Decisions</a><a href="#ov">All roles</a><a href="#models">Models</a><a href="#docs">Shared docs</a>' + ''.join(f'<a href="#{r}">{nm(r)}</a>' for r in roles) + '<a href="#shared">Shared</a><a href="#more">Format and rules</a></nav>'
     page = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Function profiles for the team: review</title><style>{CSS}</style></head><body id="top">{nav}<main>
 <h1>Function profiles for the team: review</h1>
-<p>Drafts for {len(roles)} roles: the lead, your 8 helpers and {len(NEW)} new ones. Nothing here is in use yet. First the goal loop, then {nd} decisions; answer with codes such as "1A 2A". Then all roles on one screen, models and effort, the shared documentation, and each role in full.</p>
+<p>Drafts for {len(roles)} roles: the Partner, the lead of each project, your 8 helpers and {len(NEW) - 1} new ones. Nothing here is in use yet. First the Partner and the leads, then the goal loop, then {nd} decisions; answer with codes such as "1A 2A". Then all roles on one screen, models and effort, the shared documentation, and each role in full.</p>
 <p>No role is merged or dropped. The Breaker's work is split: reading a change goes to the Reviewer.</p>
+<section class="role" id="split"><h2>One Partner, one lead per project <span class="tag new">new</span></h2><p class="lead">You always talk to the Partner, about everything. Each project has its own lead and team. You can go to a lead directly at any time.</p>{tree_pic()}
+<div class="two"><div><h3>What the Partner does</h3><ul><li>Passes on your exact words, never less. Its own reading stands apart.</li><li>Thinks along, and says once what it doubts. You decide.</li><li>Tells you what matters, one thing at a time.</li><li>Sees to it that each project has a goal loop.</li></ul></div>
+<div><h3>What a lead sends up</h3><ul><li><b>At once:</b> danger, something you wait for and can look at, a question that holds up work, a correction, slowing progress.</li><li><b>About every 15 minutes:</b> one line, while you wait for something.</li><li><b>After each piece of work, and daily:</b> goal, score, what is next.</li><li><b>Not:</b> helpers' reports and trouble it solves itself.</li></ul></div></div>
+<p>In full: <a href="#partner">Partner</a> and <a href="#lead">Lead</a>. Yours to decide: <a href="#d13">13</a> and <a href="#d14">14</a>.</p></section>
 <section class="role" id="loop"><h2>The goal loop <span class="tag new">new</span></h2><p class="lead">You say what you want to reach. The lead turns it into tests you agree on, and starts this by itself for every larger piece of work.</p>{loop_pic()}
 {folds(rd(f"{D}/goal-loop.md"))}<h3>What the goal file looks like, with a made-up example</h3><details><summary>docs/goal.md, filled in</summary>{md(rd(f"{D}/goal-template.md").split(chr(10), 1)[1])}</details></section>
 <h2 id="decs">Your decisions</h2><div class="decs">{decs}</div>
@@ -269,7 +292,7 @@ def main():
             fm, p, *_ = split(files[r])
             p = re.sub(r'^## Model and effort\n.*?(?=^## )', '', p, flags=re.S | re.M)  # for the lead, not the helper
             if r == 'lead': p += '\n\n## Model and effort per role and job\n' + mtable(files, roles)
-            txt = p if r == 'lead' else f'---\n{fm}---\n\n{p}\n\n' + re.sub(r'^# Shared.*?(?=^## )', '', sp, flags=re.S | re.M)
+            txt = (p if r == 'lead' else f'---\n{fm}---\n\n{p}') if r in ('lead', 'partner') else f'---\n{fm}---\n\n{p}\n\n' + re.sub(r'^# Shared.*?(?=^## )', '', sp, flags=re.S | re.M)
             assert 'Gaming' not in txt and '# For ' not in txt
             open(f'{out}/{r}.md', 'w', encoding='utf-8').write(txt + '\n')
     print(f'{len(roles)} roles, {len(allk)} measures {count}, coverage {tot}, review.html {len(page)//1024} KB')
