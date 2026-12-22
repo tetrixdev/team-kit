@@ -110,7 +110,7 @@ async function openTab(b, W, H) {
   b.listeners.push((d) => {
     if (d.sessionId !== s) return
     const p = d.params || {}
-    if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource') { const path = p.request.url.split('?')[0], first = !tab.done.has(path); tab.inflight.set(p.requestId, { url: p.request.url, path, first, at: Date.now() }); tab.lastNet = Date.now(); if (first) tab.lastNew = Date.now() }
+    if (d.method === 'Network.requestWillBeSent' && p.type !== 'EventSource' && !(p.type === 'Document' && p.frameId !== targetId)) { const path = p.request.url.split('?')[0], first = !tab.done.has(path); tab.inflight.set(p.requestId, { url: p.request.url, path, first, at: Date.now() }); tab.lastNet = Date.now(); if (first) tab.lastNew = Date.now() }
     if (d.method === 'Network.loadingFinished' || d.method === 'Network.loadingFailed') { const q = tab.inflight.get(p.requestId); if (q) { tab.done.add(q.path); if (q.first) tab.lastNew = Date.now() } tab.inflight.delete(p.requestId); tab.lastNet = Date.now() }
     if (d.method === 'Page.frameNavigated' && !p.frame?.parentId) { tab.loaded = false; tab.errors = []; tab.done.clear(); tab.lastNew = Date.now(); tab.inflight.clear(); tab.lastNet = Date.now() }
     if (d.method === 'Page.loadEventFired') { tab.loaded = true; tab.loadedAt = Date.now() }

@@ -101,7 +101,8 @@ async function paneLook(ask) {
   pane.asked = ask.n;
   const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : "open";
   const view = state === "open" && pane.cur.kind === "html" ? await paneRead(ask) : null;
-  await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
+  const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
+  await r.text();  // unread, the browser keeps the request open
 }
 const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));
 function paneHead(p) {

@@ -2,7 +2,7 @@
 
 Starts orgchart.py on a free port with a home folder of its own (nothing of the person's is touched),
 keeps one event stream open (so no browser is opened) and checks: content, actions, width, live event,
-reload on save, restart; and that a shown page can't reach anything outside its folder or the API."""
+reload on save, restart, what is in view and going to a section (this test plays the tab); and that a shown page can't reach anything outside its folder or the API."""
 import http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -65,7 +65,13 @@ def pane():
     return json.loads(req("GET", f"/api/pane?id={sid}")[2])["pane"]
 
 
-events = []
+def looked(ask, view, state="open", front=True, **headers):
+    """What an open tab sends back on a `look` event; view: the shown page's own answer."""
+    return req("POST", "/api/pane-looked", {"id": sid, "n": ask["n"], "state": state, "front": front, "view": view if view is None or isinstance(view, str) else json.dumps(view)}, **{"X_Team_Kit_Token": tok, **headers})
+
+
+READER = b"<script>" + (root / "static/js/panereader.js").read_bytes() + b"</script>"
+events, asks, reply = [], [], [None]  # reply[0]: how this test's tab answers a look
 
 
 def listen():
@@ -78,6 +84,10 @@ def listen():
                 name = line[7:].strip()
             elif line.startswith(b"data: ") and name == b"pane":
                 events.append(json.loads(line[6:])["pane"])
+            elif line.startswith(b"data: ") and name == b"look":
+                asks.append(json.loads(line[6:]))
+                if reply[0]:
+                    reply[0](asks[-1])
     except (OSError, ValueError, http.client.HTTPException):
         pass
 
@@ -213,9 +223,62 @@ try:
             print("\n".join(fails)); sys.exit(1)
     for src, whole in {"<!doctype html>x": 1, " \n<!-- a > b --><!--> <HTML lang=en>x": 1, "<!-- c --><p>x": 0, "<!-- <html> x": 0, "<htmlx>": 0, "": 0}.items():
         if src:
-            tool(html=src); need((req("GET", pane()["url"])[2] == src.encode()) == bool(whole), f"whole document or fragment: {src!r}")
+            tool(html=src); need((req("GET", pane()["url"])[2].replace(READER, b"") == src.encode()) == bool(whole), f"whole document or fragment: {src!r}")
     for src, want in {"<TITLE lang=en>A\n &lt;b></title><title>B</title>": "A <b>", "<titles>x</titles><title>C</title >": "C", "<title>": "Page", "<title> </title>": "Page"}.items():
         need((got := tool(html=src)["pane"]["title"]) == want, f"title of {src!r}: {got!r}")
+
+    # the reader goes right after the doctype, once, and never where it would change what the page is
+    doc = b"<!DOCTYPE html PUBLIC 'x'>"
+    for src, want in {b"<!doctype html>\n<p>x": b"<!doctype html>@\n<p>x", b"\xef\xbb\xbf<!-- <p> -->" + doc + b"<html>": b"\xef\xbb\xbf<!-- <p> -->" + doc + b"@<html>", b"\xef\xbb\xbf<p>x": b"\xef\xbb\xbf@<p>x",
+                      b"<html lang=en>\xff": b"@<html lang=en>\xff", b"": b"@", b"<?xml version='1.0'?>" + doc: None, b"<!-- open <p>": None, b"<!doctype html": None, b"\xff\xfe<\0p\0>\0": None,
+                      b"<!--" + b"x" * 70000 + b"-->" + doc: None, doc + b"y" * 300000: doc + b"@" + b"y" * 300000}.items():
+        (S / "r.html").write_bytes(src); u = tool(file=str(S / "r.html"))["pane"]["url"]
+        st, h, b = req("GET", u)
+        need(st == 200 and b == (src if want is None else want.replace(b"@", READER)) and int(h["Content-Length"]) == len(b), f"the reader in {src[:40]!r}: {b[:60]!r}, {len(b)} bytes")
+        need((S / "r.html").read_bytes() == src, "the shown file itself was changed")
+    need(b"</script" not in READER[8:-9].lower() and b"<!--" not in READER and tok.encode() not in READER, "the reader would end early, or holds the token")
+    need(subprocess.run(["node", "--check", str(root / "static/js/panereader.js")], capture_output=True, timeout=8).returncode == 0, "panereader.js does not parse")
+
+    # what is in view, and going to a section: this test plays the tab and the shown page
+    u = tool(html="<h1>A</h1>")["pane"]; asks.clear()
+    good = {"y": 500, "height": 3000, "view": 1000, "width": 600, "here": [{"id": "a", "title": "A"}], "seen": [], "sections": [{"id": "a", "title": "A"}], "total": 1, "text": "one\ntwo", "go": None}
+    reply[0] = lambda a: looked(a, good)
+    l = tool().get("look")
+    need(l and l["state"] == "open" and l["view"] == {"scroll": 500, "height": 3000, "window": [600, 1000], "percent": 25, "whole": False, "here": [{"id": "a", "title": "A"}], "inView": [], "text": "one\ntwo", "total": 1}, f"in view: {l}")
+    reply[0] = lambda a: looked(a, {**good, "go": {"found": True, "id": "b", "title": "B"}})
+    l = tool(section=" two \n words ", highlight=True)
+    need(asks[-1]["go"] == "two words" and asks[-1]["mark"] is True and l["look"]["view"]["go"] == {"found": True, "hidden": False, "id": "b", "title": "B"}, f"section: {asks[-1]}, {l}")
+    need(l["pane"] == u and pane() == u, "going to a section changed or reloaded what is shown")
+    reply[0] = lambda a: looked(a, {**good, "go": {"found": False}})
+    need(tool(section="zz")["look"]["view"]["sections"] == [{"id": "a", "title": "A"}], "no match: the sections are not listed")
+    n0 = len(asks); tool(width=60); tool(title="T2"); hand(action="restore")
+    need(len(asks) == n0, "a call that did not ask looked all the same")
+    for name, raw in {"no JSON": "{", "deep": "[" * 60000, "a list": "[1]", "too long": json.dumps({**good, "text": "x" * 70000}), "a number": 5, "null": None}.items():
+        reply[0] = lambda a: looked(a, raw)
+        need((l := tool()["look"]) == {"state": "open", "front": True, "view": None}, f"answer of the shown page, {name}: {str(l)[:200]}")
+    reply[0] = lambda a: looked(a, '{"y": 1e999, "height": "9", "view": -4, "width": true, "here": [{"id": 5, "title": "a\\u202e\\u0007b\\nc"}, 7, null], "seen": {"a": 1}, "text": ["x"], "total": NaN, "extra": "e", "go": {"found": "yes", "id": "' + "i" * 500 + '"}, "sections": "s"}')
+    v = tool()["look"]["view"]
+    need(v == {"scroll": 0, "height": 0, "window": [0, 0], "percent": 0, "whole": True, "here": [{"id": "", "title": "a  b c"}], "inView": [], "text": "", "total": 0,
+               "go": {"found": False, "hidden": False, "id": "i" * 100, "title": ""}, "sections": []}, f"odd fields: {v}")
+    many = [{"id": "i", "title": "t" * 100}] * 150
+    reply[0] = lambda a: looked(a, {**good, "text": "x" * 5000, "seen": many, "here": many})
+    v = tool()["look"]["view"]
+    need((len(v["text"]), len(v["inView"]), len(v["here"])) == (700, 30, 5), "an answer is not cut to its limits")
+    reply[0] = lambda a: (looked(a, None, "minimised"), looked(a, good))  # two tabs; the one in sight counts
+    with_two = threading.Thread(target=listen, daemon=True); with_two.start(); time.sleep(.4)
+    need(tool()["look"]["state"] == "open", "a tab that has it minimised won")
+    reply[0] = lambda a: looked(a, None, "covered")
+    need(tool()["look"]["state"] == "covered", "covered")
+    for bad in (dict(section=5), dict(section="x" * 201), dict(highlight=True), dict(section="a", highlight="yes"), dict(section="a", action="close"), dict(section="a", action="minimise"), dict(section="a", url="http://a.b")):
+        need(not tool(**bad)["ok"] and pane() is not None, f"accepted {str(bad)[:60]}")
+    need(not hand(section="a")["ok"], "the page itself may not send it to a section")
+    reply[0] = None; got = []
+    th = threading.Thread(target=lambda: got.append(tool())); n0 = len(asks); th.start(); until(lambda: len(asks) > n0); a = asks[-1]
+    need(looked(a, good, X_Team_Kit_Token="x")[0] == 403 and looked(a, good, Origin="null")[0] == 403, "an answer without the token, or from the shown page itself, is taken")
+    need(not json.loads(looked({"n": a["n"] + 1}, good)[2])["ok"] and not json.loads(looked(a, good, "odd")[2])["ok"], "an answer to no question is taken")
+    looked(a, good); th.join(); need(got[0]["look"]["view"], "the right answer after wrong ones")
+    need(not json.loads(looked(a, good)[2])["ok"], "an answer after the end is taken")
+    reply[0] = lambda a: looked(a, good)
 
     # actions, width, the person's hand
     r0 = pane()["rev"]
@@ -318,6 +381,7 @@ try:
         q = tool(url=U + path)["pane"]
         need(q["blocked"] is want and (want is False or q["why"]) and time.time() - t < 3, f"{path}: blocked {q['blocked']} ({q['why']}), {time.time() - t:.1f} s")
         need(q["kind"] == "url" and q["url"] == U + path, f"{path}: {q}")
+    need("look" not in tool() and not tool(section="a")["ok"], "a page shown by url was asked what is in view")
     need(all(c is None for _, _, c in App.seen), "cookies sent")
     need(not any(p == "/inside" for _, p, _ in App.seen), "followed a redirect to another host")
 
