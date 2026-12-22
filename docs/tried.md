@@ -444,3 +444,13 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - Real-session tests without a login: `tools/fake/api.mjs` stands in for the API.
   - The Breaker's first round (fixed): a taken message stayed "busy" for good when the session ended, and up to 55 s after a reload of the plugin: now `unsure` at once when another copy asks, or 6 s after nobody does. "yes", lost, and "yes" again: the row went to the lost one; now what the plugin told of comes first, and a row can change hands. U+FEFF before a `/` got past the check.
   - The Breaker's second round (fixed): a page in the side window could take the focus and read what was typed (now `inert` while the box is written in; went: taking the focus back after it was lost, which loses keys and undoes real clicks); a dead server left "Claude is busy" standing (now said after 3 s).
+
+## A page server in Rust (December 2026)
+
+A slice only, on its own branch, not used by the plugin; numbers, ways on and the split of the rest in `docs/rust-port.md`.
+
+- **Rust reading the logs** (works): 3631 ms to 104 ms from start to first data, 18 ms with the parsed state saved on disk. 1057 of 1057 answers byte-identical to `orgchart.py`.
+- **Python with saved state** (the cheap rival, a trial): 349 ms, from the second start on.
+- **More threads than 8** (went): 16 and 20 were slower than 8 (90-104 ms against 58-68 ms for one session answer): they wait for memory, not for the processor.
+- **Looking through every tool result for "success": false** (went): text blocks were put together in full to read their first words. Looking at the first block first took the processor time from 0.84 to about 0.6 s.
+- **A connection made before the server listens** can hang for a full second here (WSL): first timings of a cold start had 1.0 s too much. `bench` scripts wait for the server's printed line.

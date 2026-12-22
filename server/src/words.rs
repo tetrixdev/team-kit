@@ -1,5 +1,5 @@
 //! What a row of a log says: titles for tool calls, what sort of work a call is, notes and commands.
-//! Written out by hand instead of with regular expressions; tests/compare.py holds each against the Python it replaces.
+//! Written out by hand instead of with regular expressions; compare.py holds the answers against the Python they replace.
 use crate::{json::{cp, K, V}, py::*};
 use std::borrow::Cow;
 
