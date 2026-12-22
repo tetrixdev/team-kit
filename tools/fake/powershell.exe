@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for what the page server opens a browser with: no test may open a tab on somebody's screen.
+[ -n "$TK_OPENED" ] && echo "$0 $*" >> "$TK_OPENED"
+exit 0

@@ -190,7 +190,7 @@ async function take(b, tab, o) {
   let expect = '', code = 0, result
   if (o.js) {  // a probe: may change the page, so the tab is not reused after it
     tab.dirty = true
-    const r = await b.send('Runtime.evaluate', { expression: o.js, awaitPromise: true, returnByValue: true }, s)
+    const r = await b.send('Runtime.evaluate', { expression: o.js, userGesture: true, awaitPromise: true, returnByValue: true }, s)
     result = r.exceptionDetails ? { error: r.exceptionDetails.exception?.description || r.exceptionDetails.text } : r.result.value
     if (r.exceptionDetails) code = 3
   }

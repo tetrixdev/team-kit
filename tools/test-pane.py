@@ -26,7 +26,7 @@ def need(ok, what):
 tmp = tempfile.TemporaryDirectory()
 T = Path(tmp.name)
 # Never the real nvidia-smi nor its guard's real state, also when run by hand (check.sh sets the same); nor a PowerShell on Windows
-os.environ.update(PATH=f"{Path(__file__).resolve().parent / 'fake'}:{os.environ['PATH']}", TK_GPU_DIR=str(T / "gpu"), TK_WINLOAD="0")
+os.environ.update(PATH=f"{Path(__file__).resolve().parent / 'fake'}:{os.environ['PATH']}", TK_GPU_DIR=str(T / "gpu"), TK_WINLOAD="0", TK_OPENED=str(T / "opened"))
 (T / "home").mkdir(); (T / "site" / "sub").mkdir(parents=True); (T / "outside").mkdir()
 S = T / "site"
 (S / "index.html").write_text("<!doctype html><title>My &amp; page</title><script src=app.js></script>")
@@ -38,8 +38,18 @@ S = T / "site"
 os.mkfifo(S / "pipe.txt")
 
 
-def start(port):
-    p = subprocess.Popen([sys.executable, "-I", str(root / "orgchart.py"), sid, "--port", str(port)], stdout=subprocess.PIPE, text=True,
+# The page server with a clock that can be moved: by the seconds in a file, for time.time and time.time_ns.
+CLOCK = '''import sys, time, runpy
+f, *sys.argv = sys.argv[1:]; now, now_ns = time.time, time.time_ns
+def off():
+    try: return int(open(f).read())
+    except (OSError, ValueError): return 0
+time.time, time.time_ns = lambda: now() + off(), lambda: now_ns() + off() * 10**9
+runpy.run_path(sys.argv[0], run_name="__main__")'''
+
+
+def start(port, clock=None):
+    p = subprocess.Popen([sys.executable, "-I", *(["-c", CLOCK, str(clock)] if clock else []), str(root / "orgchart.py"), sid, "--port", str(port)], stdout=subprocess.PIPE, text=True,
                          env={**os.environ, "HOME": str(T / "home"), "TEAM_CHART_PROJECTS": str(projects), "TK_WINLOAD": "0"})
     return p, int(re.search(r"127\.0\.0\.1:(\d+)", p.stdout.readline())[1])
 
@@ -260,13 +270,22 @@ try:
         need(r.get("state") == "drawn", f"the window's picture: {r}")
         wrong = [f"{k}: {g}, on screen {c}" for (k, _, _, c), g in zip(want, r.get("got", [])) if g != c]
         need(len({w.split(":")[0] for w in wrong}) <= r.get("missing", 0), f"the window's picture differs from the screen, and it says {r.get('missing')} are missing: " + "; ".join(wrong))
+        # two windows in sight: one picture, from the one last used; the other steps in when that one hangs or is gone
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", r"""(async()=>{const wait=ms=>new Promise(r=>setTimeout(r,ms)),out={},w=open(location.href,'','width=1500,height=900');if(!w)return{error:'no second window'}
+          for(const e=performance.now()+8000;performance.now()<e&&!(w.document.readyState==='complete'&&w.eval('typeof pane==="object"&&pane.frame&&snapSeq!==null'));)await wait(50)
+          const both=[window,w];await wait(300);if(both.some(x=>x.document.visibilityState!=='visible'))return{error:'the two are not both in sight'}
+          for(const x of both){x.sent=0;const f=x.fetch.bind(x);x.fetch=(u,...o)=>{if(String(u).includes('snap-upload'))x.sent++;return f(u,...o)}}
+          const ask=async(name,last)=>{if(last)last.dispatchEvent(new last.Event('keydown'));for(const x of both)x.sent=0;await wait(20);const t=performance.now(),a=await(await fetch('/api/snap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:sid})})).json();const ms=performance.now()-t;await wait(1000);out[name]=[a.ok,window.sent,w.closed?0:w.sent,ms<6000]}
+          await ask('this one',window);await ask('the other',w);await ask('this one again',window)
+          w.takeShot=()=>new Promise(()=>{});await ask('the other hangs',w);w.dispatchEvent(new w.Event('keydown'));w.close();await wait(200);await ask('the other is closed');return out})()""")
+        need(r == {"this one": [True, 1, 0, True], "the other": [True, 0, 1, True], "this one again": [True, 1, 0, True], "the other hangs": [True, 1, 0, True], "the other is closed": [True, 1, 0, True]}, f"two windows in sight (answered, sent by this one, by the other, in time): {r}")
         # a page that floods is stopped, also from a frame inside it; one that sends a little is left alone
         # pictures the copying library passes over, a picture of far too many pixels listed six times, and a video with controls
-        (S / "huge.png").write_bytes(dot(12000, 12000, b"\0\0\0", b"\0\0\0")); (S / "odd.html").write_text("<!doctype html><style>*{margin:0;display:block}</style><picture><source srcset='two.png 1x'><img></picture><svg width=200 height=100><image href=two.png width=200 height=100 /></svg>" + "<img src=huge.png width=9 height=9>" * 6 + "<video controls width=90 height=50></video>")
+        (S / "huge.png").write_bytes(dot(12000, 12000, b"\0\0\0", b"\0\0\0")); (S / "odd.html").write_text("<!doctype html><style>*{margin:0;display:block}</style><picture><source srcset='two.png 1x'><img></picture><svg width=200 height=100><image href=two.png width=200 height=100 /></svg>" + "<img src=huge.png width=9 height=9>" * 6 + "<video controls width=90 height=50></video><iframe width=50 height=50 srcdoc=x></iframe>" + "".join(f"<img src=http://localhost:{web.server_port}/none{i} width=9 height=9>" for i in range(2)))
         tool(file=str(S / "odd.html"))
         r = shot(f"http://127.0.0.1:{port}/?id={sid}", """(async()=>{await new Promise(r=>setTimeout(r,300));let last=performance.now(),stop=0;const i=setInterval(()=>{const n=performance.now();stop=Math.max(stop,n-last);last=n},10),d=await paneDraw(1);clearInterval(i);
           if(!d.canvas)return{state:d.state};const g=d.canvas.getContext('2d');return{state:d.state,lost:d.lost,stop,got:[[20,20],[180,20],[20,120],[180,120]].map(([x,y])=>[...g.getImageData(x,y,1,1).data].slice(0,3).map(v=>Math.round(v/17).toString(16)).join(''))}})()""")
-        need(r.get("got") == ["f00", "0f0"] * 2 and r["lost"] == {"frame": 0, "picture": 1, "video": 1, "canvas": 0} and r["stop"] < 1000, f"odd pictures: {r}")
+        need(r.get("got") == ["f00", "0f0"] * 2 and r["lost"] == {"frame": 1, "picture": 3, "video": 1, "canvas": 0} and r["stop"] < 1000, f"odd pictures: {r}")
         send = "<script>let k=0;const i=setInterval(()=>{for(let j=0;j<%d;j++)%s.postMessage(0,'*');if(++k>60)clearInterval(i)},20)</script>"
         for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True),
                                  ("1200 messages at once", "<script>for(let i=0;i<1200;i++)parent.postMessage(i,'*')</script>", False), ("one big message", "<script>parent.postMessage('x'.repeat(25e6),'*')</script>", False)):
@@ -284,7 +303,7 @@ try:
         r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
         v = json.loads(r.get("v") or "{}")
         need([x["title"] for x in v.get("seen", [])] == ["Front"] and "Behind" not in [x["title"] for x in v["here"]] and v["text"].split("\n") == ["Front", "in front"], f"behind a dialog: {r}")
-        sys.exit(bool(fails))
+        sys.exit(bool(fails or (T / "opened").exists()))
     need(pane() is None, "a new session shows something")
     need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")
 
@@ -397,7 +416,8 @@ try:
     reply[0] = lambda a: looked(a, *next(turns))
     need(tool()["look"]["state"] == "open", "a tab that has it minimised won")
     for times in ((90, 0), (0, 90)):  # both in sight: the one last used, whichever answers first
-        turns = iter(times); reply[0] = lambda a: looked(a, {**good, "text": f"used {(t := next(turns))} s ago"}, ago=t)
+        turns = [times]  # one listener sends both, so the order is certain; two threads could swap it and miss a fault
+        reply[0] = lambda a: turns and [looked(a, {**good, "text": f"used {t} s ago"}, ago=t) for t in turns.pop()]
         need((x := tool()["look"]["view"]["text"]) == "used 0 s ago", f"two tabs in sight: {x}")
     reply[0] = lambda a: looked(a, None, "covered")
     need(tool()["look"]["state"] == "covered", "covered")
@@ -573,7 +593,25 @@ try:
     a = tool()
     need(a["ok"] and a["pane"] is None and a["closed"]["by"] == "person", f"asked after closing: {a}")
     need(tool(html="x")["pane"]["rev"] > before["rev"], "rev fell after a close")
+
+    # a clock that is set back or forward: between two questions, and while one waits
+    reply[0] = None; srv.kill(); srv.wait(); clock = T / "clock"; srv, port = start(port, clock)
+    tok = json.loads(req("GET", "/api/whoami", X_Team_Kit_Plugin="1")[2])["token"]; listening(); tool(html="<h1>x</h1>")  # in this order: with no tab connected the server opens one
+    def timed():
+        t = time.monotonic(); v = tool()["look"]; return v["state"], bool(v["view"]), time.monotonic() - t
+    for off in (0, -3600, -7200, 3600, 0):
+        clock.write_text(str(off)); reply[0] = lambda a: looked(a, good); r = timed()
+        need(r[:2] == ("open", True) and r[2] < 1, f"the clock stands {off} s off: {r}")
+    n1 = len(events); threading.Thread(target=listen, daemon=True).start(); until(lambda: len(events) > n1)  # a second tab, which never answers
+    for off in (-3600, 3600):
+        clock.write_text("0"); turns = [1]
+        def answer(a):
+            if turns and turns.pop(): clock.write_text(str(off)); time.sleep(.1); looked(a, good)
+        reply[0] = answer; r = timed()
+        need(r[:2] == ("open", True) and r[2] < 2, f"the clock is set {off} s off while a question waits: {r}")
 finally:
-    srv.kill(); srv.wait(); tmp.cleanup()
+    srv.kill(); srv.wait()
+    if (T / "opened").exists(): fails.append("a browser would have been opened (tools/fake stopped it): " + (T / "opened").read_text())
+    tmp.cleanup()
     print("\n".join(fails) if fails else f"{n} side window checks")
 sys.exit(bool(fails))
