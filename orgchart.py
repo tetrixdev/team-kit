@@ -4096,6 +4096,7 @@ VIEWS = {}  # session id -> {"seq", "agent"?, "view"?} (left out = leave as it i
 SNAP = {"seqs": {}, "done": threading.Condition(), "file": None, "size": None}
 TAB_HOSTS = {}  # (session id, host name in the address bar) -> number of those tabs
 SEEN = {}  # session id -> number of page tabs showing it (connected to /api/events)
+STARTED_M = time.monotonic()
 STARTED = time.time()  # tabs reconnect in the first seconds after a (re)start
 SHOTS = HOME / ".cache" / "team-kit" / "shots"
 
@@ -4342,7 +4343,14 @@ def pane_reader_at(head):
     if at < 0 or at >= HTML_HEAD:
         return None
     if re.compile(r"<!doctype\b", re.I).match(text, at):
-        return text.find(">", at) + 1 or None
+        at = text.find(">", at) + 1
+        # A <head> with attributes would lose them after a script: the script goes into it.
+        tag = r"(?:\s[^>\"']*(?:(?:\"[^\"]*\"|'[^']*')[^>\"']*)*)?>"
+        if at and (to := html_start(text, at)) >= 0 and (m := re.compile("<html" + tag, re.I).match(text, to)):
+            to = html_start(text, m.end())
+            if to >= 0 and (m := re.compile("<head" + tag, re.I).match(text, to)) and "=" in m[0]:
+                return m.end()
+        return at or None
     return None if text.startswith(("<!", "<?"), at) else at  # a doctype may still follow those
 
 
@@ -4536,23 +4544,24 @@ def pane_look(sid, go, mark, fresh, opened):
     """Asks the tabs showing this session what the side window has in view, after going to section `go` if given.
     Returns {"state", "front", "view"} of the tab most in sight; None when no tab answers."""
     wait = 6 if go or fresh else 3  # seconds the page gives the shown page
-    ask = {"n": time.time_ns() // 1000, "go": go, "mark": mark, "wait": wait, "got": []}
-    rank = lambda g: (g["state"] == "open", g["front"], bool(g["view"]))
-    end = time.time() + wait + (9 if opened else 2)
+    rank = lambda g: (g["state"] == "open", g["front"], bool(g["view"]), -g["ago"])  # two in sight: the one last used
+    end = time.monotonic() + wait + (9 if opened else 2)
     with PANE_LOOKED:
+        PANE_LOOKS["last"] = max(PANE_LOOKS.get("last", 0) + 1, time.time_ns() // 1000)  # always up, also when the clock goes back
+        ask = {"n": PANE_LOOKS["last"], "go": go, "mark": mark, "wait": wait, "got": []}
         PANE_LOOKS.setdefault(sid, {})[ask["n"]] = ask  # the event streams pick it up, one that connects later too
         PANE_LOOKED.notify_all()
         try:
-            while (left := end - time.time()) > 0:
+            while (left := end - time.monotonic()) > 0:
                 before = len(ask["got"])
                 PANE_LOOKED.wait_for(lambda: len(ask["got"]) > before, timeout=left)
-                if any(all(rank(g)) for g in ask["got"]) or len(ask["got"]) >= max(1, SEEN.get(sid, 0)):
+                if len(ask["got"]) >= max(1, SEEN.get(sid, 0)):
                     break
-                if ask["got"]:  # another tab may be asleep
-                    end = min(end, time.time() + 0.7)
+                if ask["got"]:  # another tab may be asleep, or gone; with one in sight only a moment more
+                    end = min(end, time.monotonic() + (0.25 if any(all(rank(g)[:3]) for g in ask["got"]) else 0.7))
         finally:
             del PANE_LOOKS[sid][ask["n"]]
-        return max(ask["got"], key=rank, default=None)
+        return {k: v for k, v in max(ask["got"], key=rank).items() if k != "ago"} if ask["got"] else None
 
 
 def pane_seen(raw):
@@ -4745,7 +4754,7 @@ class H(BaseHTTPRequestHandler):
         out["openedTab"] = open_page(sid, host=host) if shows else False
         go = " ".join(str(body.get("section") or "").split())
         if p.get("kind") == "html" and not overtaken and (go or not any(body.get(k) not in (None, "") for k in ("url", "file", "html", "title", "action", "width"))):
-            while not out["openedTab"] and SEEN.get(sid, 0) <= 0 and time.time() - STARTED < 5:
+            while not out["openedTab"] and SEEN.get(sid, 0) <= 0 and time.monotonic() - STARTED_M < 5:
                 time.sleep(0.1)  # a tab reconnects within a few seconds after the server restarted
             if out["openedTab"] or SEEN.get(sid, 0) > 0:
                 out["look"] = pane_look(sid, go, body.get("highlight") is True, shows, out["openedTab"]) or {"state": "silent", "front": False, "view": None}
@@ -4768,7 +4777,7 @@ class H(BaseHTTPRequestHandler):
         with PANE_LOOKED:
             ask = PANE_LOOKS.get(str(body.get("id") or ""), {}).get(body["n"])
             if ask and len(ask["got"]) < 20:
-                ask["got"].append({"state": body["state"], "front": body.get("front") is True, "view": pane_seen(body.get("view"))})
+                ask["got"].append({"state": body["state"], "front": body.get("front") is True, "ago": max(0, body["ago"]) if type(body.get("ago")) is int else 1 << 40, "view": pane_seen(body.get("view"))})
                 PANE_LOOKED.notify_all()
         self.send({"ok": bool(ask)})
 
@@ -4968,7 +4977,9 @@ class H(BaseHTTPRequestHandler):
         f.write_bytes(base64.b64decode(data.split(",", 1)[1]))
         with SNAP["done"]:
             side = body.get("pane") if isinstance(body.get("pane"), dict) else {}  # how it went with the page in the side window
-            SNAP["pane"] = {"state": side.get("state"), "missing": side.get("missing")} if side.get("state") in ("drawn", "url", "late", "failed", "stopped", "none") and type(side.get("missing")) is int else None
+            lost = side.get("lost") if isinstance(side.get("lost"), dict) else {}
+            SNAP["pane"] = {"state": side.get("state"), "lost": {k: v for k in ("frame", "picture", "video", "canvas") if type(v := lost.get(k)) is int and v > 0}} \
+                if side.get("state") in ("drawn", "url", "late", "failed", "stopped", "none") else None
             SNAP["file"], SNAP["size"] = (sid, int(body.get("seq") or 0), str(f)), body.get("size")
             SNAP["done"].notify_all()
         self.send({"ok": True})

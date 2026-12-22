@@ -5,6 +5,9 @@
 (() => {
   document.currentScript?.remove();
   if (parent === window) return;  // opened in a tab of its own: nobody asks
+  // Only by watching is it known which canvases are drawn on with WebGL (asking a canvas would decide it); for the page nothing changes.
+  const threeD = new WeakSet();
+  HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, { apply(f, c, a) { const g = Reflect.apply(f, c, a); if (g && /webgl|webgpu/.test(a[0])) threeD.add(c); return g; } });
   const HEAD = "h1,h2,h3,h4,h5,h6,[role=heading]", BLOCK = "p,li,td,th,dt,dd,pre,summary,figcaption,blockquote,div,section,article," + HEAD;
   const tidy = (s, n) => String(s ?? "").slice(0, n * 4).replace(/\s+/g, " ").trim().slice(0, n);
   const plain = s => tidy(s, 200).toLowerCase();
@@ -19,7 +22,7 @@
       if (!el.matches(HEAD)) { if (!el.querySelector(HEAD)) out.push({ el, id: el.id, level: 6, title: tidy(el.getAttribute("aria-label") || el.querySelector("summary")?.textContent, 100) }); continue; }
       let id = el.id;
       for (let a = el.parentElement; !id && a && a !== document.body && a.querySelector(HEAD) === el; a = a.parentElement) id = a.id;
-      out.push({ el, id, level: +(/^H(\d)$/.exec(el.tagName)?.[1] ?? el.getAttribute("aria-level") ?? 2) || 2, title: tidy(el.textContent, 100) });
+      out.push({ el, id, level: +(/^H(\d)$/.exec(el.tagName)?.[1] ?? el.getAttribute("aria-level") ?? 2) || 2, title: typed(el) ? "" : tidy(el.textContent, 100) });
     }
     return out;
   }
@@ -54,33 +57,67 @@
     return top;
   }
 
+  // ---- Can it be seen? ----
+  const alpha = c => { const m = /^rgba\(.*,\s*([\d.]+)\)$|\/\s*([\d.]+)\)$/.exec(c); return c === "transparent" ? 0 : m ? +(m[1] ?? m[2]) : 1; };
+  const faint = e => { let o = 1; for (; e && o > .1; e = e.parentElement) o *= getComputedStyle(e).opacity; return o <= .1; };
+  function folded(e) {  // cut away by a box around it that does not scroll: a closed accordion, a slide off to the side
+    const r = e.getBoundingClientRect();
+    for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a); if (!/hidden|clip/.test(c.overflowX + c.overflowY)) continue;
+      const b = a.getBoundingClientRect(); if (Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) < 2 || Math.min(r.right, b.right) - Math.max(r.left, b.left) < 2) return true;
+    }
+    return false;
+  }
+  function covers(e) {
+    const c = getComputedStyle(e);
+    return +c.opacity > .5 && (alpha(c.backgroundColor) > .5 || c.backgroundImage !== "none" || /^(img|canvas|video|iframe|input|textarea|select|object|embed)$/i.test(e.tagName));
+  }
+  // The first of the lines `rects` of `box` that is really there to see: asked at three points what the browser has there.
+  function lineSeen(box, rects, top) {
+    if (!drawn(box) || faint(box)) return null;
+    const blind = getComputedStyle(box).pointerEvents === "none"; let tries = 0;  // the browser does not name those: only cut-off counts
+    for (const r of rects) {
+      const y = (Math.max(r.top, top) + Math.min(r.bottom, innerHeight)) / 2, l = Math.max(0, r.left), q = Math.min(innerWidth, r.right);
+      if (r.bottom - top < r.height / 3 || innerHeight - r.top < r.height / 3 || q - l < 2 || r.height < 2) continue;
+      if (++tries > 40) return null;
+      if (blind) { if (!folded(box)) return r; continue; }
+      for (const x of [l + Math.min(10, (q - l) / 2), (l + q) / 2, q - Math.min(10, (q - l) / 2)]) {
+        const pile = document.elementsFromPoint(x, y), i = pile.findIndex(e => box.contains(e));
+        if (i >= 0 && !pile.slice(0, i).some(covers)) return r;
+      }
+    }
+    return null;
+  }
+  const linesOf = n => { const g = document.createRange(); g.selectNodeContents(n); return g.getClientRects(); };
+  const typed = n => n.isContentEditable;  // what somebody typed stays out, like the text of fields
+
   function text(top) {  // the start of what is readable now
     const walk = document.createTreeWalker(document.body, 5, { acceptNode(n) {
       if (n.nodeType === 3) return n.data.trim() ? 1 : 3;
-      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|IFRAME)$/i.test(n.tagName)) return 2;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|IFRAME)$/i.test(n.tagName) || typed(n)) return 2;
       const r = n.getBoundingClientRect();
       return r.height > 0 && r.width > 0 && (r.bottom <= top || r.top >= innerHeight) ? 2 : 3;
     } });
-    const range = document.createRange(), end = performance.now() + 80; let out = "", was = null, n;
+    const end = performance.now() + 150; let out = "", was = null, n;
     while (out.length < 700 && performance.now() < end && (n = walk.nextNode())) {
-      range.selectNodeContents(n);
-      const r = range.getBoundingClientRect(), box = n.parentElement;
-      if (!r.height || r.bottom <= top + 1 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth || !drawn(box)) continue;
-      const block = box.closest(BLOCK); out += (out && block !== was ? "\n" : "") + n.data.slice(0, 700).replace(/\s+/g, " "); was = block;
+      const box = n.parentElement, line = lineSeen(box, linesOf(n), top); if (!line) continue;
+      const c = document.caretRangeFromPoint?.(Math.max(0, line.left) + 1, (Math.max(line.top, top) + Math.min(line.bottom, innerHeight)) / 2), from = c?.startContainer === n ? c.startOffset : 0;  // not what is scrolled away above it
+      const block = box.closest(BLOCK); out += (out && block !== was ? "\n" : "") + n.data.slice(from, from + 700).replace(/\s+/g, " "); was = block;
     }
     return out.slice(0, 700);
   }
 
   function look() {
     const s = scroller(), top = start(s), line = top + (innerHeight - top) * .12, all = sections(), seen = [];
-    let at = -1;
-    all.forEach((x, i) => {
-      const r = x.el.getBoundingClientRect(); if (!r.height || !drawn(x.el)) return;
-      if (r.top <= line) at = i;
-      if (r.bottom > top && r.top < innerHeight) seen.push(name(x));
-    });
+    let modal = null; try { modal = [...document.querySelectorAll("dialog:modal")].pop() || null; } catch {}
+    // A heading counts for where the person is when it stands above that line, not beside the window, folded away or behind an open dialog.
+    const stands = (e, r) => r.height && r.right > 1 && r.left < innerWidth - 1 && (!modal || modal.contains(e)) && drawn(e) && !faint(e) && !folded(e);
     const here = [];
-    for (let i = at, level = 9; i >= 0 && here.length < 5; i--) if (all[i].level < level && drawn(all[i].el)) { here.unshift(name(all[i])); level = all[i].level; }
+    for (let i = all.length, level = 9; i--;) {
+      const x = all[i], r = x.el.getBoundingClientRect(), high = r.top <= line;
+      if (r.bottom > top && r.top < innerHeight && (x.el.matches(HEAD) ? lineSeen(x.el, linesOf(x.el), top) : stands(x.el, r))) seen.unshift(name(x));
+      if (high && x.level < level && here.length < 5 && stands(x.el, r)) { here.unshift(name(x)); level = x.level; }
+    }
     let list = all; for (let l = 5; list.length > 120 && l > 1; l--) list = all.filter(x => x.level <= l);
     return { y: Math.round(s.scrollTop), height: s.scrollHeight, view: s.clientHeight, width: innerWidth, here, seen: seen.slice(0, 30), sections: list.slice(0, 120).map(name), total: all.length, text: text(top) };
   }
@@ -106,13 +143,17 @@
     return { found: true, id: tidy(hit.id, 100), title: titled(hit), hidden: !drawn(hit.el) };
   }
 
+  let later = null;  // a jump that waits until somebody looks at this page again; a new one takes its place, a question does not
+  const wake = () => { if (later && innerHeight) { const a = later; later = null; go(a.go, a.mark); } };
+  addEventListener("resize", wake); document.addEventListener("visibilitychange", wake);
   async function answer(ask) {
+    if (ask.go) later = null;
     while (document.readyState === "loading" && performance.now() < 5000) await pause(40);
     if (ask.go) while (document.readyState !== "complete" && performance.now() < 2500) await pause(40);  // pictures still move things
     for (let i = 0; !innerHeight && !document.hidden && i < 10; i++) await pause(40);  // just shown again
     if (!innerHeight) {  // a tab that was reloaded in the background gives its frame no size until somebody looks at it
       const hit = ask.go && find(ask.go);
-      if (hit) addEventListener("resize", () => { if (last === ask.n) go(ask.go, ask.mark); }, { once: true });
+      if (hit) later = ask;
       return JSON.stringify({ asleep: true, go: ask.go ? { found: !!hit, id: tidy(hit?.id, 100), title: hit ? titled(hit) : "" } : null, sections: sections().slice(0, 120).map(name), total: 0 });
     }
     const went = ask.go ? await go(ask.go, ask.mark) : null;
@@ -120,7 +161,7 @@
   }
   async function draw(ask) {
     if (!innerHeight) return null;
-    return teamKitDraw()(ask.draw);  // from orgchart.py: panedraw.js
+    return teamKitDraw()(ask.draw, threeD);  // from orgchart.py: panedraw.js
   }
   let last = null, busy = null, port = null;  // an ask is repeated until it is answered: do it once, answer every port
   addEventListener("message", e => {

@@ -1,14 +1,14 @@
 // Not loaded by orgchart.html: orgchart.py puts this into the HTML the side window shows, with panereader.js, as
-// the function that draws that page's visible part when a screenshot is asked for (see pane_reader). `lib` is
-// vendor/modern-screenshot.js: it copies elements with their computed styles into an SVG and paints that.
-// This adds what the library lacks: only what is in the window is copied (a page of 50000 px costs no more than
-// its screen), and each block is put where it stands on the screen, scrolled, stuck or fixed.
-(lib) => async ({ w, h, pw, ph }) => {
+// the function that copies that page's visible part when a screenshot is asked for (see pane_reader). `lib` is
+// vendor/modern-screenshot.js: it copies elements with their computed styles into an SVG. This adds what the library
+// lacks: only what is in the window is copied (a page of 50000 px costs no more than its screen), and each block is
+// put where it stands on the screen, scrolled, stuck or fixed. The SVG goes to the org chart page as text, which has
+// it painted elsewhere (paneRender in pane.js): pictures from the page's own folder are only put in there, in their
+// place in the copy, because this page may not read them. `threeD`: the canvases that WebGL or WebGPU draws on.
+(lib) => async ({ w, h }, threeD) => {
   const root = document.documentElement, body = document.body, css = e => getComputedStyle(e), at = location.href.replace(/[^/]*$/, "");
-  const flowing = /^(block|flow-root|list-item)$/, out = /^(absolute|fixed)$/, px = v => parseFloat(v) || 0;
-  const info = new Map(), shells = new Set(), pictures = [], lost = new Set();
-  // A page whose own rules (CSP) forbid this kind of picture would come out blank: better no picture.
-  await new Promise((ok, no) => { const i = new Image(); i.onload = ok; i.onerror = () => no(Error("not allowed")); i.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>"; });
+  const flowing = /^(block|flow-root|list-item)$/, out = /^(absolute|fixed)$/, px = v => parseFloat(v) || 0, clear = c => c === "transparent" || /[,/] ?0\)$/.test(c);
+  const info = new Map(), shells = new Set(), local = [], lost = { frame: new Set(), picture: new Set(), video: new Set(), canvas: new Set() }, rules = [];
 
   // ---- What is in the window: an element with a part of itself, or of something in it, there ----
   const every = [root, ...root.querySelectorAll("*")], rects = new Map(), keep = new Set([root, body]);
@@ -57,10 +57,38 @@
     return { x: 0, y: 0 };
   }
 
+  // What a canvas shows can only be read in the moment it is drawn when WebGL draws it: right after the page's own turn in a frame.
+  const canvases = new Map(), here = [...keep].filter(e => e.localName === "canvas" && e.width && e.height);
+  const read = () => { for (const e of here) try {
+    const c = document.createElement("canvas"), g = c.getContext("2d"); c.width = e.width; c.height = e.height; g.drawImage(e, 0, 0);
+    const u = c.toDataURL(), empty = threeD.has(e) && !g.getImageData(0, 0, c.width, c.height).data.some(v => v);
+    canvases.set(e, empty ? null : u);
+  } catch { canvases.set(e, null); } };
+  if (here.length) await new Promise(r => { const t = setTimeout(() => { read(); r(); }, 150); requestAnimationFrame(() => { clearTimeout(t); read(); r(); }); });
+
   const path = [root];  // the library asks for each element before it copies it and tells when it has: this keeps which one
   const take = n => { if (n.nodeType === 1) path.push(n); return true; };
+  const taken = new Map(), videos = new Map();  // per element: how many of its children are copied; its videos and their place among those
   function filter(n) {
+    const p = n.parentElement, yes = choose(n);
+    if (yes && n.localName === "video") {  // the library would load it anew, and may wait for that forever
+      path.pop(); const i = still(n); if (!videos.has(p)) videos.set(p, []); videos.get(p).push([taken.get(p) || 0, i]); return false;
+    }
+    if (yes) taken.set(p, (taken.get(p) || 0) + 1);
+    return yes;
+  }
+  function still(e) {  // a video as the picture it shows now
+    const i = document.createElement("img"), cs = css(e); let src = "";
+    for (const k of cs) i.style.setProperty(k, cs.getPropertyValue(k));
+    try { if (e.readyState >= 2 && (e.currentTime || !e.poster)) { const c = document.createElement("canvas"); c.width = e.videoWidth; c.height = e.videoHeight; c.getContext("2d").drawImage(e, 0, 0); src = c.toDataURL(); } } catch {}
+    if (!src && e.poster && !e.currentTime) src = e.poster;
+    if (!src || e.controls) lost.video.add(e);
+    if (!src) { src = none; if (clear(cs.backgroundColor)) i.style.backgroundColor = "#000"; }
+    i.src = src; dress(e, i); return i;
+  }
+  function choose(n) {
     const p = n.parentElement;
+    if (n.localName === "source") return false;  // the copy names the picture that was chosen
     if (!p || n.getRootNode() !== document) return take(n);
     if (shells.has(p)) return false;
     if (/^(select|optgroup|datalist)$/.test(p.localName)) return take(n);  // options have no box of their own
@@ -82,9 +110,14 @@
   }
 
   function place(copy) {
-    const e = path.pop(), st = copy?.style; if (!e || !st || e.ownerSVGElement) return;
+    const e = path.pop(); if (!e) return;
+    for (const [i, v] of (videos.get(e) || []).reverse()) copy.insertBefore(v, copy.childNodes[i] || null);
+    dress(e, copy);
+  }
+  function dress(e, copy) {
+    const st = copy.style; if (!st || e.ownerSVGElement) return;
     const set = o => { for (const k in o) st.setProperty(k, o[k], "important"); };
-    for (const a of ["popover", "hidden", "loading"]) copy.removeAttribute(a);
+    for (const a of ["popover", "hidden", "loading", "srcset", "sizes"]) copy.removeAttribute(a);
     if (e.matches("input[type=password],[autocomplete*=password]")) { copy.setAttribute("value", ""); copy.value = ""; if (e.matches("textarea")) copy.textContent = ""; }
     else if (e.localName === "textarea") copy.textContent = e.value;
     if (e.localName === "option") { if (e.selected) copy.setAttribute("selected", ""); else copy.removeAttribute("selected"); return; }
@@ -94,8 +127,13 @@
     if (e.getRootNode() !== document) return;
     const cs = css(e), p = e.parentElement, k = look(p), own = look(e), r = rects.get(e);
     if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) set({ overflow: "hidden" });
-    if (e.localName === "img") picture(e, cs, r);
-    if (/^(iframe|object|embed)$/.test(e.localName)) lost.add(e);
+    if (cs.webkitTextFillColor === cs.color) set({ "-webkit-text-fill-color": "currentcolor" });  // as a colour it would go before that of a list's dot
+    if (/^(iframe|object|embed)$/.test(e.localName)) lost.frame.add(e);
+    if (canvases.has(e)) { const u = canvases.get(e); if (!u) lost.canvas.add(e); else if (copy.localName === "img") copy.src = u; else copy.style.background = `url("${u}") 0 0 / 100% 100%`; }
+    for (const [pseudo, on] of [["::marker", cs.display === "list-item"], ["::placeholder", e.placeholder && !e.value]]) if (on) {  // the library leaves these out
+      const c = getComputedStyle(e, pseudo), id = `tk${rules.length}`; copy.setAttribute("data-tk", id);
+      rules.push(`[data-tk=${id}]${pseudo}{color:${c.color};-webkit-text-fill-color:currentcolor;font-size:${c.fontSize};font-weight:${c.fontWeight}}`);
+    }
     if (k.turned || e.localName === "br") return;
     if (!own.turned && cs.transform !== "none") set({ transform: "none", ...(cs.position === "static" ? { position: "relative" } : {}) });
     const free = { right: "auto", bottom: "auto", margin: "0" };
@@ -120,23 +158,20 @@
     if (top) set({ "z-index": "2147483647", "box-shadow": `0 0 0 9999px ${getComputedStyle(e, "::backdrop").backgroundColor}` });
   }
 
-  // A picture from the page's own folder can't be read in here (nor may it be): its place goes along and the org chart page puts it in.
-  function picture(e, cs, r) {
-    const src = e.currentSrc || e.src; if (!src.startsWith(at) || !r.width || cs.visibility !== "visible") return;
-    const over = document.elementFromPoint(Math.max(0, Math.min(w - 1, r.left + r.width / 2)), Math.max(0, Math.min(h - 1, r.top + r.height / 2)));
-    if (over && !over.contains(e) || pictures.length >= 40) { lost.add(src); return; }
-    let c = [0, 0, w, h];
-    for (let a = e.parentElement; a && a !== body; a = a.parentElement) if (css(a).overflowX !== "visible") { const b = rects.get(a); c = [Math.max(c[0], b.left), Math.max(c[1], b.top), Math.min(c[2], b.right), Math.min(c[3], b.bottom)]; }
-    pictures.push({ src: src.slice(at.length), box: [r.left + e.clientLeft + px(cs.paddingLeft), r.top + e.clientTop + px(cs.paddingTop), px(cs.width), px(cs.height)].map((v, i) => i > 1 && cs.boxSizing === "border-box" ? v - (i === 2 ? r.width - e.clientWidth + px(cs.paddingLeft) + px(cs.paddingRight) : r.height - e.clientHeight + px(cs.paddingTop) + px(cs.paddingBottom)) : v),
-      clip: c, fit: cs.objectFit, round: Math.min(px(cs.borderTopLeftRadius) * (/%/.test(cs.borderTopLeftRadius) ? r.width / 100 : 1), r.width / 2) });
-  }
+  // A picture from the page's own folder can't be read in here (nor may it be): a mark stands for it until the SVG is painted.
   const none = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  function mark(url) {
+    if (!url.startsWith(at)) return null;
+    const u = url.slice(at.length); let i = local.indexOf(u); if (i < 0) i = local.push(u) - 1;
+    return `data:image/x-tk,${i};`;
+  }
   async function fetchFn(url) {
-    if (url.startsWith(at)) { if (!pictures.some(p => at + p.src === url)) lost.add(url); return none; }
+    try { url = new URL(url, document.baseURI).href; } catch {}
+    const own = mark(url); if (own) return own;
     try {
       const b = await (await fetch(url, { signal: AbortSignal.timeout(1500), credentials: "omit" })).blob(); if (!b.type.startsWith("image/")) throw 0;
       return await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b); });
-    } catch { lost.add(url); return none; }
+    } catch { lost.picture.add(url); return none; }
   }
 
   // The library compares every style with that of the bare element. It wants a frame of its own for that, which a sandboxed page can't look into: a shadow root keeps the page's styles out as well.
@@ -144,24 +179,30 @@
   const make = n => document.createElement(/-|^(iframe|object|embed|script)$/.test(n) ? "span" : n);  // never one of the page's own elements, or one that loads something
   const sandbox = { remove() {}, contentWindow: { getComputedStyle: (e, p) => getComputedStyle(e, p), document: { createElement: make, createElementNS: (ns, n) => document.createElementNS(ns, n), body: { appendChild: e => bare.appendChild(e), removeChild: e => bare.removeChild(e) } } } };
 
-  const clear = c => c === "transparent" || /[,/] ?0\)$/.test(c), rs = css(root), bs = css(body);
+  const rs = css(root), bs = css(body);
   const dark = /dark/.test(rs.colorScheme) && (!/light/.test(rs.colorScheme) || matchMedia("(prefers-color-scheme: dark)").matches);
   const ground = !clear(rs.backgroundColor) ? rs.backgroundColor : !clear(bs.backgroundColor) ? bs.backgroundColor : dark ? "#121212" : "#fff";
   root.append(host);
-  let drawn;
-  try {
-    drawn = await lib.domToCanvas(root, { width: w, height: h, scale: pw / w, backgroundColor: ground, timeout: 1500, features: { restoreScrollPosition: false, copyScrollbar: false }, filter, onCloneEachNode: place, fetchFn, sandbox });
+  let svg;
+  try {  // timeout: how long it waits for pictures anywhere on the page that are not there yet (lazy ones never come)
+    svg = await lib.domToForeignObjectSvg(root, { width: w, height: h, backgroundColor: ground, timeout: 500, features: { restoreScrollPosition: false, copyScrollbar: false }, filter, onCloneEachNode: place, fetchFn, sandbox });
   } finally { host.remove(); }
-  const c = document.createElement("canvas"); c.width = pw; c.height = ph;
-  const g = c.getContext("2d"), s = pw / w; g.fillStyle = ground; g.fillRect(0, 0, pw, ph); g.drawImage(drawn, 0, 0);
+  // What the library passed over (a picture in an SVG, a mask) still has its address: marked now, or counted as not drawn.
+  const left = u => { if (/^(data:|#|$)/.test(u)) return u; let full = ""; try { full = new URL(u, document.baseURI).href; } catch {} const own = mark(full); if (!own) lost.picture.add(full); return own || none; };
+  for (const e of svg.querySelectorAll("img,image")) for (const a of ["src", "href", "xlink:href"]) if (e.hasAttribute(a)) e.setAttribute(a, left(e.getAttribute(a)));
+  for (const e of svg.querySelectorAll("[style*='url(']")) e.setAttribute("style", e.getAttribute("style").replace(/url\((["'])(.*?)\1\)/g, (m, q, u) => /^(data:|#)/.test(u) || u.startsWith(location.href + "#") ? m : `url(${q}${left(u)}${q})`));
+  const add = (n, o, first) => { const e = document.createElementNS(svg.namespaceURI, n); for (const k in o) e.setAttribute(k, o[k]); if (first) svg.prepend(e); else svg.append(e); return e; };
+  add("rect", { width: w, height: h, fill: ground }, true);
+  if (rules.length) add("style", {}, true).textContent = rules.join("\n");
   // Scrollbars that take room, simply: where the page and its boxes are scrolled to.
   for (const e of keep) {
     const cs = css(e), full = e === root, wide = full ? innerWidth - root.clientWidth : e.offsetWidth - e.clientWidth - px(cs.borderLeftWidth) - px(cs.borderRightWidth);
     if (wide < 4 || !full && !/auto|scroll/.test(cs.overflowY) || e.scrollHeight <= e.clientHeight) continue;
     const r = rects.get(e), x = full ? w - wide : r.right - px(cs.borderRightWidth) - wide, y = full ? 0 : r.top + e.clientTop, len = e.clientHeight, t = Math.max(20, len * len / e.scrollHeight);
-    g.fillStyle = dark ? "#2c2c2c" : "#f1f1f1"; g.fillRect(x * s, y * s, wide * s, len * s);
-    g.fillStyle = dark ? "#9f9f9f" : "#8b8b8b"; g.fillRect((x + wide * .3) * s, (y + (len - t) * e.scrollTop / (e.scrollHeight - len)) * s, wide * .4 * s, t * s);
+    add("rect", { x, y, width: wide, height: len, fill: dark ? "#2c2c2c" : "#f1f1f1" });
+    add("rect", { x: x + wide * .3, y: y + (len - t) * e.scrollTop / (e.scrollHeight - len), width: wide * .4, height: t, fill: dark ? "#9f9f9f" : "#8b8b8b" });
   }
-  const blob = await new Promise(r => c.toBlob(r, "image/png")); if (!blob) throw Error("no picture");
-  return { png: await blob.arrayBuffer(), info: JSON.stringify({ pictures, missing: lost.size }) };
+  // Characters XML does not know would spoil all of it.
+  const text = new XMLSerializer().serializeToString(svg).replace(/[\u0000-\u0008\v\f\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, "");
+  return { svg: text, info: JSON.stringify({ local, lost: Object.fromEntries(Object.entries(lost).map(([k, v]) => [k, v.size])) }) };
 }
