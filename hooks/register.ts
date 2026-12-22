@@ -846,7 +846,7 @@ export const register: Register = (on) => {
         '127.0.0.1 and localhost count as different, so use the name the person signs in on, and pass on the link the answer gives. ' +
         'file: the absolute path of an .html file; scripts, styles, images and fonts next to it load too, and the window reloads each time ' +
         'one of them is saved, so prefer it for anything you will keep changing. ' +
-        'html: a full document or a fragment. Your HTML may run scripts and load from the web, but it is sandboxed: no cookies, no local storage, ' +
+        'html: a full document or a fragment. Your HTML may run scripts and load from the web, but it is sandboxed: no cookies, no local storage, no alert(), confirm(), prompt() or print() (build dialogs into the page), ' +
         'no access to the org chart page, and fetch() of a file next to it, or a frame showing one, fails (put data in the page or in a .js file, and an inner frame in srcdoc). ' +
         "action: 'show' (default), 'minimise', 'restore', 'reload' or 'close'; without url, file or html, an action, width or title applies to what is " +
         'already shown. width: percent of the space beside the chat, 20-100; 100 takes the place of the timeline. ' +

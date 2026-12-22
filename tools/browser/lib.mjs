@@ -27,7 +27,9 @@ export const post=async(p,b,h={})=>{const r=await fetch(url+p,{method:'POST',hea
 const ws=await warm({gone:why=>{console.log('ERR',why);srv.kill();fs.rmSync(T,{recursive:true,force:true});process.exit(1)}})
 let id=0;const w=new Map(),errs=[]
 ws.onmessage=m=>{const d=JSON.parse(m.data);if(d.id){const[a,b]=w.get(d.id);d.error?b(Error(d.error.message)):a(d.result)}else if(d.method==='Runtime.exceptionThrown')errs.push(d.params.exceptionDetails.exception?.description||d.params.exceptionDetails.text)
- else if(d.method==='Page.javascriptDialogOpening')send('Page.handleJavaScriptDialog',{accept:true},d.sessionId)}
+ else if(d.method==='Page.javascriptDialogOpening'){const shut=()=>send('Page.handleJavaScriptDialog',{accept:true},d.sessionId);dialogs.wait?dialogs.open.push({type:d.params.type,shut}):shut()}}
+// Dialogs are answered at once, unless `wait`: then they stay open, as before a person, and are listed.
+export const dialogs={wait:false,open:[]}
 const send=(method,params={},sessionId)=>new Promise((a,b)=>{w.set(++id,[a,b]);ws.send(JSON.stringify({id,method,params,sessionId}))})
 export {errs}
 const HELP=`window.U=async(f,ms=5000)=>{const t=Date.now();for(;;){let v;try{v=f()}catch{};if(v)return v;if(Date.now()-t>ms)throw Error('timeout '+f+' | '+document.querySelector('#agdetail')?.innerText.slice(0,300));await new Promise(r=>setTimeout(r,20))}};

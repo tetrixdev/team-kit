@@ -53,7 +53,7 @@ function paneUrl(p) {
 function paneFrame(p) {
   const want = p ? JSON.stringify([p.key, p.v, p.kind, p.url, !!p.blocked]) : "";
   if (want === pane.shown) return;
-  pane.shown = want; clearTimeout(pane.late); pane.halted = false; guardHeld(false);  // another page, or this one anew
+  pane.shown = want; pane.asked = false; clearTimeout(pane.late); pane.halted = false; guardHeld(false);  // another page, or this one anew
   const body = $("#panebody"), old = pane.frame, at = p && paneUrl(p);
   const why = p && (at.why || (p.blocked ? p.why || "Its own settings forbid it." : ""));
   for (const f of body.querySelectorAll("iframe")) if (f !== old || !p || why) f.remove();
@@ -66,7 +66,8 @@ function paneFrame(p) {
     return;
   }
   const f = document.createElement("iframe");
-  const box = "allow-scripts allow-forms allow-popups allow-modals";
+  // No allow-modals: a dialog of the shown page would take the keys while somebody writes here. Opened in a tab of its own it may (PANE_CSP).
+  const box = "allow-scripts allow-forms allow-popups";
   // Claude's own HTML comes from this server, so it never gets this origin; a web page keeps its own (its login works).
   f.setAttribute("sandbox", p.kind === "url" ? box + " allow-same-origin allow-popups-to-escape-sandbox allow-downloads" : box);
   f.title = p.title || "Shown by Claude"; f.dataset.key = p.key;
@@ -136,6 +137,9 @@ function paneWeigh(m, now, more) {  // adds one message to the buckets `m`; true
 }
 function paneMessage(e) {
   if (!pane.frame || e.source === window) return;
+  if (!pane.asked && pane.cur?.kind === "html" && e.source === pane.frame.contentWindow && e.data?.teamKit === "dialog") {  // said once for what is shown now; any page can send this, so nothing of it is shown
+    pane.asked = true; $("#panefail").textContent = "This page wanted to open a dialog or print, which the side window doesn't allow. It can do that in a tab of its own: use the button above."; $("#panefail").hidden = false;
+  }
   const t = performance.now(), d = e.data, size = d?.length || d?.byteLength || 0, now = performance.now();
   if (!paneWeigh(paneMsgs, now, { count: 1, size, ms: now - t })) return;
   paneMsgs = paneCalm(now);

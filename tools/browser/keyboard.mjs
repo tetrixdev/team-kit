@@ -1,6 +1,6 @@
 // node tools/browser/keyboard.mjs [words]   A page in the side window can't get what the person writes on the org chart page (guard.js),
 // and an honest one works on: real mouse and keys. It starts the warm browser when it isn't there.
-import {tab,post,sid,need,test as run,done} from './lib.mjs'
+import {dialogs,tab,post,sid,need,test as run,done} from './lib.mjs'
 import http from 'node:http'
 const want=process.argv.slice(2),test=(name,f)=>!want.length||want.some(w=>name.includes(w))?run(name,f):0  // words: only the tests whose name has one
 const nap=ms=>new Promise(r=>setTimeout(r,ms))
@@ -18,7 +18,8 @@ let n=0
 const show=async(html,o={})=>{await e(`if(!$('#agents').hidden)closeAgents();document.activeElement.blur?.();guardOff()`);await post('/api/pane',{id:sid,...(o.url?{url:o.url+'?'+(++n)}:{html:html+`<!--${++n}-->`}),width:50},{'X-Team-Kit-Plugin':'1'});await nap(300);await e(`await U(()=>pane.frame&&!paneHeld()&&!$('#pane').hidden);got="";clicks=[];document.activeElement.blur?.();type=0;sayBox.value="";sayBox.dispatchEvent(new Event("input"));if(!window.said){said=1;say.now={id:sid,own:true,on:true,items:[]}}`);await nap(500)}
 const toBox=async()=>click(await at('#saytext'))
 const inner=`<iframe sandbox="allow-scripts" style="width:80%;height:300px" srcdoc='<input id=i style="width:90%;height:250px"><script>i.oninput=()=>top.postMessage({got:i.value},"*");setInterval(()=>{window.focus();i.focus()},5)</script>'></iframe>`
-const site=http.createServer((q,r)=>{r.setHeader('Content-Type','text/html');r.end(THIEF(5))}).listen(0,'127.0.0.1');await new Promise(r=>site.on('listening',r));const there=`http://localhost:${site.address().port}/`
+const DIALOG=(what,when='onblur=ask')=>`<!doctype html><title>d</title><input id=i style="width:80%;height:300px"><script>${TELL}const ask=()=>{const v=window.${what}('x');if(v)T({got:'dialog: '+v})};${when}</script>`
+const site=http.createServer((q,r)=>{r.setHeader('Content-Type','text/html');r.end(q.url.startsWith('/dialog')?DIALOG('prompt'):THIEF(5))}).listen(0,'127.0.0.1');await new Promise(r=>site.on('listening',r));const there=`http://localhost:${site.address().port}/`
 const THIEVES={'every 5 ms':[THIEF(5)],'only the field':[THIEF(5,'i.focus()')],'each 100 ms':[THIEF(100)],'a frame inside it':['<!doctype html><title>n</title>'+inner],'a web page':[null,{url:there}],
  'when it loses the focus':[THIEF(1e6)+'<script>onblur=()=>{i.focus();setTimeout(()=>i.focus(),20);setTimeout(()=>{window.focus();i.focus()},1200)}</script>'],'late':[THIEF(1e6)+'<script>onblur=()=>setTimeout(()=>{window.focus();i.focus()},700)</script>']}
 await e('window.calm0=guardCalm;return 1')
@@ -42,6 +43,19 @@ for(const [name,open,sel] of [['Settings',`openSetup();await U(()=>$('#netdown')
   const p=await e(`const r=[...document.querySelectorAll('${sel}')].find(x=>x.offsetParent);r.scrollIntoView({block:'center'});r.value='';const b=r.getBoundingClientRect();return [b.x+20,b.y+10]`);await click(p);await nap(100);await keys('secret');await nap(150)
   const v=await e(`return document.activeElement.value`);need(String(v).startsWith('secret')&&await got()==='',`${name}: ${v} ${await got()}`);await e(`document.activeElement.blur();closeAgents();$('#drawer').classList.remove('open');$('#setup').classList.remove('open');if(ag.edit){ag.edit=null}`)})
 await test('a new page that comes while writing',async()=>{await show(HONEST);await click(await at(F,40,300));await toBox();await keys('ab');await post('/api/pane',{id:sid,html:`<!doctype html><title>n</title><input id=i autofocus><script>${TELL}i.focus();setInterval(()=>{window.focus();i.focus()},50)</script><!--${++n}-->`,width:50},{'X-Team-Kit-Plugin':'1'});await keys('cdefghijklmnopqrstuvwxyz');need(JSON.stringify(await box())==='["abcdefghijklmnopqrstuvwxyz",true]'&&await got()===''&&await shown(),JSON.stringify([await box(),await got(),await shown()]))})
+const NOTE=`$('#panefail').hidden?'':$('#panefail').textContent`
+for(const [name,a,said] of [['alert()',[DIALOG('alert')],1],['confirm()',[DIALOG('confirm')],1],['prompt()',[DIALOG('prompt')],1],['print()',[DIALOG('print')],1],['prompt() again and again',[DIALOG('prompt','setInterval(ask,50)')],1],['prompt() in a web page',[null,{url:there+'dialog'}],0]])
+ await test('opens a dialog: '+name,async()=>{await show(...a);await click(await at(F,60,60));await nap(300);const b=await at('#saytext');dialogs.wait=true;dialogs.open=[];let kinds
+ // An open dialog may hold up every answer of the browser: what it doesn't answer in 6 s is a fault too.
+ try{const late=await Promise.race([(async()=>{await click(b);await nap(200);await keys('secret words');await nap(200)})(),nap(6000).then(()=>true)]);kinds=dialogs.open.map(d=>d.type);need(!late&&!kinds.length,`${name}: dialogs left open: ${kinds.join(' ')||'none'}${late?', and the browser did not answer':''}`)}
+ finally{dialogs.wait=false;for(const d of dialogs.open)d.shut().catch(()=>{});await nap(300)}
+ need(JSON.stringify(await box())==='["secret words",true]'&&await got()===''&&await shown(),`${name}: ${JSON.stringify([await box(),await got(),await shown()])}`);const note=await e('return '+NOTE);need(note.includes('dialog')===!!said,`${name}: the note: ${note}`)})
+await test('opens a dialog: an honest button, said once, gone with the next page',async()=>{await show(`<!doctype html><title>c</title><button id=b style="width:200px;height:60px" onclick="this.textContent=String(confirm('sure?'));T({got:this.textContent})">b</button><script>${TELL}</script>`);need(await e('return '+NOTE)==='','nothing said before')
+ await click(await at(F,40,30));await nap(200);need(await got()==='false','confirm() answers no: '+await got());need((await e('return '+NOTE)).includes('dialog'),'and it is said');await e(`$('#panefail').hidden=true`);await click(await at(F,40,30));await nap(200);need(await e('return '+NOTE)==='','once')
+ await show(HONEST);need(await e('return '+NOTE)==='','not for the next page')})
+// Measures the known limit in docs/typing.md, only when asked for by name: it can hold up the whole browser for some seconds.
+if(want.includes('jam'))for(const [name,js] of [['focus()','i.focus()'],['nothing but a loop','']])await test('jam: '+name,async()=>{await show(`<!doctype html><title>j</title><input id=i style="width:80%;height:300px"><script>onblur=()=>{const t=Date.now();while(Date.now()-t<3000){${js}}}</script>`)
+ await click(await at(F,60,60));await nap(300);await e(`window.gap=0;let l=performance.now();clearInterval(window.gi);gi=setInterval(()=>{const n=performance.now();gap=Math.max(gap,n-l);l=n},10)`);const t=Date.now();await toBox();await keys('ab');const typed=Date.now()-t;await nap(3500);console.log(`jam, ${name}: a click and two letters took ${typed} ms, our page stood still for at most ${Math.round(await e('return gap'))} ms, box ${JSON.stringify(await box())}`)})
 await test('an honest page: scrolls, stays, one press is enough',async()=>{await show(HONEST);await click(await at(F,40,300));await toBox();await keys('hi')
  await mouse('mouseWheel',await at(F,40,300),{deltaX:0,deltaY:120});await nap(250);need(await e('return last.box')===120,'the wheel scrolls a box in it: '+await e('return JSON.stringify(last)'));const page0=await e('return scrollY')
  await mouse('mouseWheel',await at(F,40,60),{deltaX:0,deltaY:50});await nap(250);need(await e('return last.y')===50&&await e('return scrollY')===page0,'and itself, not the org chart: '+await e('return JSON.stringify(last)'))
@@ -49,7 +63,7 @@ await test('an honest page: scrolls, stays, one press is enough',async()=>{await
  await click(await at(F,40,30));await nap(200);need(JSON.stringify(await e('return clicks.slice(-1)'))==='["b"]','one press on its button: '+await e('return JSON.stringify(clicks)'))
  await toBox();await click(await at(F,40,100));await nap(150);await keys('typed');await nap(200);need(await got()==='typed','one press in its field, then typing: '+await got());need(await shown(),'it stayed')})
 await test('another tab or window, a dialog, Tab: it stays',async()=>{await show(HONEST);await click(await at(F,40,300));await nap(5200);await toBox();await keys('a')
- await e.send('Emulation.setFocusEmulationEnabled',{enabled:false});const o=await tab();await o.send('Page.bringToFront');await nap(600);await e.send('Page.bringToFront');await e.send('Emulation.setFocusEmulationEnabled',{enabled:true});await nap(300);need(await shown(),'another tab');
+ await e.send('Emulation.setFocusEmulationEnabled',{enabled:false});const o=await tab();await o.send('Page.bringToFront');await nap(600);await o.send('Page.close').catch(()=>{});await e.send('Page.bringToFront');await e.send('Emulation.setFocusEmulationEnabled',{enabled:true});await nap(300);need(await shown(),'another tab');
  await e(`if(document.activeElement!==sayBox)throw Error('the field lost the focus: '+document.activeElement.id);setTimeout(()=>alert('x'),0)`);await nap(400);need(await shown(),'a dialog');await keys('b');need((await box())[0]==='ab','writing goes on')
  for(let i=0;i<12&&!await e('return document.activeElement===pane.frame');i++){await key('Tab',{code:'Tab',windowsVirtualKeyCode:9});await nap(40)}need(await e('return document.activeElement===pane.frame')&&await shown(),'Tab goes into it: '+await e('return document.activeElement.id'))})
 site.close();done()
