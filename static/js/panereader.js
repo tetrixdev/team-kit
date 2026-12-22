@@ -15,7 +15,7 @@
   function sections() {
     const out = [];
     for (const el of document.querySelectorAll(HEAD + ",section[id],article[id],details[id]")) {
-      if (out.length >= 3000) break;
+      if (out.length >= 30000) break;
       if (!el.matches(HEAD)) { if (!el.querySelector(HEAD)) out.push({ el, id: el.id, level: 6, title: tidy(el.getAttribute("aria-label") || el.querySelector("summary")?.textContent, 100) }); continue; }
       let id = el.id;
       for (let a = el.parentElement; !id && a && a !== document.body && a.querySelector(HEAD) === el; a = a.parentElement) id = a.id;
@@ -69,7 +69,7 @@
   }
 
   function look() {
-    const s = scroller(), top = cover(), line = top + (innerHeight - top) * .3, all = sections(), seen = [];
+    const s = scroller(), top = cover(), line = top + (innerHeight - top) * .12, all = sections(), seen = [];
     let at = -1;
     all.forEach((x, i) => {
       const r = x.el.getBoundingClientRect(); if (!r.height || !drawn(x.el)) return;

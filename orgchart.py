@@ -4538,6 +4538,7 @@ def pane_look(sid, go, mark, fresh, opened):
     end = time.time() + wait + (9 if opened else 2)
     with PANE_LOOKED:
         PANE_LOOKS.setdefault(sid, {})[ask["n"]] = ask  # the event streams pick it up, one that connects later too
+        PANE_LOOKED.notify_all()
         try:
             while (left := end - time.time()) > 0:
                 before = len(ask["got"])
@@ -4757,7 +4758,7 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n)) if 0 < n <= 8 * PANE_SEEN_MAX else None  # JSON in JSON: escapes take room
         except (ValueError, RecursionError):
             body = None
-        if not isinstance(body, dict) or not isinstance(body.get("n"), int) or body.get("state") not in ("open", "minimised", "covered", "none"):
+        if not isinstance(body, dict) or not isinstance(body.get("n"), int) or body.get("state") not in ("open", "minimised", "covered", "stopped", "none"):
             return self.send({"ok": False, "error": "bad request"})
         with PANE_LOOKED:
             ask = PANE_LOOKS.get(str(body.get("id") or ""), {}).get(body["n"])
@@ -4915,7 +4916,8 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.write(b"event: update\ndata: {}\n\n"); self.wfile.flush(); last = now; beat = time.time()
                 elif time.time() - beat > 15:
                     self.wfile.write(b": keep-alive\n\n"); self.wfile.flush(); beat = time.time()
-                time.sleep(0.2)
+                with PANE_LOOKED:  # 0.2 s, or at once when somebody asks what the side window has in view
+                    PANE_LOOKED.wait(0.2)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:

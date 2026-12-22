@@ -80,8 +80,8 @@ function paneFrame(p) {
 
 // ---- What is in view, and going to a section (show_page's `section`) ----
 // The server asks; the reader it put into the shown page (panereader.js) looks. The shown page can be anything:
-// each ask has a port of its own that takes one answer, so this page listens to no messages from it otherwise,
-// and the answer is passed on as it is: a string with a length limit, never read or drawn here. "*": a sandboxed
+// each ask has a port of its own that takes one answer, and no other message from it is read;
+// the answer is passed on as it is: a string with a length limit, never read or drawn here. "*": a sandboxed
 // page has no origin to name; the ask holds nothing but the section's words.
 function paneRead(ask) {
   return new Promise(done => {
@@ -99,11 +99,25 @@ function paneRead(ask) {
 async function paneLook(ask) {
   if (ask.n <= pane.asked) return;
   pane.asked = ask.n;
-  const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : "open";
+  const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : pane.cur.kind === "html" && !pane.frame ? "stopped" : "open";
   const view = state === "open" && pane.cur.kind === "html" ? await paneRead(ask) : null;
   const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
   await r.text();  // unread, the browser keeps the request open
 }
+// Any page can send messages to the one around it, and enough of them slow this page down even when nobody
+// listens (seen: requests here took 1-2 s). They are only counted, never read; a page that floods is taken out.
+const PANE_FLOOD = 1000;  // messages in one second
+let paneMsgs = 0, paneMsgFrom = 0;
+addEventListener("message", e => {
+  const f = pane.frame; if (!f || e.source !== f.contentWindow) return;
+  if (e.timeStamp - paneMsgFrom > 1000) { paneMsgFrom = e.timeStamp; paneMsgs = 0; }
+  if (++paneMsgs <= PANE_FLOOD) return;
+  for (const o of $("#panebody").querySelectorAll("iframe")) o.remove();
+  clearTimeout(pane.late); pane.frame = null;  // pane.shown stays: it comes back with the reload button, a save or show_page
+  $("#panenotehead").textContent = "This page was stopped";
+  $("#panenotewhy").textContent = `It sent the org chart page more than ${PANE_FLOOD} messages in a second, which slows everything here down. Reload starts it again.`;
+  $("#panenoteopen").hidden = true; $("#panenote").hidden = false;
+});
 const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));
 function paneHead(p) {
   const name = p.title || (p.kind === "url" ? p.url : "Shown by Claude"), at = paneUrl(p);
