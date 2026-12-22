@@ -7,7 +7,7 @@ was started under its role. Click a card to read its conversation.
 Reads only Claude Code's own logs in ~/.claude/projects; changes nothing.
 Serves on 127.0.0.1 only. Uses the Python standard library alone.
 """
-import contextlib, json, sys, os, stat, time, re, glob, select, ipaddress, base64, hashlib, secrets, shutil, tempfile, threading, subprocess, platform, datetime as dt
+import contextlib, json, sys, os, stat, time, re, glob, select, ipaddress, base64, hashlib, secrets, shutil, socket, tempfile, threading, subprocess, platform, datetime as dt
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode, unquote
@@ -319,6 +319,7 @@ class Conversation:
     def __init__(self):
         self.items, self.calls, self.heard, self.run = [], {}, set(), None
         self.on_call = False
+        self.said = []  # (time, text) of what was typed on this page (see "Typing to Claude on the page")
 
     def add(self, item):
         self.items.append(item)
@@ -351,8 +352,17 @@ class Conversation:
                 self.on_call = mk.group(1) == "Started a call"
                 add({"kind": "note", "text": "Call started" if self.on_call else "Call ended", "detail": "", "time": when})
             return
+        origin, at = e.get("origin"), e.get("attachment")
+        if kind == "attachment" and isinstance(at, dict) and at.get("type") == "queued_command" and at.get("commandMode") == "prompt":
+            # Typed while Claude was working, and read inside the running turn: the log has it as an attachment.
+            origin, c = at.get("origin"), at.get("prompt")
+            if isinstance(origin, dict) and (origin.get("kind") == "human" or origin.get("asUser") is True):
+                kind = "user"
         if kind not in ("user", "assistant"):
             return
+        page = isinstance(origin, dict) and origin.get("kind") == "plugin" and origin.get("name") == "team-kit" and origin.get("asUser") is True
+        if page:
+            self.said.append((when, c if isinstance(c, str) else text_of(c)))
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else (c or [])
         for b in blocks:
             k = b.get("type")
@@ -364,7 +374,7 @@ class Conversation:
                 if n:
                     add({"kind": "note", "text": n[0][:200], "detail": n[1][:4000], "time": when})
                 else:
-                    add({"kind": kind, "text": t[:8000], "time": when})
+                    add({"kind": kind, "text": t[:8000], "time": when, **({"via": True} if page else {})})
             elif k == "tool_use" and b.get("name") != "VoiceCallRecord":
                 if self.run is None:
                     self.run = {"kind": "tools", "calls": [], "time": when}
@@ -381,7 +391,9 @@ class Conversation:
                 call["result"], call["error"] = clean(r)[:3000], send_failed(b) if call["name"] == "SendMessage" else bool(b.get("is_error"))
 
     def view(self, helper_of):
-        """Copies of the rows, for the caller to change."""
+        """Copies of the rows, for the caller to change. helper_of None: only what was typed on this page."""
+        if helper_of is None:
+            return list(self.said)
         return [{**it, "calls": [{**x, "helper": helper_of.get(x["id"])} for x in it["calls"]]} if it["kind"] == "tools" else dict(it)
                 for it in self.items]
 
@@ -425,6 +437,8 @@ def conversation(sid, aid, after=None, before=None):
     for it in items:
         t = ts(it.get("time") or "") or t
         it["t"] = t
+    if s["id"] == DEFAULT and aid == "lead":
+        say_rows(items)
     if after is not None or before is not None:
         lo, hi = after or 0, before or float("inf")
         sel = [it for it in items if it["t"] is not None and lo <= it["t"] < hi]
@@ -5197,6 +5211,213 @@ def pane_seen(raw):
     return out
 
 
+# ---- Typing to Claude on the page ----
+# The person's text goes page -> POST /api/say -> this list -> the plugin (POST /api/say-plugin, a long poll) ->
+# $.prompt.submit. Requests, answers and states: docs/typing.md. What is promised:
+# - Only the session this server belongs to (DEFAULT) gets text, and only its own plugin asks for it.
+# - At most once: the plugin takes a message, then submits it. A take whose end nobody tells (the plugin was
+#   reloaded) becomes `unsure`, never a second hand-over, unless the person asks for it. Each message has an id
+#   the page made, so a request sent twice is one message.
+# - Kept in a file of its own until it arrived (readable by its owner only), so a restart loses nothing.
+# - Never in a log or an address.
+SAY_DIR = HOME / ".cache" / "team-kit" / "say"
+SAY_MAX = 32000  # characters of one message
+SAY_MANY = 20  # messages on their way at once
+SAY_PICKUP = 60  # seconds for the plugin to take it: after that it failed, so nothing arrives hours later by surprise
+SAY_HOLD = 55  # seconds a poll of the plugin waits
+SAY = {"items": [], "seen": [], "loaded": False, "poll": None, "asked": time.monotonic(), "claude": None, "log": None}
+SAY_CHANGED = threading.Condition(threading.RLock())
+
+
+def say_file():
+    return SAY_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', DEFAULT or '')}-{PORT}.json"  # the port: a second server of this session has a list of its own
+
+
+def say_load():
+    if SAY["loaded"]:
+        return
+    SAY["loaded"] = True
+    try:
+        d = json.loads(say_file().read_text(encoding="utf-8"))
+        SAY["items"] = [m for m in d["items"] if isinstance(m["id"], str) and isinstance(m["text"], str) and isinstance(m["state"], str) and isinstance(m["t"], (int, float))]
+        SAY["seen"] = [x for x in d["seen"] if isinstance(x, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+def say_save():
+    """Call with SAY_CHANGED held, after a change; wakes the poll and the pages."""
+    try:
+        SAY_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for old in SAY_DIR.glob("*.json"):
+            if time.time() - old.stat().st_mtime > 30 * 86400:
+                old.unlink()
+        fd, tmp = tempfile.mkstemp(prefix=".say.", suffix=".tmp", dir=SAY_DIR)  # mkstemp: readable by its owner only
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"items": [m for m in SAY["items"] if m["state"] != "in"], "seen": SAY["seen"]}, fh)
+        os.replace(tmp, say_file())
+    except OSError as err:  # it still works until a restart
+        print(f"say: not saved: {type(err).__name__}", flush=True)
+    SAY_CHANGED.notify_all()
+
+
+def say_set(m, state, why=None):
+    m.update(state=state, why=why, at=time.time())
+
+
+def say_match():
+    """What arrived: a row of this plugin in the session's log with the same words, each row for one message."""
+    open_ = [m for m in SAY["items"] if m["state"] in ("taken", "unsure", "in") and not m.get("row")]
+    s = find_session(DEFAULT) if open_ else None
+    try:
+        now = s and os.stat(s["path"]).st_mtime_ns
+    except OSError:
+        now = None
+    if not now or SAY["log"] == (now, [m["id"] for m in open_]):
+        return
+    SAY["log"] = (now, [m["id"] for m in open_])
+    used, norm, changed = {m.get("row") for m in SAY["items"]}, lambda x: " ".join(x.split())[:4000], False
+    rows = fold(s["path"], Conversation, None)
+    for m in open_:
+        for when, text in rows:
+            if when not in used and (ts(when) or 0) >= m["taken"] - 1 and norm(text) == norm(m["text"]):
+                used.add(when); m["row"] = when; changed = True
+                say_set(m, "in")
+                break
+    if changed:
+        say_save()
+
+
+def say_tidy():
+    now, old = time.time(), [m["state"] for m in SAY["items"]]
+    for m in SAY["items"]:
+        if m["state"] == "queued" and not 0 <= now - m["at"] < SAY_PICKUP:
+            say_set(m, "failed", "Claude Code did not pick it up. If the session is still open, run /team-chart in its terminal, then try again.")
+    SAY["items"] = [m for m in SAY["items"] if m["state"] != "in" or 0 <= now - m["at"] < 30]  # the conversation has it
+    if [m["state"] for m in SAY["items"]] != old:
+        say_save()
+
+
+def say_on():
+    """Whether the plugin listens (between two of its polls, and just after a start, it gets a moment)."""
+    return bool(SAY["poll"]) or time.monotonic() - SAY["asked"] < 6
+
+
+def say_view(sid):
+    """The `say` event and what POST /api/say answers: this session's messages on their way."""
+    if sid != DEFAULT:
+        return {"id": sid, "own": False}
+    with SAY_CHANGED:
+        say_load(); say_match(); say_tidy()
+        return {"id": sid, "own": True, "on": say_on(), "claude": SAY["claude"], "max": SAY_MAX,
+                "items": [{"id": m["id"], "text": m["text"], "state": m["state"], "why": m.get("why"), "t": m["t"]} for m in SAY["items"]]}
+
+
+def say_rows(items):
+    """In the conversation, the row of a message carries its id, so the page never shows it twice."""
+    with SAY_CHANGED:
+        say_load()
+        if SAY["items"]:
+            say_match()
+            by = {m["row"]: m["id"] for m in SAY["items"] if m.get("row")}
+            for it in items:
+                if it.get("via") and it.get("time") in by:
+                    it["say"] = by[it["time"]]
+
+
+def say_clean(v):
+    """The text as it is sent; raises ValueError with the reason when it can't be."""
+    if not isinstance(v, str):
+        raise ValueError("no text")
+    v = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", v.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode().strip()
+    if not v:
+        raise ValueError("There is no text to send.")
+    if len(v) > SAY_MAX:
+        raise ValueError(f"Too long: {len(v)} characters, at most {SAY_MAX} fit in one message.")
+    if v.startswith("/"):
+        raise ValueError("Text that starts with / would be a command, and commands work only in the terminal. Put a word before it to send it as text.")
+    return v
+
+
+def say_act(body):
+    """The page: a new message (msg, text), or act 'retry' or 'drop' on one that is here."""
+    msg, act = body.get("msg"), body.get("act")
+    if not isinstance(msg, str) or not re.fullmatch(r"[A-Za-z0-9-]{16,64}", msg):
+        raise ValueError("bad request")
+    with SAY_CHANGED:
+        say_load(); say_match(); say_tidy()
+        m = next((m for m in SAY["items"] if m["id"] == msg), None)
+        if act == "drop":
+            if m and m["state"] not in ("queued", "failed", "unsure"):
+                raise ValueError("Claude Code already has it.")
+            if m:
+                SAY["items"].remove(m)
+                say_save()
+        elif act == "retry":
+            if m and m["state"] in ("failed", "unsure"):  # two tabs asking at once: the second finds it queued
+                say_set(m, "queued")
+                say_save()
+        elif act is not None:
+            raise ValueError("bad request")
+        elif msg not in SAY["seen"]:
+            text = say_clean(body.get("text"))
+            if len(SAY["items"]) >= SAY_MANY:
+                raise ValueError(f"{SAY_MANY} messages are still on their way; wait for those first.")
+            now = time.time()
+            SAY["items"].append({"id": msg, "text": text, "state": "queued", "why": None, "t": now, "at": now})
+            SAY["seen"] = (SAY["seen"] + [msg])[-500:]
+            say_save()
+
+
+def say_plugin(body, gone):
+    """The plugin: op 'next' waits for messages (ids only), 'take' gets the text of one, 'done' says how it ended,
+    'state' what Claude does. gone() tells whether the plugin hung up."""
+    if body.get("session") != DEFAULT:
+        return {"ok": False, "error": "another session"}
+    op, msg = body.get("op"), body.get("msg")
+    with SAY_CHANGED:
+        say_load()
+        c = body.get("claude")
+        if isinstance(c, dict) and c.get("status") in ("busy", "waiting", "idle"):
+            SAY["claude"] = {"status": c["status"], "for": str(c.get("for") or "")[:40]}
+        say_match(); say_tidy()
+        m = next((m for m in SAY["items"] if m["id"] == msg), None)
+        if op == "take":
+            if not m or m["state"] != "queued":
+                return {"ok": False, "error": "not waiting"}
+            say_set(m, "taken")
+            m["taken"] = m["at"]; m["row"] = None
+            say_save()
+            return {"ok": True, "text": m["text"]}
+        if op == "done":
+            if m and m["state"] in ("taken", "unsure"):
+                drop = body.get("drop")
+                say_set(m, "failed" if isinstance(drop, str) else "in", f"Claude Code did not take it: {drop[:300]}" if isinstance(drop, str) else None)
+                say_save()
+            return {"ok": True}
+        if op != "next":
+            return {"ok": op == "state"}
+        have = body.get("open") if isinstance(body.get("open"), list) else []
+        lost = [m for m in SAY["items"] if m["state"] == "taken" and m["id"] not in have and time.time() - m["taken"] > 3]
+        for m in lost:
+            say_set(m, "unsure", "The plugin restarted while this was on its way. It is not in the conversation yet; it may still come.")
+        if lost:
+            say_save()
+        mine = SAY["poll"] = object()
+        end = time.monotonic() + SAY_HOLD
+        try:
+            while SAY["poll"] is mine:
+                say_tidy()
+                ids = [m["id"] for m in SAY["items"] if m["state"] == "queued"]
+                if ids or time.monotonic() > end or gone():
+                    return {"ok": True, "items": ids}
+                SAY_CHANGED.wait(2)  # new text wakes it at once; the 2 s are for a plugin that is gone
+            return {"ok": True, "items": [], "replaced": True}
+        finally:
+            if SAY["poll"] is mine:
+                SAY["poll"], SAY["asked"] = None, time.monotonic()
+
+
 class H(BaseHTTPRequestHandler):
     framed_by = ""  # the origins that may show this answer in a frame; only /pane/ sets it
 
@@ -5380,6 +5601,54 @@ class H(BaseHTTPRequestHandler):
                 PANE_LOOKED.notify_all()
         self.send({"ok": bool(ask)})
 
+    def same_user(self):
+        """Not another account of this computer: any program here can connect to 127.0.0.1. Linux says whose the
+        other end is; root is let through (Tailscale, and Windows' own forwarding into WSL). Elsewhere: not known."""
+        ip, port = self.client_address[:2]
+        try:
+            me = "%08X:%04X" % (int.from_bytes(ipaddress.IPv4Address(ip).packed, sys.byteorder), port)
+            for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+                f = line.split()
+                if f[1] == me and int(f[2].rpartition(":")[2], 16) == PORT:
+                    return int(f[7]) in (os.getuid(), 0)
+        except (OSError, ValueError, IndexError):
+            pass
+        return True
+
+    def hung_up(self):
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+
+    def say_post(self, plugin):
+        """POST /api/say (the page) and /api/say-plugin (the plugin): docs/typing.md."""
+        self.close_connection = True
+        if not self.token_ok() or not self.same_user():
+            return self.send_error(403)
+        if plugin and (self.headers.get("X-Team-Kit-Plugin") != "1" or self.headers.get("Origin") is not None):
+            return self.send_error(403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 12 * SAY_MAX + 4096:  # every letter written as an escaped pair
+                return self.send({"ok": False, "error": f"Too long: at most {SAY_MAX} characters fit in one message."})
+            body = json.loads(self.rfile.read(n))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            return self.send({"ok": False, "error": "bad request"})
+        try:
+            if plugin:
+                return self.send(say_plugin(body, self.hung_up))
+            if body.get("id") != DEFAULT:
+                return self.send({"ok": False, "error": "This page's server belongs to another session: text can't be sent to this one."})
+            say_act(body)
+            self.send({"ok": True, "say": say_view(DEFAULT)})
+        except ValueError as err:
+            self.send({"ok": False, "error": str(err), "say": say_view(DEFAULT)})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def token_ok(self):
         return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
 
@@ -5501,7 +5770,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        last, beat, ver, cssv, res_seq, use_seq, pane, looked = None, 0.0, None, None, None, None, None, 0
+        last, beat, ver, cssv, res_seq, use_seq, pane, looked, said = None, 0.0, None, None, None, None, None, 0, None
         at = (s["id"], (self.headers.get("Host") or "").lower().rpartition(":")[0])
         with TABS["lock"]:
             TABS["open"] += 1
@@ -5519,6 +5788,9 @@ class H(BaseHTTPRequestHandler):
                 if (now := pane_view(s["id"])) != pane:  # the side window: the data itself, once on connect too
                     pane = now
                     self.wfile.write(b"event: pane\ndata: " + json.dumps(pane).encode() + b"\n\n"); self.wfile.flush()
+                if (now := say_view(s["id"])) != said:  # what the person typed and is on its way: once on connect too
+                    said = now
+                    self.wfile.write(b"event: say\ndata: " + json.dumps(said).encode() + b"\n\n"); self.wfile.flush()
                 for ask in [a for n, a in sorted((PANE_LOOKS.get(s["id"]) or {}).copy().items()) if n > looked]:  # after the window's own state
                     looked = ask["n"]
                     self.wfile.write(b"event: look\ndata: " + json.dumps({k: ask[k] for k in ("n", "go", "mark", "wait")}).encode() + b"\n\n"); self.wfile.flush()
@@ -5600,6 +5872,8 @@ class H(BaseHTTPRequestHandler):
             return self.pane_post()
         if u.path == "/api/pane-looked":
             return self.pane_looked()
+        if u.path in ("/api/say", "/api/say-plugin"):  # what the person types on the page, and the plugin fetching it
+            return self.say_post(u.path == "/api/say-plugin")
         if u.path in ("/api/tweaks", "/api/agents", "/api/projects"):
             if not self.token_ok():
                 return self.send_error(403)

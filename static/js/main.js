@@ -1,7 +1,7 @@
 // Start-up: runs last, once every other script is loaded.
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 // If the server restarted while this page loaded, a script may be missing: reload once per 10 s.
-const NEED = ["$", "loadSessions", "loadIcons", "startTimeline", "refresh", "connect", "loadResources", "loadUsage", "openSetup", "loadTweaks", "paneLive", "agentsLive"];
+const NEED = ["$", "loadSessions", "loadIcons", "startTimeline", "refresh", "connect", "loadResources", "loadUsage", "openSetup", "loadTweaks", "paneLive", "agentsLive", "sayLive"];
 const missing = NEED.filter(n => typeof window[n] === "undefined" && (() => { try { return typeof eval(n) === "undefined"; } catch { return true; } })());
 async function startUp() {
   for (let wait = 300; ; wait = Math.min(wait * 2, 5000)) {

@@ -478,6 +478,7 @@ function chatItems() {
 }
 function drawChat() {
   const src = tl.src, h = tl.by[src], box = $("#tlchatin"), chat = $("#tlchat");
+  saySync();  // the text box under it: shown with the lead's chat only (say.js); first, it takes some of the chat's height
   $("#tlctitle").textContent = tl.msg ? `${nameOf(tl.by[tl.msg.from] || { id: tl.msg.from, type: "?" })} → ${nameOf(tl.by[tl.msg.to] || { id: tl.msg.to, type: "?" })}` : src === "lead" ? "Lead" : src === "call" ? "Voice call" : (h?.description || src);
   $("#tlcsub").textContent = tl.msg ? `${tl.msg.kind === "start" ? "started the helper" : tl.msg.kind === "report" ? "final report" : "message"} · ${new Date(tl.msg.t * 1000).toLocaleString()}`
     : src === "lead" ? "main conversation" : src === "call" ? (lastData?.call?.open ? "open now · what was said aloud" : "what was said aloud") : `${short(h?.type || "")} · ${h?.status || ""}`;

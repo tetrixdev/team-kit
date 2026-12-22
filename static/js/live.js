@@ -47,6 +47,7 @@ function connect() {
   live.addEventListener("update", refresh);
   paneLive(live);  // the window beside the timeline (pane.js)
   agentsLive();
+  sayLive(live);  // the text box under the chat (say.js)
   live.addEventListener("usage", e => { try { use = JSON.parse(e.data); useDrawn(); } catch {} });
   live.addEventListener("resources", e => { try { res = JSON.parse(e.data); drawResources(); } catch {} });
   // New server or page code: load the new page (the server restarts itself on a change).

@@ -82,7 +82,7 @@ async function ensureChart($: Engine, port = CHART_PORTS[0]!): Promise<string> {
       })()
     })
   })()
-  try { return await starting } finally { starting = undefined }
+  try { return await starting } finally { starting = undefined; sayStart?.() }
 }
 
 // Turns the page's tailnet link on or off (orgchart.py runs `tailscale serve` on a port of its own).
@@ -128,6 +128,80 @@ async function continueChart($: Engine, sid: string): Promise<void> {
   if (!port) return
   await $.store.delete(`chart:${sid}`)
   await ensureChart($, port)
+}
+
+// ---- Typing on the page (docs/typing.md) ----
+// The page server holds what the person typed there; this asks for it with a long poll (one request a minute while
+// nothing happens) and submits it to this session. A message is taken, then submitted: a lost answer or a reload in
+// between can leave one unsent (the page says so), never send it twice.
+// No `consent`: nothing here can prove a person typed it (any program of theirs can reach the page server), so
+// Claude Code reads the text as the person's words but does not count it as their permission. Keep it so.
+type SayAnswer = { ok?: boolean; items?: string[]; text?: string; replaced?: boolean; error?: string }
+let sayStart: (() => void) | undefined // set at session.start: listens with that hook's `$`, which outlives it
+let sayRunning = false
+let sayClaude: { status: string; for?: string } | undefined
+const sayOpen = new Set<string>() // taken by this copy of the plugin, end not told yet
+let sayServer: { origin: string; token: string } | undefined
+
+const sayWait = ($: Engine, ms: number) => new Promise<void>((resolve) => { $.clock.after(ms, () => resolve()) })
+
+async function sayAsk($: Engine, op: string, more: Record<string, unknown> = {}, timeoutMs = 5000): Promise<SayAnswer> {
+  if (!sayServer) throw new Error('no org chart server')
+  const session = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID // each time: /clear gives the session a new id
+  const r = await $.http.fetch(`${sayServer.origin}/api/say-plugin`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Plugin': '1', 'X-Team-Kit-Token': sayServer.token },
+    body: JSON.stringify({ op, session, claude: sayClaude, ...more }), timeoutMs,
+  })
+  if (!r.ok) throw new Error(`the org chart answered ${r.status}`)
+  return JSON.parse(r.text) as SayAnswer
+}
+
+async function sayDeliver($: Engine, msg: string): Promise<void> {
+  const got = await sayAsk($, 'take', { msg })
+  if (!got.ok || typeof got.text !== 'string') return
+  sayOpen.add(msg)
+  // wait: false is what Enter in the terminal does: read at the next step of a running turn, else a turn of its own.
+  void $.prompt.submit({ text: got.text, asUser: true, wait: false })
+    .then((r) => r.drop, (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300))
+    .then(async (drop) => {
+      for (let i = 0; i < 10; i++) {
+        try { await sayAsk($, 'done', { msg, drop }); break } catch { await sayWait($, 1000 * (i + 1)) }
+      }
+      sayOpen.delete(msg)
+    })
+}
+
+// Runs while this session has a page server; ensureChart and a session's start call it, more than once is fine.
+async function sayListen($: Engine): Promise<void> {
+  if (sayRunning) return
+  sayRunning = true
+  try {
+    for (let failed = 0; failed < 40;) { // about 15 minutes without an answer: the next ensureChart starts it again
+      try {
+        if (!sayServer) {
+          const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
+          const origin = await findChart($, sid)
+          const token = origin && (await whoami($, origin))?.token
+          if (!origin || !token) {
+            if (!chartUrl) return // none runs, and none was started
+            throw new Error('no org chart server')
+          }
+          sayServer = { origin, token }
+          chartUrl ??= `${origin}/?id=${sid}` // found after a plugin reload: known from here on, also while it restarts
+          sayClaude ??= await $.session.info().then((i) => i.state && { status: i.state.status, for: i.state.waitingFor }, () => undefined)
+        }
+        const a = await sayAsk($, 'next', { open: [...sayOpen] }, 70000)
+        if (!a.ok) throw new Error(a.error)
+        failed = 0
+        for (const msg of a.items ?? []) await sayDeliver($, msg)
+        if (a.replaced) await sayWait($, 5000) // another copy of the plugin asks too
+      } catch {
+        sayServer = undefined
+        failed++
+        await sayWait($, Math.min(500 * failed, 30000))
+      }
+    }
+  } finally { sayRunning = false }
 }
 
 // One tweak file: its text without frontmatter, whether it replaces the plugin's text,
@@ -718,7 +792,16 @@ export const register: Register = (on) => {
     return next({ ...e, prompt: e.prompt + text })
   })
 
+  // Typing on the page: tell it when Claude works or waits for an answer in the terminal.
+  on('session.state', ($, e, next) => {
+    sayClaude = { status: e.status, for: e.waitingFor }
+    if (sayServer) void sayAsk($, 'state').catch(() => undefined)
+    return next(e)
+  })
+
   on('session.start', async ($, e, next) => {
+    sayStart = () => { sayListen($).catch(() => undefined) }
+    sayStart() // what the person types on the page
     await addMembers($).catch(() => undefined)
     await $.command.register({
       name: 'team-chart',

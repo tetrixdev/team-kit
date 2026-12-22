@@ -183,7 +183,7 @@
   #tllabels { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
   .sh { gap: 5px; pointer-events: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 3px 7px; box-shadow: var(--shadow-1); }
   .tl-edge { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-size: 12px; color: var(--muted); z-index: 2; }
-  #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld)); overflow-y: auto; overflow-x: hidden; padding: 0 8px; scrollbar-width: thin; overscroll-behavior: contain; }
+  #tlchat { position: sticky; top: var(--tlt, 140px); height: calc(100vh - var(--tlt, 140px) - var(--tld) - var(--sayh, 0px)); overflow-y: auto; overflow-x: hidden; padding: 0 8px; scrollbar-width: thin; overscroll-behavior: contain; }
   /* the space between messages is outside the card, so the highlight hugs its message */
   #tlchat .ci { padding: 3px 8px; margin: 0 -8px; border-radius: 10px; }
   #tlchat .ci > .msg { margin-top: 0; margin-bottom: 0; }
@@ -456,3 +456,21 @@
   .agorig { margin-top: 18px; font-size: 13px; } .agorig summary { cursor: pointer; color: var(--muted); } .agask { font-size: 13.5px; } .agask p { margin: 4px 0 10px; } .agask .agpick { margin-top: 8px; }
   #agdetail .warnbox .link { font-size: inherit; text-decoration: underline; } #agdetail .preview { background: var(--card); border: 1px solid var(--line); }
   #agdetail :is(.link, .wins button):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+  /* The text box under the lead's chat (say.js). It shares the chat's grid cell and sticks at its foot; --sayh is its height. */
+  #tlchat, #say { grid-column: 1; grid-row: 1; min-width: 0; } #tlcols { grid-column: 2; grid-row: 1; }
+  #say { position: sticky; top: calc(100vh - var(--tld) - var(--sayh, 0px)); z-index: 4; padding: 6px 0 8px; background: var(--bg); }
+  #say[hidden], #saynote[hidden], #sayhint { display: none; }
+  .saybox { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 11px; background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r-l); }
+  .saybox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #saytext { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-m); line-height: 20px; padding: 4px 0; max-height: min(200px, 30vh); resize: none; overflow-y: auto; }
+  #saytext::placeholder { color: var(--muted); }
+  #saygo { flex: none; width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; cursor: pointer; }
+  #saygo:disabled { background: var(--track); color: var(--muted); cursor: default; }
+  #say:focus-within #sayhint { display: block; } #sayhint, #saynote { font-size: var(--fs-xs); line-height: 1.35; color: var(--muted); padding: 5px 4px 0; }
+  #saynote { padding: 0 4px 6px; color: var(--ink); }
+  #sayout { max-height: 34vh; overflow-y: auto; }
+  .sayi { margin: 0 0 6px; padding: 6px 10px; border-radius: var(--r-m); background: color-mix(in srgb, var(--you) 9%, var(--card)); font-size: var(--fs-m); }
+  .sayi .tx { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 84px; overflow-y: auto; }
+  .sayi .st { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: var(--fs-xs); color: var(--muted); }
+  .sayi.failed, .sayi.unsure { background: color-mix(in srgb, var(--bad) 9%, var(--card)); } .sayi.failed .st span { color: var(--bad); }
+  .sayi .st button { font: inherit; font-weight: 600; padding: 2px 0; border: 0; background: none; color: var(--ink); text-decoration: underline; cursor: pointer; }
