@@ -48,7 +48,7 @@
     <button class="hbtn icon" type="button" id="paneclose" title="Close" aria-label="Close"><i class="fi" aria-hidden="true">&#xf00d;</i></button></span></div>
   <div id="panehost" class="muted" hidden>Not logged in here? The browser keeps logins per host name. <a id="panehostlink"></a></div>
   <div id="panefail" role="alert" hidden></div>
-  <div id="panebody"><div id="panenote" hidden><b id="panenotehead"></b><span class="muted" id="panenotewhy"></span><a class="hbtn" id="panenoteopen" target="_blank" rel="noopener">Open in a new tab</a></div></div>
+  <div id="panebody"><div id="paneshield" hidden></div><div id="paneheld" role="alert" hidden><b>This page took the keyboard while you were writing</b><span class="muted">It is hidden now, and keeps running with everything in it. What you wrote stayed in your text field.</span><button class="hbtn" type="button" id="paneheldgo">Show it again</button></div><div id="panenote" hidden><b id="panenotehead"></b><span class="muted" id="panenotewhy"></span><a class="hbtn" id="panenoteopen" target="_blank" rel="noopener">Open in a new tab</a></div></div>
 </section>
 <section id="agents" role="region" aria-label="Agents" tabindex="-1" hidden>
   <div class="ph"><b>Agents</b><span class="muted" id="agsub">your projects, who works on them, and what each is told</span><span class="acts"><button class="hbtn icon" type="button" id="agclose" title="Back to the timeline" aria-label="Back to the timeline"><i class="fi" aria-hidden="true">&#xf00d;</i></button></span></div>
@@ -124,6 +124,7 @@
 <script src="/static/js/agents.js"></script>
 <script src="/static/js/projects.js"></script>
 <script src="/static/js/pane.js"></script>
+<script src="/static/js/guard.js"></script>
 <script src="/static/js/say.js"></script>
 <script src="/static/js/main.js"></script>
 </body>

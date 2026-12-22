@@ -193,7 +193,29 @@
     return teamKitDraw()(ask.draw, threeD);  // from orgchart.py: panedraw.js
   }
   let last = null, busy = null, port = null;  // an ask is repeated until it is answered: do it once, answer every port
+  // The person is writing in the org chart page, which holds a clear layer over this page (guard.js): it passes on the wheel, and
+  // the press that ends it. As if made here, but for what a browser grants to a real press only.
+  const chain = function* (el) { for (; el; el = el.parentElement ?? el.getRootNode().host) yield el; };
+  function passed({ teamKit: what, x, y, dx, dy }) {
+    let at = document.elementFromPoint(x, y); while (at?.shadowRoot?.elementFromPoint(x, y) && at.shadowRoot.elementFromPoint(x, y) !== at) at = at.shadowRoot.elementFromPoint(x, y);
+    if (!at) return;
+    const how = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y };
+    if (what === "wheel") {
+      if (!at.dispatchEvent(new WheelEvent("wheel", { ...how, deltaX: dx, deltaY: dy }))) return;
+      for (const el of chain(at)) {
+        const root = el === document.scrollingElement, s = getComputedStyle(el), can = o => root ? o !== "hidden" : /auto|scroll/.test(o), was = [el.scrollLeft, el.scrollTop];
+        el.scrollBy({ left: can(s.overflowX) ? dx : 0, top: can(s.overflowY) ? dy : 0, behavior: "instant" });
+        if (el.scrollLeft !== was[0] || el.scrollTop !== was[1]) return;
+      }
+      return;
+    }
+    const down = at.dispatchEvent(new PointerEvent("pointerdown", { ...how, button: 0, buttons: 1, isPrimary: true, pointerType: "mouse" })) && at.dispatchEvent(new MouseEvent("mousedown", { ...how, buttons: 1, detail: 1 }));
+    if (down) for (const el of chain(at)) if (el.matches("a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]")) { el.focus({ preventScroll: true }); break; }
+    at.dispatchEvent(new PointerEvent("pointerup", { ...how, isPrimary: true, pointerType: "mouse" })); at.dispatchEvent(new MouseEvent("mouseup", { ...how, detail: 1 }));
+    at.dispatchEvent(new MouseEvent("click", { ...how, detail: 1 }));
+  }
   addEventListener("message", e => {
+    if (e.source === parent && ["wheel", "press"].includes(e.data?.teamKit)) { e.stopImmediatePropagation(); return passed(e.data); }
     if (e.source !== parent || e.data?.teamKit !== "look" || !e.ports[0]) return;
     e.stopImmediatePropagation();  // not a message of the page's own
     if (e.data.n !== last) { last = e.data.n; busy = (e.data.draw ? draw : answer)(e.data).catch(() => ""); }

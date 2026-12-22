@@ -42,7 +42,13 @@ Both endpoints: `Host` is this server (as every endpoint), `Content-Type: applic
 
 In remote mode (`/team-chart remote`) the owner's own tailnet devices can write too, as they can use the page's other write endpoints.
 
-The side window's page can't send, and can't take the keyboard either: once clicked in, a script there may call `focus()` at any time and would get what is typed next. So its frame is `inert` while the box has the focus. After 0.7 s without a key, the mouse or wheel over the window hands it over; a letter, or the mouse leaving it, returns to the box. Left open: in that moment, with the mouse over it, the shown page can take the focus without a click, and a press inside the frame can't be told from that.
+The side window's page can't send, and can't take the keyboard either (`static/js/guard.js`, for every text field of the page, Agents, projects and Settings too). For about 5 s after a click in it, a script there may call `focus()` at any time and would get what is typed next; `inert` doesn't stop that. So:
+
+- A press or the first key in a text field uses that right up in all frames (`navigator.share()` with nothing to share: always refused, no window).
+- While a text field has the focus, a clear layer lies over the shown page. Only a press there hands the keyboard over, not the mouse passing by. For Claude's own HTML the press and the wheel are passed on through `panereader.js`, as events a script made: a link opens and a button works, but what a browser allows only after a real press (a pop-up, full screen), a drag and a chosen caret position need a second press. A web page (`url`) gets neither: one press hands it over, then it scrolls and clicks.
+- If the shown page gets the focus all the same, it is hidden, keeps running and keeps what is in it; the page says so, with "Show it again". If it takes the focus even then, it is removed, and Reload starts it anew (what was in it is gone). This is the only protection where the browser has no `navigator.share` (Firefox, Chrome on Linux); a letter typed in the very moment of the change, some milliseconds, can be lost there or reach the shown page.
+
+Another tab or window, a browser dialog and Tab don't hide it. A screen reader that moves into the shown page without a key can't be told from a script: the page is hidden, and the button is announced.
 
 ## POST /api/say (the page)
 

@@ -380,7 +380,8 @@
   #panebody { position: relative; flex: 1; min-height: 0; overflow: hidden; overscroll-behavior: contain; }
   #panebody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; color-scheme: normal; }
   #panebody iframe.wait { visibility: hidden; }
-  #panenote { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; }
+  #panebody.held iframe { display: none; } #paneshield { position: absolute; inset: 0; z-index: 1; touch-action: none; } #paneshield[hidden], #paneheld[hidden] { display: none; }
+  #panenote, #paneheld { z-index: 2; position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; }
   #panenote .hbtn { margin-top: 8px; text-decoration: none; }
   #panediv { position: fixed; top: var(--hh, 57px); bottom: 0; right: calc(var(--panew, 0px) - 5px); width: 10px; z-index: 13; cursor: col-resize; touch-action: none; }
   #panediv::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; }

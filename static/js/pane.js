@@ -53,7 +53,7 @@ function paneUrl(p) {
 function paneFrame(p) {
   const want = p ? JSON.stringify([p.key, p.v, p.kind, p.url, !!p.blocked]) : "";
   if (want === pane.shown) return;
-  pane.shown = want; clearTimeout(pane.late);
+  pane.shown = want; clearTimeout(pane.late); pane.halted = false; guardHeld(false);  // another page, or this one anew
   const body = $("#panebody"), old = pane.frame, at = p && paneUrl(p);
   const why = p && (at.why || (p.blocked ? p.why || "Its own settings forbid it." : ""));
   for (const f of body.querySelectorAll("iframe")) if (f !== old || !p || why) f.remove();
@@ -114,7 +114,7 @@ async function paneTurn(seq) {  // may this tab draw screenshot `seq`? The one l
 async function paneLook(ask) {
   if (pane.asked === ask.n) return;
   pane.asked = ask.n;
-  const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : pane.cur.kind === "html" && !pane.frame ? "stopped" : "open";
+  const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : pane.halted || paneHeld() ? "stopped" : "open";
   const view = state === "open" && pane.cur.kind === "html" ? await paneRead(ask) : null;
   const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", ago: document.hasFocus() ? 0 : Math.round((Date.now() - paneUsed) / 1000), view }) });
   await r.text();  // unread, the browser keeps the request open
@@ -145,10 +145,13 @@ function paneMessage(e) {
     setTimeout(() => { if (pane.cur?.key === was && say.textContent.startsWith("This page sends")) say.hidden = true; addEventListener("message", paneMessage); }, 30000);
     return;
   }
+  paneStop("It kept sending the org chart page too many or too big messages, which slows everything here down. Reload starts it again.");
+}
+function paneStop(why) {
   for (const o of $("#panebody").querySelectorAll("iframe")) o.remove();
-  clearTimeout(pane.late); pane.frame = null;  // pane.shown stays: it comes back with the reload button, a save or show_page
+  clearTimeout(pane.late); pane.frame = null; pane.halted = true;  // pane.shown stays: it comes back with the reload button, a save or show_page
   $("#panenotehead").textContent = "This page was stopped";
-  $("#panenotewhy").textContent = "It kept sending the org chart page too many or too big messages, which slows everything here down. Reload starts it again.";
+  $("#panenotewhy").textContent = why;
   $("#panenoteopen").hidden = true; $("#panenote").hidden = false;
 }
 addEventListener("message", paneMessage);

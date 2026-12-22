@@ -154,7 +154,7 @@ try:
     at[1] = page("const b=sayBox.getBoundingClientRect();return [b.x+30,b.y+12]")  # the line under the box went with the focus
     ask(tab="a", click=at[1]); ask(tab="a", keys="secret words", pace=120); r = page("return [sayBox.value,document.activeElement===sayBox]"); need(r == ["secret words", True], f"a shown page can't take what is typed here: {r}")
     ask(tab="a", move=at[0]); ask(tab="a", keys=" on", pace=120); r = page("return sayBox.value"); need(r == "secret words on", f"nor with the mouse over it: {r}")
-    time.sleep(1); ask(tab="a", click=at[0]); time.sleep(0.3); ask(tab="a", click=at[0]); time.sleep(0.3); r = page("return document.activeElement===pane.frame"); need(r is True, f"after a pause it can be used again: {r}")
+    ask(tab="a", click=at[0]); time.sleep(0.3); r = page("return document.activeElement===pane.frame&&!paneHeld()"); need(r is True, f"one press on it and it can be used again: {r}")
     srv.kill(); srv.wait(); r = page("return await until(()=>$('#saynote').innerText.includes('No connection')&&$('#saynote').innerText)"); need(r, "a dead server is said without sending")
 finally:
     tmux("kill-server")

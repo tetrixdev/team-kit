@@ -136,22 +136,3 @@ function sayBack(text) {  // before what is in the box by now
   sayBox.value = sayBox.value.trim() ? `${text}\n${sayBox.value}` : text;
   sayStore("draft", sayBox.value); sayGrow(); sayBox.focus({ preventScroll: true });
 }
-
-// The side window's page may run scripts, and once it was clicked in, a script there can take the keyboard's focus at any
-// time: what the person types here would go to it. While they write, its frame is inert: it can't take the focus.
-// Moving the mouse over it (or the wheel) after a pause in typing, or a press, hands it over; a key or the mouse coming
-// back before anything there was clicked returns to the box. (A press inside the frame can't be seen from here.)
-const sayGuard = { hold: false, key: 0, lent: false };
-function sayHold(on) { sayGuard.hold = on; for (const f of $("#panebody").querySelectorAll("iframe")) f.inert = on; }
-new MutationObserver(() => { if (sayGuard.hold) sayHold(true); }).observe($("#panebody"), { childList: true, subtree: true });
-sayBox.addEventListener("focus", () => { sayGuard.lent = false; sayGuard.key = performance.now(); sayHold(true); });
-sayBox.addEventListener("blur", () => { if (document.activeElement !== sayBox) sayHold(false); });  // still its own when only the browser went to the back
-sayBox.addEventListener("keydown", () => { sayGuard.key = performance.now(); });
-for (const n of ["pointermove", "wheel", "pointerdown"]) $("#panebody").addEventListener(n, () => {  // these come here only while the frame is inert
-  if (!sayGuard.hold || (n !== "pointerdown" && performance.now() - sayGuard.key < 700)) return;
-  sayBox.blur(); sayGuard.lent = true;
-}, { passive: true });
-const sayReturn = () => { if (sayGuard.lent && document.activeElement === document.body && !$("#say").hidden) sayBox.focus({ preventScroll: true }); sayGuard.lent = false; };
-document.addEventListener("pointermove", e => { if (sayGuard.lent && !e.target.closest?.("#panebody")) sayReturn(); }, { passive: true });
-document.addEventListener("pointerdown", e => { if (!e.target.closest?.("#panebody")) sayGuard.lent = false; }, true);
-document.addEventListener("keydown", e => { if (sayGuard.lent && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) sayReturn(); }, true);

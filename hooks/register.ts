@@ -623,7 +623,7 @@ type PageAnswer = {
 
 // What the person has in view. Names and text are the shown page's: quoted, and named as such.
 function lookText(l: PageLook, asked: string): string[] {
-  const why = { minimised: 'the window is minimised', covered: 'the Agents view stands in its place', stopped: 'the page was stopped because it flooded the org chart page with messages (more than 1000, or 20 MB, a second, and going on)', none: "the person's tab does not show the window", silent: "the person's tab did not answer (asleep in the background, or just closed)", open: 'the shown page did not answer (it went to another address, is still loading, or is built in a way that can not be read)' }
+  const why = { minimised: 'the window is minimised', covered: 'the Agents view stands in its place', stopped: 'the page was stopped because it flooded the org chart page with messages (more than 1000, or 20 MB, a second, and going on), or hidden or stopped because it took the keyboard while the person was writing in a text field of the org chart page (they can show it again there)', none: "the person's tab does not show the window", silent: "the person's tab did not answer (asleep in the background, or just closed)", open: 'the shown page did not answer (it went to another address, is still loading, or is built in a way that can not be read)' }
   const not = asked ? `Did not go to "${asked}", and w` : 'W'
   if (l.state !== 'open' || !l.view) return [`${not}hat is in view is not known: ${why[l.state]}.`]
   const v = l.view, one = (s: Section) => `${JSON.stringify(s.title)}${s.id ? ` (id ${JSON.stringify(s.id)})` : ''}`
