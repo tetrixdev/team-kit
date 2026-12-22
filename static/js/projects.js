@@ -6,12 +6,23 @@
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 async function pjLoad(id) {
   try {
-    const r = await askOwn(`/api/projects?id=${encodeURIComponent(id)}`), d = r.ok ? await r.json() : null;
-    return d?.ok ? d : { projects: [], error: d?.error || `The projects can't be read: the org chart server answered ${r.status}.` };
-  } catch { return { projects: [], error: "The projects can't be read: the org chart server does not answer." }; }
+    const r = await askOwn(`/api/projects?id=${encodeURIComponent(id)}&texts=0`), d = r.ok ? await r.json() : null;
+    if (d?.ok) await pjFill(d, ag.sel);
+    return d?.ok ? d : { ...ag.data?.pj, projects: pjAll(), error: d?.error || `The projects can't be read: the org chart server answered ${r.status}.` };
+  } catch { return { ...ag.data?.pj, projects: pjAll(), error: "The projects can't be read: the org chart server does not answer." }; }
+}
+// The list comes without the members' texts (20 projects have 3 MB of them); this gets those of the one that is open.
+async function pjFill(d, id) {
+  const [, pid, type] = String(id || "").match(/^m\/([^/]+)\/(.+)$/) || [], p = pid && d.projects.find(x => x.id === pid), m = p && pjEvery(p).find(x => x.type === type);
+  if (!m || m.original !== undefined || m.asked) return false;
+  Object.defineProperty(m, "asked", { value: true });  // not part of what is compared or shown
+  try { const r = await askOwn(`/api/projects?id=${encodeURIComponent(sid)}&project=${encodeURIComponent(pid)}&member=${encodeURIComponent(m.name)}`), t = await r.json(); if (t.ok) Object.assign(m, t.member); else m.bad = t.error || "the server gave no answer"; }
+  catch { m.bad = "the org chart server does not answer"; }
+  return true;
 }
 const pjAll = () => ag.data?.pj?.projects || [];
 const pjOf = id => pjAll().find(p => p.id === id) || null;
+const pjName = pid => pjOf(pid)?.name || agGoneAll().find(u => u.project === pid && u.projectName)?.projectName || pid;
 const pjEvery = p => [p.lead, ...p.members || []].filter(Boolean);
 // The template's members in the order the server gives them in a project: the plugin's roles, then the person's own.
 const PJ_ORDER = ["builder", "breaker", "critic", "challenger", "teacher", "reference", "speed", "flow-watcher"];
@@ -52,13 +63,13 @@ function pjRow(p) {
   const id = "p/" + p.id, places = p.places || [];
   return `<section class="pjrow" aria-label="${esc(p.name)}"><div class="pjtop"><button type="button" class="pjhead" ${pjCur(id)}><span class="nm"><strong>${esc(p.name)}</strong>${pjUn(id)}</span>
       ${p.broken ? `<span class="goal bad">${esc(p.broken)}</span>` : `<span class="fold">Places: ${places.length ? places.map(x => `<span>${fi("f07b")}${esc(pjPlace(x))}</span>`).join("") : "No folders"}</span>
-      ${p.goal ? `<span class="goal"><span class="muted">Goal:</span> ${esc(p.goal)}</span>` : ""}${p.effect === "later" ? `<span class="fold">${fi("f017")}<span>Not used yet: it has no folder${places.length ? " on this computer" : ""}.</span></span>` : ""}`}</button>${p.lead ? pjLead(pjMember(p, p.lead), `For ${p.name}`) : ""}</div>
-    ${p.members?.length ? `<div class="pjchips">${p.members.map(m => pjChip(pjMember(p, m))).join("")}</div>` : ""}</section>`;
+      ${p.goal ? `<span class="goal"><span class="muted">Goal:</span> ${esc(p.goal)}</span>` : ""}${p.effect === "later" ? `<span class="fold">${fi("f017")}<span>Not used yet: it has no folder${places.length ? " on this computer" : ""}.</span></span>` : ""}`}</button>${p.lead && !p.broken ? pjLead(pjMember(p, p.lead), `For ${p.name}`) : ""}</div>
+    ${p.members?.length && !p.broken ? `<div class="pjchips">${p.members.map(m => pjChip(pjMember(p, m))).join("")}</div>` : ""}</section>`;
 }
 const pjNew = () => `<button type="button" class="btn primary" ${pjCur("p/new")}>${fi("2b")} New project${ag.drafts["p/new"] && agDirty(ag.drafts["p/new"]) ? " (not saved yet)" : ""}</button>`;
 function pjList() {
-  const all = ag.data.agents, lead = all.find(a => a.source === "lead"), folder = all.filter(a => a.source === "project"), P = pjAll(), err = ag.data.pj.error;
-  return `<button type="button" class="pjnode partner" ${pjCur("partner")}><span class="tile" style="color:var(--lead-ink);background:color-mix(in srgb, var(--lead-ink) 18%, transparent)">${fi("f2b5")}</span><span class="agtx"><b>Partner</b><span class="agds">The one you will always talk to, for every project. Coming: it does not run yet.</span></span></button>
+  const all = ag.data.agents, lead = all.find(a => a.source === "lead"), lost = agLost(), folder = all.filter(a => a.source === "project"), P = pjAll(), err = ag.data.pj.error;
+  return `${lost.length ? `<div class="warnbox pjlost"><b>Text of yours that is not saved, for what is deleted now:</b> ${lost.map(d => `<button type="button" class="link" ${pjCur(d.id)}>${esc(agCap(agLostName(d)))}</button>`).join(", ")}</div>` : ""}<button type="button" class="pjnode partner" ${pjCur("partner")}><span class="tile" style="color:var(--lead-ink);background:color-mix(in srgb, var(--lead-ink) 18%, transparent)">${fi("f2b5")}</span><span class="agtx"><b>Partner</b><span class="agds">The one you will always talk to, for every project. Coming: it does not run yet.</span></span></button>
     ${err ? `<div class="errbox" role="alert">${esc(err)}</div>` : P.length ? P.map(pjRow).join("") : `<section class="pjrow pjnone"><p>A project is one thing you work on: its goal, its own instructions and team, and the folders it is in, if any.</p>${pjNew()}</section>`}
     <section class="pjrow tpl" aria-label="Template"><div class="pjtop"><div><h2>Template for a new team</h2><div class="muted">Not a running team. A new project starts with this. Change it here, and every project that follows it changes too.</div>
       <div class="row"><button type="button" class="btn" ${pjCur("template")}>Open template</button>${P.length && !err ? pjNew() : ""}</div></div>${lead ? pjLead(lead, "One for each project") : ""}</div>
@@ -83,14 +94,14 @@ function pjFrom(a) {
     template: `The template. ${p.name} did not change this member, so a change to the template also counts here.` }[a.state];
   return `<div class="pjfrom">${pjTag(a.state)}<div>${esc(t)}</div></div>`;
 }
-const PJ_LIVE = false;  // whether a session that starts in a project's folder gets the project (hooks/register.ts)
-const PJ_SOON = "Not used yet: giving a session that starts in this project's folder its goal, instructions and team is the next step. Everything here is kept.";
 const PJ_LATER = "Not used yet: it has no folder on this computer. Everything here is kept, and is used once a project's Lead can be started on its own.";
 function pjWhen(a) {
   const p = pjOf(a.pid); if (!p) return "";
   if (p.effect === "later") return PJ_LATER.replace(/\bit has/, `${p.name} has`);
-  if (!PJ_LIVE) return PJ_SOON;
-  const who = a.source === "lead" ? "A change applies to the next session that starts there; one that is open keeps what it started with." : a.state === "added" || a.fresh ? "A change applies to the next one that is started there." : `A change applies to the next ${agName(a)} that starts there; one that is running keeps what it started with.`;
+  const who = a.source === "lead" ? "A change applies to the next session that starts there; one that is open keeps what it started with."
+    : a.state === "added" || a.fresh ? "The next session that starts there can use it, as it is then; one that is open keeps the members it started with."
+    : a.state === "left_out" ? "A session of this project can't start it. One that is running already goes on."
+    : `A change applies to the next ${agName(a)} that starts there, also in a session that is open; one that is running keeps what it started with.`;
   return `Used in sessions that start in this project's folder on this computer. ${who}`;
 }
 const pjGone = u => { const w = u.name === "lead" ? "Lead" : pjTitle(short(u.name || "")), p = u.projectName || pjOf(u.project)?.name || "the project";
@@ -106,25 +117,25 @@ const pjSay = () => `${ag.say ? `<div class="okbox" role="status">${esc(ag.say)}
 function pjPanel(d) {  // null: not one of this file's panels
   if (d?.proj) return pjForm(d);
   if (ag.sel === "partner") return `${pjHead("f2b5", "Partner", "For all your projects", "var(--lead-ink)")}<p class="agwhat">The one you will always talk to. It will know all your projects, pass work to the right Lead and tell you what came out.</p>
-    <div class="pjfrom"><b>Coming, it does not run yet.</b><div>The Partner and a Lead per project are not separate conversations yet. Today your main conversation does this work itself, with the Lead's instructions. ${PJ_LIVE ? "When it starts in a project's folder, it also gets that project's goal, instructions and team." : ""}</div></div>
+    <div class="pjfrom"><b>Coming, it does not run yet.</b><div>The Partner and a Lead per project are not separate conversations yet. Today your main conversation does this work itself, with the Lead's instructions. When it starts in a project's folder, it also gets that project's goal, instructions and team.</div></div>
     <div class="row"><button type="button" class="btn" data-ag="lead/lead">Read the Lead's instructions</button></div>`;
   if (ag.sel === "template") { const n = pjAll().length, m = pjTeam().length;
     return `${pjHead("f24d", "Template", "Not a running team", "var(--muted)")}<p class="agwhat">What every project starts with: a Lead and ${m} member${m === 1 ? "" : "s"}, each with its instructions.</p>
     <div class="pjfrom">${n ? `A change here reaches ${n === 1 ? "your one project" : `all ${n} projects`} (${esc(pjAll().map(p => p.name).join(", "))}), except where a project has its own version or leaves the member out.` : "You have no projects yet. Sessions outside a project use the template too."}</div>
     <h3 class="agh">Members</h3><div class="pjchips flat">${[...ag.data.agents.filter(a => a.source === "lead"), ...pjTeam()].map(pjChip).join("")}</div><div class="row"><button type="button" class="btn" data-ag="new">Add a member to the template</button></div>`; }
   const pid = String(ag.sel).match(/^p\/(.+)$/)?.[1]; if (!pid) return null;
-  const p = pjOf(pid); if (!p) return `<p class="muted" id="agname" tabindex="-1">This project is no longer there.</p>`;
+  const p = pjOf(pid); if (!p) return `<p class="muted" id="agname" tabindex="-1">This project is no longer there.</p>${agUnsaved(ag.sel)}`;
   if (ag.ask) return `${pjHead("f07b", p.name, "Project")}<div class="agask"><h3 class="agh">Delete ${esc(p.name)}?</h3><p>Its goal, instructions, changes and added members go. Your folders and everything in them stay as they are. You can undo this for a week.</p>${pjDraftsIn(pid).length ? `<div class="warnbox">You have text in this project that is not saved yet. Undo brings it back too, but only in this tab and while it is open.</div>` : ""}
     <div class="row"><button class="btn danger" type="button" data-do="remove">Delete the project</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
   if (p.broken) return `${pjHead("f07b", p.name, "Project")}${pjSay()}<div class="errbox">${esc(p.broken)}</div><div class="row">${agBtn("ask", "Delete", "danger")}</div>`;
   const own = pjEvery(p).filter(m => m.state !== "template"), orphans = p.orphans || [];
-  return `${pjHead("f07b", p.name, ag.data.pj.current === pid ? "Project; this session is in its folder" : "Project")}<div class="agwhen">${fi("f017")}<span>${p.effect === "later" ? PJ_LATER : !PJ_LIVE ? PJ_SOON : "Used in sessions that start in its folder on this computer, or in a folder under it. A session that is open keeps what it started with."}</span></div>${pjSay()}${agUnsaved("p/" + pid)}
+  return `${pjHead("f07b", p.name, ag.data.pj.current === pid ? "Project; this session is in its folder" : "Project")}<div class="agwhen">${fi("f017")}<span>${p.effect === "later" ? PJ_LATER : "Used in new sessions that start in its folder on this computer, or in a folder under it. In a session that is already open there, the next helper that starts gets a changed goal or changed instructions; the Lead keeps what it started with."}</span></div>${pjSay()}${agUnsaved("p/" + pid)}
     <div class="row agacts">${agBtn("editp", "Edit project")}<button class="btn" type="button" data-ag="add/${esc(pid)}">Add a member</button>${agBtn("ask", "Delete", "danger")}</div>
     <h3 class="agh">Goal</h3><p>${esc(p.goal) || '<span class="muted">None written yet.</span>'}</p><h3 class="agh">Places</h3><p>${p.places.map(x => esc(pjPlace(x))).join("<br>") || "No folders"}</p>
     ${(p.notes || []).map(n => `<div class="warnbox">${esc(n)}</div>`).join("")}
-    <h3 class="agh">Instructions for everyone on this project</h3><div class="agtext"><div class="md">${md(p.instructions) || '<span class="muted">None written yet.</span>'}</div></div>
+    <h3 class="agh">Instructions for everyone on this project</h3><div class="agtext"><div class="md">${p.instructions?.trim() ? md(p.instructions) : '<span class="muted">None written yet.</span>'}</div></div>
     <h3 class="agh">Team</h3><p>${own.length ? own.map(m => `<button type="button" class="link" data-ag="m/${esc(pid)}/${esc(m.type)}">${esc(m.source === "lead" ? "Lead" : pjTitle(short(m.name)))}</button> ${pjTag(m.state)}`).join("<br>") + "<br>Everyone else follows the template." : "Exactly the template."}</p>
-    ${orphans.map((o, i) => `<div class="warnbox"><b>${esc(pjTitle(short(o.name)))}</b>: ${o.kind === "added" ? "added here, but the template now has a member of this name, which is the one in use." : "you wrote a text for it here, but the template has no such member any more."}<div class="preview">${esc(o.kind === "added" ? o.entry.original : agText(o.change))}</div><div class="row"><button type="button" class="btn" data-do="orphan" data-i="${i}">Remove this text</button></div></div>`).join("")}`;
+    ${orphans.map((o, i) => `<div class="warnbox"><b>${esc(pjTitle(short(o.name)))}</b>: ${o.kind === "added" ? "added here" : "you wrote a text for it here"}, but ${esc(o.why)}.<div class="preview">${esc(o.kind === "added" ? o.entry.original : agText(o.change))}</div><div class="row"><button type="button" class="btn" data-do="orphan" data-i="${i}">Remove this text</button></div></div>`).join("")}`;
 }
 const pjDraftsIn = pid => Object.values(ag.drafts).filter(d => (d.id === "p/" + pid || d.pid === pid || String(d.id).startsWith(`m/${pid}/`)) && agDirty(d));
 function pjDraft(p) {
@@ -148,8 +159,7 @@ function pjTyped(d, f, v) {  // a place's field; the others are the panel's own
 }
 const pjPlaces = d => d.places.map(x => ({ machine: x.machine, path: x.path.trim() })).filter(x => x.path);
 function pjNow(d) {
-  const p = pjOf(d.id.slice(2)), pid = d.id.slice(2);
-  if (!p) return ag.data.pj.error ? null : { gone: true, hash: "gone", back: agGoneAll().find(u => u.kind === "project" && u.project === pid) };
+  const p = pjOf(d.id.slice(2));
   return p.hash === d.hash ? null : { hash: p.hash, text: p.instructions || "", all: `Name: ${p.name}\nGoal: ${p.goal}\nPlaces: ${(p.places || []).map(pjPlace).join(", ") || "none"}\n\n${p.instructions}` };
 }
 

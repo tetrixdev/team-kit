@@ -151,7 +151,7 @@ function agRead(a) {
       const dead = s === "personal" && n.includes("project") && rep("project");
       return `<section class="agmine"><h3>${AG_WHERE[s]}: ${rep(s) ? "your own version" : `added to the ${a.pid ? "template" : "original"}`}</h3><div class="path">${esc(a.tweaks[s].link || agPath(a, s))}</div>
         ${dead ? `<div class="warnbox">Not used here: this folder has its own version.</div>` : ""}<div class="md">${md(agText(a.tweaks[s]))}</div></section>`; }).join("");
-  } else body = `<div class="md">${md(text || "") || '<span class="muted">It has no instructions yet.</span>'}</div>`;
+  } else body = `<div class="md">${(text || "").trim() ? md(text) : '<span class="muted">It has no instructions yet.</span>'}</div>`;
   const about = !team || a.pid || ag.tab !== "now" ? "" : !n.length ? "This is the original; you have not changed it."
     : n.some(rep) ? a.source === "lead" ? "Your own version, used instead of the original." : "This is what the helper gets: the original, and after it your own version, with the word that yours counts where they differ."
     : agMine(a).length ? "The original, with your own instructions after it." : "The original, with your choices from Settings after it.";
@@ -163,9 +163,10 @@ function agDraw() {
   if (!ag.sel || !ag.data) { agDet.innerHTML = ""; return; }
   const a = agBy(ag.sel), d = ag.drafts[ag.edit], shut = `<button class="hbtn icon agx" type="button" data-do="shut" title="Close" aria-label="Close">${fi("f00d")}<span>&larr; All projects</span></button>`, own = pjPanel(d);
   if (own) { agDet.innerHTML = shut + own; if (d) { agConf(); agCount(); } return; }
-  if (!a && !d) { agDet.innerHTML = `${shut}<p class="muted" id="agname" tabindex="-1">This is no longer there.</p>`; return; }
-  agDet.innerHTML = `${shut}${a ? agTop(a) : `<div class="agtop"><h2 id="agname" tabindex="-1">${d.fresh ? `New member${d.pid ? ` for ${esc(pjOf(d.pid)?.name || "")}` : " of the template"}` : esc(d.name || "Agent")}</h2></div>`}<div class="agwhen">${fi("f017")}<span>${esc(agWhen(a || d))}</span></div>
-    ${ag.say ? `<div class="okbox" role="status">${esc(ag.say)}</div>` : ""}${d ? d.own ? agOwnForm(a, d) : agForm(a, d) : ag.ask ? agAsk(a) : agActs(a) + agRead(a)}`;
+  if (!a && !d) { agDet.innerHTML = `${shut}<p class="muted" id="agname" tabindex="-1">This is no longer there.</p>${agUnsaved(ag.sel)}`; return; }
+  agDet.innerHTML = `${shut}${a ? agTop(a) : `<div class="agtop"><h2 id="agname" tabindex="-1">${d.fresh ? `New member${d.pid ? ` for ${esc(pjName(d.pid))}` : " of the template"}` : esc(agCap(agLostName(d)))}</h2></div>`}<div class="agwhen">${fi("f017")}<span>${esc(agWhen(a || d))}</span></div>
+    ${ag.say ? `<div class="okbox" role="status">${esc(ag.say)}</div>` : ""}${d ? d.own ? agOwnForm(a, d) : a ? agForm(a, d) : agLostForm(d) : a.original === undefined ? `<div class="${a.bad ? "errbox" : "muted"}">${a.bad ? `Its instructions can't be read: ${esc(a.bad)}.` : "loading…"}</div>` : ag.ask ? agAsk(a) : agActs(a) + agRead(a)}`;
+  if (a?.pid && a.original === undefined && !a.bad) pjFill(ag.data.pj, ag.sel).then(got => { if (!got || agBy(ag.sel)?.type !== a.type || !agDet.childNodes.length) return; const f = document.activeElement?.id; agRedraw(); if (f === "agname") agFocus("#agname"); });
   if (d) { agConf(); agCount(); }
 }
 const agBtn = (act, t, cls = "") => `<button class="btn ${cls}" type="button" data-do="${act}">${t}</button>`;
@@ -174,7 +175,7 @@ function agActs(a) {
   const has = k => agScopes(a).some(s => agKind(a.tweaks?.[s]) === k), room = agScopes(a).some(s => agKind(a.tweaks?.[s]) !== "replace"), here = a.pid ? "here" : "of my own";
   const no = `<span class="muted">Can't be changed here: ${esc(a.why || "the file can't be written")}.</span>`;
   return `${agUnsaved(agId(a))}
-    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked)}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions ${here}`) : "")
+    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked.replace(/\.$/, ""))}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions ${here}`) : "")
       + agBtn("replace", has("replace") ? "Change my own version" : a.source === "lead" ? "Replace with my own version" : "Add my own version that goes first")
       + (agMine(a).length ? agBtn("ask", a.pid ? "Follow the template again" : "Back to the original") : "") + (a.pid && a.source !== "lead" ? agBtn("leave", "Leave out of this project") : "")
       : a.editable ? agBtn("own", "Change") + agBtn("ask", a.pid ? "Remove from this project" : "Delete", "danger") : no}</div>${ag.bad ? `<div class="errbox" role="alert">${esc(ag.bad)}</div>` : ""}`;
@@ -218,7 +219,7 @@ function agForm(a, d) {
   return `<h3 class="agh">${rep ? "Your own version" : "Your own instructions"}</h3><div class="muted agabout">${about}</div>${a.pid ? "" : agScopeRow(d)}${notes.map(n => `<div class="muted agabout">${esc(n)}</div>`).join("")}
     ${why ? `<div class="errbox">Can't save here: ${esc(why)}.</div>` : ""}<div id="agconf"></div>
     <textarea data-f="text" aria-label="${rep ? "Your own version" : "Your own instructions"}" ${rep ? "" : 'placeholder="For example: - Always show me a picture of the result."'}>${esc("\n" + d.text)}</textarea>${agSaveRow()}
-    <div class="path">${esc(agPath(a, d.scope))}</div>${rep ? "" : `<details class="agorig"><summary>The ${a.pid ? "template" : "original"}, to read along</summary><div class="agtext md">${md(a.original)}</div></details>`}`;
+    <div class="path">${esc(agPath(a, d.scope))}</div>${rep ? "" : `<details class="agorig"><summary>The ${a.pid ? "template" : "original"}, to read along</summary><div class="agtext md">${md(a.original || "")}</div></details>`}`;
 }
 const AG_MODELS = [["inherit", "The same as the main conversation"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["fable", "Fable"]];
 function agOwnForm(a, d) {
@@ -229,12 +230,25 @@ function agOwnForm(a, d) {
     <label><b>Model</b><select data-f="model">${models.map(([v, t]) => `<option value="${esc(v)}" ${v === d.model ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
     <div id="agconf"></div><label><b>Instructions</b><textarea data-f="text" placeholder="You write release notes. Read the commits since the last version, and ...">${esc("\n" + d.text)}</textarea></label></div>${agSaveRow()}${a ? `<div class="path">${esc(a.path)}</div>` : ""}`;
 }
+// A change to something that is not there any more: its text stays readable, and can be saved once that is put back.
+const agLostForm = d => `<h3 class="agh">Your text for it</h3><div id="agconf"></div><textarea data-f="text" aria-label="Your text for it">${esc("\n" + d.text)}</textarea>${agSaveRow()}`;
+const agPid = d => d.proj ? d.fresh ? "" : d.id.slice(2) : d.pid || d.id.match(/^m\/([^/]+)\//)?.[1] || "";
+const agLost = () => Object.values(ag.drafts).filter(d => agDirty(d) && agNow(d)?.gone);
+const agLostName = d => d.proj ? d.name || "project" : `${d.fresh ? d.name || "a new member" : d.own ? d.name : short(d.id.split("/").pop())}${agPid(d) ? ` in ${pjName(agPid(d))}` : ""}`;
+// What this draft belongs to is not there: null when it is, else what can put it back (back: from the backups).
+function agMissing(d) {
+  const pid = agPid(d), gone = f => ({ gone: true, hash: "gone", back: agGoneAll().find(f) });
+  if (pid && !pjOf(pid)) return ag.data.pj.error ? { wait: true, hash: "wait" } : gone(u => u.kind === "project" && u.project === pid);
+  if (d.proj || d.fresh || agBy(d.id)) return null;
+  if (d.own) return !d.hash ? null : gone(u => pid ? u.kind === "member" && u.project === pid && u.name === d.name : u.kind === "own" && u.scope === d.scope && u.name === d.name);
+  return gone(u => u.kind === "own" && u.scope === "personal" && u.name === short(d.id.split("/").pop()));  // a project's change to a member that left the template
+}
 // The saved text as it is now, when it is not the one this draft began from.
 function agNow(d) {
-  if (d.fresh) return null;
+  const no = agMissing(d); if (no || d.fresh) return no;
   if (d.proj) return pjNow(d);
   const a = agBy(d.id);
-  if (d.own) return !a ? d.hash ? { gone: true, hash: "gone", back: agGoneAll().find(u => d.pid ? u.kind === "member" && u.project === d.pid && u.name === d.name : u.kind === "own" && u.scope === d.scope && u.name === d.name) } : null : a.hash !== d.hash ? { hash: a.hash, text: a.original } : null;
+  if (d.own) return !a || a.hash === d.hash ? null : a.original === undefined ? { wait: true, hash: "wait", why: "It was changed elsewhere, and the text saved now can't be read." } : { hash: a.hash, text: a.original };
   const T = a?.tweaks[d.scope]; if (!T) { d.base = ""; return null; }  // the file is gone: saving makes it again
   return T.hash !== d.base ? { hash: T.hash, text: agText(T), T } : null;
 }
@@ -242,8 +256,11 @@ function agConf() {
   const box = $("#agconf"), d = ag.drafts[ag.edit]; if (!box || !d) return;
   const c = agNow(d), was = box.dataset.at || ""; if ((c?.hash || "") === was) return;
   box.dataset.at = c?.hash || "";
-  box.innerHTML = c?.gone ? `<div class="warnbox" role="alert"><b>This was deleted elsewhere since you began.</b> Your text is still here. ${c.back
-    ? `Put it back with all its settings, and then save your text in it?<div class="row"><button class="btn" type="button" data-do="revive">Put it back with my text</button></div>`
+  const pid = agPid(d), whole = pid && !pjOf(pid) && !d.proj;  // the project it is in went, not only this
+  box.innerHTML = c?.wait ? `<div class="warnbox" role="alert">${esc(c.why || ag.data.pj.error)} Your text is still here, and can be saved once that can be read again.</div>`
+    : c?.gone ? `<div class="warnbox" role="alert"><b>${whole ? `The project ${esc(pjName(pid))}` : "This"} was deleted elsewhere since you began.</b> Your text is still here. ${c.back
+    ? `Put ${whole ? "the project" : "it"} back ${whole ? "with everything in it" : "with all its settings"}, and then save your text in it?<div class="row"><button class="btn" type="button" data-do="revive">Put ${whole ? "the project" : "it"} back with my text</button></div>`
+    : whole || !d.own && !d.proj ? "There is no backup of it, so this text can't be saved there. Copy what you want to keep."
     : `There is no backup of it. Saving makes a new one with only what you see here: other settings it had, such as its tools or permissions, are lost.<div class="row"><button class="btn" type="button" data-do="anew">Make it anew from this</button></div>`}</div>` : c ? `<div class="warnbox" role="alert"><b>The saved text was changed elsewhere since you began.</b> Nothing is overwritten: yours is below, this is the saved one now:
     <div class="preview">${esc(c.all || c.text) || "(empty)"}</div><div class="row"><button class="btn" type="button" data-do="mine">Save mine instead of it</button><button class="btn" type="button" data-do="both">Put mine under it, then I'll look</button></div></div>` : "";
   agCount();
@@ -282,7 +299,7 @@ function agRedraw() {  // the form anew under the person's hands: the caret stay
   t.focus({ preventScroll: true }); if (t.dataset.f === at[0]) { try { t.setSelectionRange(at[1], at[2]); } catch {} t.scrollTop = at[3]; } agDet.scrollTop = at[4];
 }
 async function agSave() {
-  const d = ag.drafts[ag.edit], a = agBy(d.id), id = sid, sent = JSON.parse(JSON.stringify(d)); if (ag.busy) return;
+  const d = ag.drafts[ag.edit], a = agBy(d.id), id = sid, sent = JSON.parse(JSON.stringify(d)); if (ag.busy || agNow(d)) return;
   ag.busy = true; agCount();
   const r = d.proj || d.pid || a?.pid ? await pjSend(a, d) : d.own ? await saveTweak({ action: d.hash ? "save" : "create", scope: d.scope, name: d.name, description: d.description.trim(), model: d.model, text: d.text.trim() + "\n", ...(d.hash ? { hash: d.hash } : {}) }, "/api/agents")
     : await saveTweak({ action: "write", scope: d.scope, name: agFile(a), base: d.base, text: agFull(d) });
@@ -363,11 +380,11 @@ async function agUndo(backup) {
 }
 // The agent this draft is of was deleted: back with every field it had, then the draft on top of it.
 async function agRevive(d) {
-  const back = agNow(d)?.back, id = sid; if (!back || ag.busy) return;
+  const back = agNow(d)?.back, id = sid, lost = !agBy(d.id); if (!back || ag.busy) return;
   ag.busy = true; agCount();
-  const r = back.project ? await saveTweak({ action: "restore", backup: back.backup }, "/api/projects") : await saveTweak({ action: "restore", scope: d.scope, name: d.name, backup: back.backup }, "/api/agents");
+  const r = back.project ? await saveTweak({ action: "restore", backup: back.backup }, "/api/projects") : await saveTweak({ action: "restore", scope: back.scope, name: back.name, backup: back.backup }, "/api/agents");
   ag.busy = false; if (id !== sid) return;
-  await agLoad(); agConf(); agCount();
+  await agLoad(); if (lost && !d.fresh && agBy(d.id)) agRedraw(); agConf(); agCount();
   if (!r.ok && !r.conflict) $("#agbad").innerHTML = `<div class="errbox">Not put back: ${esc(r.error)}. Your text is still here.</div>`;
   else if (!agNow(d)) await agSave();  // changed before it was deleted: both texts are shown instead
 }
