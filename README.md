@@ -102,7 +102,9 @@ The page only writes `lead.md` or `<role>.md` in those two folders, at most 20 K
 
 ## Agents
 
-Press **Agents** at the top right of the org chart page, or ask Claude to show the agents. In place of the timeline it shows the lead, the eight roles and your own agents (`~/.claude/agents/`, or `.claude/agents/` in the project). Click one to read what it is told: in use now, the original, and your changes. From there you can add your own instructions, write your own version, go back to the original (with an undo; your Settings answers stay), and create, change or delete agents of your own, for all your projects or only this one. The changes to the lead and the roles are the files described in the next section. Text you have not saved is kept while the tab is open, also when the page reloads.
+Press **Agents** at the top right of the org chart page, or ask Claude to show the agents. In place of the timeline it shows your projects, each with its goal, places, Lead and team, and at the bottom the template they all follow: the lead, the eight roles and your own agents (`~/.claude/agents/`; those in the session folder's `.claude/agents/` are in a row of their own). Click one to read what it is told: in use now, the original, and your changes. From there you can add your own instructions, write your own version, go back to the original (with an undo; your Settings answers stay), and create, change or delete agents of your own, in the template or only in this session's folder. The changes to the lead and the roles are the files described in the next section. Text you have not saved is kept while the tab is open, also when the page reloads.
+
+**Projects.** *New project* asks for a name, a goal, places (folders on this computer or on a machine from the resources list; none is fine) and instructions for everyone on it. Its team is the template's. In a project you can change a member (blue), leave one out (red, its place stays), or add one (green); everyone else follows the template, so a later change there counts in the project too, and the page says in how many. *Follow the template again*, *Remove* and *Delete* can be undone for a week. Projects are kept in `~/.claude/team-kit/projects/`, never in a project's own folder. The Partner on top, and a Lead per project as a conversation of its own, are still to come; the page says so.
 
 ## Tweaking the prompts
 
@@ -135,6 +137,25 @@ The org chart page's server lists every agent type with its instructions (`GET /
 - Your own agents are plain Claude Code agent files. Create, change or delete them here: a name has only lowercase letters, digits and hyphens (at most 40), a file at most 64 KB. A change rewrites only the lines that differ, so fields the page doesn't know stay as they are. A file that is a link, read-only or not UTF-8 is shown but not changed.
 - A deleted agent, and a change of yours that you remove, is kept in `~/.claude/team-kit/deleted-agents/`. For a week the page offers an Undo for the last one of each agent, per scope, in any tab; after an Undo the copy moves to `put-back/` in that folder.
 - These files steer agents, so a write needs the page's own token and must come from the page itself: other sites, other local apps and a page in the side window are refused. A save names the version it read; if the file changed meanwhile, nothing is written and you get the present text.
+
+## Projects
+
+A project has a name, a goal, instructions for everyone on it, a team, and places: folders on this computer or on another machine. Who installs the plugin starts with none. Make and change them on the Agents page; this is what is kept and what it does.
+
+**Kept** in `~/.claude/team-kit/projects/<id>/`, never in the project's own folder:
+
+- `project.json`: name, goal, places (`{"machine": "local", "path": "~/shop"}`; another machine by its name), who is left out, the order in the list.
+- `instructions.md`: the project's instructions.
+- `lead.md`, `<role>.md`: changes for this project only, in the format of "Tweaking the prompts": added, or `mode: replace`. An own agent of yours can be changed here the same way.
+- `agents/<name>.md`: members added in this project, as Claude Code agent files.
+
+**The team follows the template**: team-kit's roles, your changes to them for all projects, and your own agents in `~/.claude/agents/`. A later change there reaches every project, except what a project changed itself.
+
+**When it counts.** A session that starts in a project's place on this computer, or in a folder under it, gets the project. Links and `~` are followed; with one place inside another, the longest wins; two projects can't have the same place. Everywhere else a session gets exactly what it gets without projects. A project without a place on this computer is only kept for now: a Lead of its own that could work elsewhere doesn't exist yet, and saving a project starts nothing.
+
+**What it gets.** The order is: the plugin's text, your changes for all projects, the project's changes, its goal and instructions, then what the folder's own `.claude/team-kit/` says. The goal and instructions go to the lead and to each member of the team. The lead also gets the list of who was added and who was left out, with the request not to start those: they are not blocked. Added members can be started as `team-kit:<name>`, with their description, model, tools and instructions; other fields of such a file are not used. The lead's part and the list of added members are read when a session starts; the rest each time a helper starts.
+
+**Safe.** Writes go through the same checks, lock and versions as the agents. What you take away, a whole project too, is kept in `~/.claude/team-kit/deleted-agents/` and can be put back. A `project.json` that is damaged, or made by a newer team-kit, is never written over or guessed at: the project is not used, the page says so, and a session shows a short message.
 
 ## Install
 

@@ -13,6 +13,7 @@
 #    beside it tools/test-gpu.py (the nvidia-smi guard, with a fake one), tools/test-winload.py (the same for the Windows counters) and tools/test-pane.py: the side window (show_page): actions, reload, restart, sandbox
 #    and tools/test-net.py: the speed test, against a local stand-in for the service
 #    and tools/test-agents.py: agent types: what the page shows is what the hook gives; writes only from the page
+#    and tools/test-projects.py: projects: which one a folder belongs to, the page against the hook, writes and undo
 #    and tools/test-agents-page.mjs: undo per agent and scope, and saving an agent that another tab deleted
 #    and tools/test-settings.mjs: Settings keeps every byte of the person's own lead.md
 #  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
@@ -93,6 +94,7 @@ timeout 30 python3 "$DIR/tools/test-winload.py" > "$W/win.out" 2>&1 & WINT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
 timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
 timeout 40 python3 "$HERE/test-agents.py" "$DIR" > "$W/agents.out" 2>&1 & AGT=$!
+timeout 60 python3 "$HERE/test-projects.py" "$DIR" > "$W/projects.out" 2>&1 & PRJ=$!
 timeout 30 node "$HERE/test-agents-page.mjs" "$DIR" > "$W/agp.out" 2>&1 & AGP=$!
 # 3
 if [ -n "${VAL:-}" ]; then
@@ -165,6 +167,7 @@ PY
 fi
 if wait $GPUT; then ok "nvidia-smi guard: $(cat "$W/gpu.out")"; else bad "nvidia-smi guard (tools/test-gpu.py):"; sed 's/^/        /' "$W/gpu.out" | tail -15; fi
 if wait $AGT; then ok "agent types: $(cat "$W/agents.out")"; else bad "agent types (tools/test-agents.py):"; cut -c1-400 "$W/agents.out" | sed 's/^/        /' | tail -15; fi
+if wait $PRJ; then ok "projects: $(cat "$W/projects.out")"; else bad "projects (tools/test-projects.py):"; cut -c1-400 "$W/projects.out" | sed 's/^/        /' | tail -15; fi
 if wait $AGP; then ok "agents page: $(cat "$W/agp.out")"; else bad "agents page (tools/test-agents-page.mjs):"; sed 's/^/        /' "$W/agp.out" | head -15; fi
 if wait $SETT; then ok "settings: $(cat "$W/set.out")"; else bad "settings (tools/test-settings.mjs):"; sed 's/^/        /' "$W/set.out" | head -15; fi
 if wait $WINT; then ok "winload guard: $(cat "$W/win.out")"; else bad "winload guard (tools/test-winload.py):"; sed 's/^/        /' "$W/win.out" | tail -15; fi

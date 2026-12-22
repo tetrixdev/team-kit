@@ -142,7 +142,7 @@ function agTop(a) {
   return `<div class="agtop">${agBadge(a, "lg")}<div><h2 id="agname" tabindex="-1">${esc(agName(a))}</h2><div class="muted">${esc(src)}${a.source === "lead" ? "" : ` · model: ${esc(agModel(a.model))}`}${tools ? ` · tools: ${esc(tools)}` : ""}</div></div></div>
     <p class="agwhat">${esc(agWhat(a))}</p>${pjFrom(a)}`;
 }
-const agTabs = a => a.pid ? { now: "What it gets here", original: "The template", mine: "Changed here" } : { now: "In use now", original: "Original", mine: "My changes" };
+const agTabs = a => a.pid ? { now: a.state === "left_out" ? "What it would get" : "What it gets here", original: "The template", mine: "Changed here" } : { now: "In use now", original: "Original", mine: "My changes" };
 function agRead(a) {
   const n = agChanges(a), team = agTeam(a), rep = s => agKind(a.tweaks[s]) === "replace";
   let text = team && ag.tab === "original" ? a.original : a.effective ?? a.original, body;
@@ -310,7 +310,7 @@ function agAsk(a) {
   if (a.pid) return pjAsk(a);
   if (!agTeam(a)) return `<div class="agask"><h3 class="agh">Delete ${esc(agName(a))}?</h3><p>The lead can then no longer start it${a.source === "project" ? ", and neither can others who work in this folder" : " in any of your projects"}. You can undo this.</p>${agDrafts(agId(a)).length ? `<div class="warnbox">You have text here that is not saved yet. Undo brings it back too, but only in this tab and while it is open.</div>` : ""}<div class="path">${esc(a.path)}</div>
     <div class="row"><button class="btn danger" type="button" data-do="remove" data-hash="${esc(a.hash)}">Delete it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
-  return `<div class="agask"><h3 class="agh">Back to the original</h3><p>This text of yours is removed; the original itself never changed. You can undo it.</p>
+  return `<div class="agask"><h3 class="agh">Back to the original</h3><p>This text of yours is removed; the original itself never changed. You can undo it.${n.includes("personal") && pjReach(a) ? " " + esc(pjReach(a)) : ""}</p>
     ${n.map(s => { const T = a.tweaks[s], { keep, mine } = agParts(a, T);
       return `<label class="agpick"><input type="checkbox" data-gone="${s}" data-hash="${esc(T.hash)}" ${T.why ? "disabled" : "checked"}> <b>${AG_WHERE[s]}: ${T.mode === "replace" ? "your own version" : "your added instructions"}</b></label>${T.why ? `<div class="errbox">Can't be removed here: ${esc(T.why)}.</div>` : ""}<div class="preview">${esc(mine)}</div>${keep ? `<div class="okbox">Your choices from Settings stay:<div class="preview">${esc(keep.trim())}</div></div>` : ""}`; }).join("")}
     <div class="row"><button class="btn danger" type="button" data-do="remove">Remove it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;

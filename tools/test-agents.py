@@ -19,28 +19,6 @@ def need(ok, what):
         fails.append(what)
 
 
-HOOK = r"""
-import { createInterface } from 'node:readline'
-import { realpathSync, statSync, readFileSync, existsSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
-const root = process.argv[2], on = {}
-const { register } = await import(pathToFileURL(root + '/hooks/register.ts'))
-register((name, f) => { on[name] = f })
-for await (const line of createInterface({ input: process.stdin })) {
-  const { home, cwd, role, original } = JSON.parse(line)
-  const $ = {
-    plugin: { root }, session: { root: async () => cwd }, env: { get: async k => k === 'HOME' ? home : undefined }, ui: { toast() {}, log() {} },
-    fs: {
-      stat: async (p, o = {}) => { const s = statSync(p); return { kind: s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other', size: s.size, ...(o.resolve ? { realPath: realpathSync(p) } : {}) } },
-      read: async (p, o = {}) => readFileSync(p).subarray(0, o.length ?? Infinity).toString('utf8'), exists: async p => existsSync(p) },
-  }
-  const got = role === 'lead'
-    ? (await on['prompt.compose']($, { traits: [] }, async () => ({ sections: [] }))).sections[0].text
-    : (await on['agent.spawn']($, { subagentType: 'team-kit:' + role, prompt: original }, async e => e)).prompt
-  console.log(JSON.stringify(got))
-}
-"""
-
 tmp = tempfile.TemporaryDirectory()
 T = Path(tmp.name).resolve()
 home, proj, sub, sid = T / "home", T / "proj", T / "proj" / "sub", "11111111-2222-3333-4444-555555555555"
@@ -50,7 +28,6 @@ row = {"type": "user", "cwd": str(sub), "timestamp": "2026-01-01T00:00:00Z", "me
 (T / "projects" / "p" / f"{sid}.jsonl").write_text(json.dumps(row, separators=(",", ":")) + "\n")
 other = "99999999-2222-3333-4444-555555555555"  # a session in the home folder: no project
 (T / "projects" / "p" / f"{other}.jsonl").write_text(json.dumps({**row, "cwd": str(home)}, separators=(",", ":")) + "\n")
-(T / "hook.mjs").write_text(HOOK)
 # never the real nvidia-smi: with a home folder of its own, this server's guard doesn't see the others'
 fake = {"PATH": f"{root / 'tools' / 'fake'}:{os.environ['PATH']}", "TK_GPU_DIR": str(T / "gpu")}
 def serve(port):
@@ -59,7 +36,7 @@ def serve(port):
 
 
 srv, srv2 = serve(20000 + os.getpid() % 9000), serve(30000 + os.getpid() % 2000)
-hook = subprocess.Popen(["node", "--no-warnings", str(T / "hook.mjs"), str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+hook = subprocess.Popen(["node", "--no-warnings", str(root / "tools" / "hook-stand-in.mjs"), str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
 
 def req(method, path, body=None, token=True, **headers):

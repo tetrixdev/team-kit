@@ -8,6 +8,8 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 //    <project>/.claude/team-kit/ (project) are added to the lead's system prompt and
 //    to each team-kit helper's task (lead: at a session's start; role: at each helper's start).
 //    See README "Tweaking the prompts".
+//    A session in a project's folder also gets that project (README "Projects"): its goal and instructions, its
+//    changes to the lead and the roles, and the members added there, as agent types of this plugin.
 // 5. Resources: the resources_scan tool proposes machines (Tailscale, ~/.ssh/config, shell history,
 //    local network, each with a BatchMode ssh test) and resources_edit adds or removes a machine
 //    or service in <start folder>/.claude/team-kit/resources.json. Both run orgchart.py, which
@@ -115,7 +117,8 @@ async function stopChart($: Engine): Promise<boolean> {
 
 // One tweak file: its text without frontmatter, whether it replaces the plugin's text,
 // and notes about it the model and the person should see (cut, mode not understood).
-type Tweak = { label: string; text: string; replace: boolean; notes: string[] }
+type Tweak = { label: string; text: string; replace: boolean; notes: string[]; from?: Where }
+type Where = 'personal' | 'team' | 'folder'
 
 // The most of one tweak file that is read; the rest is cut, with a note.
 const TWEAK_MAX_BYTES = 20 * 1024
@@ -167,44 +170,54 @@ async function projectTweakDir($: Engine, home: string | undefined): Promise<str
   return undefined
 }
 
-// The tweak folders in the order they apply: personal, then project. `label` names each in the text.
-async function tweakDirs($: Engine): Promise<{ dir: string; label: string }[]> {
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
-  const dirs: { dir: string; label: string }[] = []
-  if (home) dirs.push({ dir: `${home}/.claude/team-kit`, label: 'personal, ~/.claude/team-kit' })
+// The tweak folders in the order they apply: personal, the project this session is in (README, "Projects"), then the
+// folder's own. `label` names each in the text.
+async function tweakDirs($: Engine, team?: Project): Promise<{ dir: string; label: string; from: Where }[]> {
+  const home = await homeDir($)
+  const dirs: { dir: string; label: string; from: Where }[] = []
+  if (home) dirs.push({ dir: `${home}/.claude/team-kit`, label: 'personal, ~/.claude/team-kit', from: 'personal' })
+  if (team) dirs.push({ dir: team.dir, label: `project ${team.name}, ${team.short}`, from: 'team' })
   const project = await projectTweakDir($, home)
   // A link to the personal folder is that folder: its text goes in once.
   const real = async (p: string) => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath ?? p
-  if (project && !(home && await real(project) === await real(`${home}/.claude/team-kit`))) dirs.push({ dir: project, label: `this project, ${project}` })
+  if (project && !(home && await real(project) === await real(`${home}/.claude/team-kit`))) dirs.push({ dir: project, label: `this project, ${project}`, from: 'folder' })
   return dirs
 }
 
-// Reads one tweak file, at most TWEAK_MAX_BYTES of it; undefined when missing or empty.
-async function readTweakFile($: Engine, path: string, label: string): Promise<Tweak | undefined> {
+async function homeDir($: Engine): Promise<string | undefined> {
+  return (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+}
+
+// The start of a file, at most TWEAK_MAX_BYTES of it, and a note when the rest was cut; undefined when missing.
+async function readCut($: Engine, path: string, label: string): Promise<{ raw: string; notes: string[] } | undefined> {
   const st = await $.fs.stat(path).catch(() => undefined)
   if (!st || st.kind !== 'file') return undefined
   const cut = st.size > TWEAK_MAX_BYTES
   let raw = await $.fs.read(path, cut ? { length: TWEAK_MAX_BYTES } : {}).catch(() => undefined)
   if (typeof raw !== 'string') return undefined
   if (cut) raw = raw.slice(0, Math.max(raw.lastIndexOf('\n'), 0) || raw.length).replace(/\uFFFD$/, '')
-  const t = parseTweak(label, raw)
-  if (!t) return undefined
-  if (cut) {
-    t.notes.push(`${label} is ${Math.round(st.size / 1024)} KB; team-kit read only its first ${TWEAK_MAX_BYTES / 1024} KB and cut the rest.`)
-  }
+  return { raw, notes: cut ? [`${label} is ${Math.round(st.size / 1024)} KB; team-kit read only its first ${TWEAK_MAX_BYTES / 1024} KB and cut the rest.`] : [] }
+}
+
+// One tweak file; undefined when missing or empty.
+async function readTweakFile($: Engine, path: string, label: string): Promise<Tweak | undefined> {
+  const got = await readCut($, path, label)
+  const t = got && parseTweak(label, got.raw)
+  if (t) t.notes.push(...got.notes)
   return t
 }
 
 // Reads `<file>` from each tweak folder in order, plus notes about leftovers there.
 // A missing or unreadable file is simply no tweak.
-async function readTweaks($: Engine, file: string): Promise<{ tweaks: Tweak[]; notes: string[] }> {
+async function readTweaks($: Engine, file: string, team?: Project, only?: Where): Promise<{ tweaks: Tweak[]; notes: string[] }> {
   const tweaks: Tweak[] = []
   const notes: string[] = []
-  for (const { dir, label } of await tweakDirs($)) {
+  for (const { dir, label, from } of await tweakDirs($, team)) {
+    if (only && from !== only) continue
     const t = await readTweakFile($, `${dir}/${file}`, `${label}/${file}`)
-    if (t) { tweaks.push(t); notes.push(...t.notes) }
+    if (t) { t.from = from; tweaks.push(t); notes.push(...t.notes) }
     // The Explorer role was renamed to Challenger: an old explorer.md is read by nobody.
-    if ((file === 'lead.md' || file === 'challenger.md') && (await $.fs.exists(`${dir}/explorer.md`).catch(() => false))) {
+    if (from !== 'team' && (file === 'lead.md' || file === 'challenger.md') && (await $.fs.exists(`${dir}/explorer.md`).catch(() => false))) {
       notes.push(`${label}/explorer.md is not read: the Explorer role was renamed to Challenger. Rename the file to challenger.md.`)
     }
   }
@@ -225,6 +238,12 @@ function additionsText(additions: Tweak[]): string {
   return additions.map((t) => `### From ${t.label}\n\n${t.text}`).join('\n\n')
 }
 
+// In a project: what the folder's own files add comes after the project's part.
+function folderText(all: Tweak[]): string {
+  const own = all.filter((t) => t.from === 'folder' && !t.replace)
+  return own.length ? `\n\n## Additions from this folder\n\n${additionsText(own)}` : ''
+}
+
 function notesText(notes: string[]): string {
   return `## Notes from team-kit about these files\n\nTell the person, they may not know:\n${notes.map((n) => `- ${n}`).join('\n')}`
 }
@@ -237,6 +256,152 @@ function toastNotes($: Engine, notes: string[]): void {
     toasted.add(n)
     try { $.ui.toast(`team-kit: ${n}`, { timeoutMs: 15000 }) } catch { /* no screen */ }
     try { $.ui.log(`team-kit: ${n}`) } catch { /* no log */ }
+  }
+}
+
+// ---- Projects (README, "Projects"): ~/.claude/team-kit/projects/<id>/ ----
+// orgchart.py shows and writes them; what a session gets is worked out here and there alike
+// (tools/test-projects.py compares the two).
+type Project = { id: string; dir: string; short: string; name: string; goal: string; leftOut: string[] }
+type Member = { name: string; description: string; model: string; tools: string; prompt: string }
+
+// Whether a path is inside a folder, both as they really are.
+const within = (p: string | undefined, dir: string) => !!p && p !== dir && p.startsWith(dir) && (/[\\/]$/.test(dir) || /^[\\/]/.test(p.slice(dir.length)))
+
+const isText = (v: unknown): v is string => typeof v === 'string'
+
+// A project.json's fields; undefined when anything in it is not as it should be: nothing is guessed.
+function parseProject(raw: string): { name: string; goal: string; places: { machine: string; path: string }[]; leftOut: string[] } | undefined {
+  let d: Record<string, unknown>
+  try { d = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, unknown> } catch { return undefined }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return undefined
+  const { name, goal = '', format = 1, places = [], left_out: out = [], order = 0 } = d
+  if (!isText(name) || !name.trim() || !isText(goal) || typeof format !== 'number' || format > 1 || typeof order !== 'number') return undefined
+  if (!Array.isArray(places) || !places.every((p) => p && isText(p.machine) && isText(p.path))) return undefined
+  if (!Array.isArray(out) || !out.every(isText)) return undefined
+  return { name: name.trim(), goal: goal.trim(), places, leftOut: [...new Set(out)] }
+}
+
+// The project whose place on this computer holds the session's folder: the longest one; of two the same, the first by id.
+// Without a match nothing of what a session gets changes. A project that can't be read is told as a toast only.
+async function findProject($: Engine): Promise<Project | undefined> {
+  const home = await homeDir($)
+  const dir = `${home}/.claude/team-kit/projects`
+  if (!home || !(await $.fs.exists(dir).catch(() => false))) return undefined
+  const real = async (p: string) => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath
+  const root = await $.session.root()
+  const here = (await real(root)) ?? root
+  const top = await real(dir)
+  const ids = (await $.fs.list(dir)).filter((e) => e.kind === 'dir' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(e.name)).map((e) => e.name).sort()
+  let best: Project | undefined
+  let most = -1
+  for (const id of ids) {
+    if (!top || !within(await real(`${dir}/${id}`), top)) continue
+    const file = `${dir}/${id}/project.json`
+    const st = await $.fs.stat(file).catch(() => undefined)
+    const raw = st && st.size <= 256 * 1024 ? await $.fs.read(file).catch(() => undefined) : undefined
+    const p = isText(raw) ? parseProject(raw) : undefined
+    if (!p) { toastNotes($, [`The project in ~/.claude/team-kit/projects/${id} is not used: its project.json is damaged, missing or made by a newer version.`]); continue }
+    for (const place of p.places) {
+      if (place.machine !== 'local') continue
+      const path = place.path.replace(/^~(?=\/|$)/, () => home)
+      if (!/^([\\/]|[A-Za-z]:[\\/])/.test(path)) continue
+      const at = (await real(path)) ?? path
+      if (at.length <= most || !(here === at || within(here, at))) continue
+      best = { id, dir: `${dir}/${id}`, short: `~/.claude/team-kit/projects/${id}`, name: p.name, goal: p.goal, leftOut: p.leftOut }
+      most = at.length
+    }
+  }
+  return best
+}
+
+// The plain text of one simple YAML value: quoted, folded, or a list (joined with commas); as agent_value in orgchart.py.
+function yamlValue(v: string): string {
+  const [first = '', ...more] = v.split('\n')
+  if (/^[|>][-+\d]*$/.test(first)) return more.join(first[0] === '|' ? '\n' : ' ').trim()
+  if (!first && more.length && more.every((x) => x.startsWith('-'))) return more.map((x) => yamlValue(x.slice(1).trim())).join(', ')
+  const one = [first, ...more].join(' ').trim().replace(/^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s+#.*/, '$1')
+  if (one.startsWith('[') && one.endsWith(']')) return one.slice(1, -1).split(',').map((x) => x.trim()).filter(Boolean).map(yamlValue).join(', ')
+  if (one.length > 1 && one.startsWith('"') && one.endsWith('"')) { try { return String(JSON.parse(one)) } catch { return one.slice(1, -1) } }
+  if (one.length > 1 && one.startsWith("'") && one.endsWith("'")) return one.slice(1, -1).replace(/''/g, "'")
+  return (one.split(/\s#/)[0] ?? '').trim()
+}
+
+// The agents in a folder of agent files, by name; as agent_split and agent_files_in in orgchart.py.
+// top: only a folder really inside this one, and only files really inside that folder, of the size the page writes.
+async function readAgents($: Engine, dir: string, top?: string): Promise<Map<string, Member>> {
+  const out = new Map<string, Member>()
+  const real = async (p: string) => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath
+  const at = top === undefined ? undefined : await real(dir)
+  if (top !== undefined && !(at && within(at, (await real(top)) ?? top))) return out
+  const files = (await $.fs.list(dir).catch(() => [])).map((f) => f.name).filter((n) => /^[^.].*\.md$/.test(n)).sort()
+  for (const f of files) {
+    const st = await $.fs.stat(`${dir}/${f}`).catch(() => undefined)
+    if (!st || st.kind !== 'file' || (at && (st.size > 64 * 1024 || !within(await real(`${dir}/${f}`), at)))) continue
+    const text = await $.fs.read(`${dir}/${f}`).catch(() => undefined)
+    const m = isText(text) ? text.match(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\n)??---[ \t]*(?:\r?\n|$)/) : undefined
+    if (!m || !isText(text)) continue
+    const fields = new Map<string, string>()
+    let key: string | undefined
+    const lines = m[0].split('\n').slice(1)
+    for (const line of lines.slice(0, lines.findLastIndex((l) => l.startsWith('---')))) {
+      const k = line.match(/^([A-Za-z_][\w-]*)[ \t]*:(?=\s|$)/)
+      if (k) { key = k[1] ?? ''; fields.set(key, line.slice(k[0].length).trim()) }
+      else if (key !== undefined && /^([ \t]+\S|-[ \t])/.test(line)) fields.set(key, `${fields.get(key)}\n${line.trim()}`)
+      else if (line.trim()) key = undefined
+    }
+    const get = (k: string) => yamlValue(fields.get(k) ?? '')
+    if (get('name') && !out.has(get('name'))) {
+      out.set(get('name'), { name: get('name'), description: get('description'), model: get('model'), tools: get('tools'), prompt: text.slice(m[0].length).trim() })
+    }
+  }
+  return out
+}
+
+// The plugin's own roles, the person's agents for everything, and the members added in this project.
+async function readTeam($: Engine, p: Project): Promise<{ roles: Set<string>; own: Map<string, Member>; added: Member[] }> {
+  const roles = new Set([...(await readAgents($, `${$.plugin.root}/agents`)).keys()])
+  const taken = new Set([...roles, 'lead'].map((n) => n.toLowerCase()))
+  const own = await readAgents($, `${await homeDir($)}/.claude/agents`)
+  for (const n of own.keys()) if (taken.has(n.toLowerCase())) own.delete(n)
+  for (const n of own.keys()) taken.add(n.toLowerCase())
+  const added = [...(await readAgents($, `${p.dir}/agents`, p.dir)).values()]
+    .filter((a) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(a.name) && !taken.has(a.name.toLowerCase()))
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+  return { roles, own, added }
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+// The part about the project in what the lead (with its team's changes) and each member gets.
+async function projectBlock($: Engine, p: Project, team?: { roles: Set<string>; own: Map<string, Member>; added: Member[] }): Promise<{ text: string; notes: string[] }> {
+  const got = await readCut($, `${p.dir}/instructions.md`, `the instructions of project ${p.name}`)
+  let text = `## This project: ${oneLine(p.name)}\n\nThe person set this project up; it holds for the folder this session works in. It is kept in ${p.short}.`
+  if (p.goal) text += `\n\nGoal: ${p.goal}`
+  if (got?.raw.trim()) text += `\n\n### Instructions for this project\n\n${got.raw.trim()}`
+  const out = p.leftOut.flatMap((n) => (team?.roles.has(n) ? [`team-kit:${n}`] : team?.own.has(n) ? [n] : []))
+  if (team && (team.added.length || out.length)) {
+    text += '\n\n### The team in this project\n'
+    for (const a of team.added) text += `\n- Added for this project: \`team-kit:${a.name}\`: ${oneLine(a.description)}`
+    if (out.length) text += `\n- Left out of this project: ${out.map((t) => `\`${t}\``).join(', ')}. Don't start these here, unless the person asks for one.`
+  }
+  return { text, notes: got?.notes ?? [] }
+}
+
+// A tool list as an agent file writes it, "Read, Bash(git a, b)", one by one.
+const toolList = (s: string) => (s.match(/(?:\([^)]*\)|[^,(])+/g) ?? []).map((t) => t.trim()).filter(Boolean)
+
+// Makes the members added in this session's project types the Agent tool can start: team-kit:<name>.
+async function addMembers($: Engine): Promise<void> {
+  const p = await findProject($)
+  if (!p) return
+  for (const a of (await readTeam($, p)).added) {
+    try {
+      await $.agent.register({ name: a.name, description: a.description || `Added for the project ${p.name}`, prompt: a.prompt || a.description,
+        ...(a.model ? { model: a.model } : {}), ...(toolList(a.tools).length ? { tools: toolList(a.tools) } : {}) })
+    } catch (err) {
+      toastNotes($, [`${a.name}, added in project ${p.name}, can't be started: ${err instanceof Error ? err.message : String(err)}`])
+    }
   }
 }
 
@@ -472,12 +637,18 @@ export const register: Register = (on) => {
       lead = (typeof raw === 'string' ? raw : '').split('{{root}}').join($.plugin.root)
     }
     let read: { tweaks: Tweak[]; notes: string[] } = { tweaks: [], notes: [] }
-    try { read = await readTweaks($, 'lead.md') } catch { /* no tweaks */ }
-    const { base, additions } = splitTweaks(read.tweaks)
+    // The project this session is in; whatever goes wrong with it, the session starts as it would without.
+    const project = await findProject($).catch(() => undefined)
+    const block = project ? await projectBlock($, project, await readTeam($, project)).catch(() => undefined) : undefined
+    try { read = await readTweaks($, 'lead.md', project) } catch { /* no tweaks */ }
+    const { base, additions: all } = splitTweaks(read.tweaks)
+    const additions = all.filter((t) => !block || t.from !== 'folder')
+    if (block) read.notes.push(...block.notes)
     let text = base ? `${base.text.split('{{root}}').join($.plugin.root)}\n\n(These lead instructions come from ${base.label}, which replaces team-kit's own.)` : lead
     if (additions.length) {
       text += `\n\n## Additions from this team\n\nStanding instructions this team added to the lead's own, from their tweak files.\n\n${additionsText(additions)}`
     }
+    if (block) text += `\n\n${block.text}${folderText(all)}`
     if (read.notes.length) { text += `\n\n${notesText(read.notes)}`; toastNotes($, read.notes) }
     if (!text) return result
     return {
@@ -485,30 +656,44 @@ export const register: Register = (on) => {
     }
   })
 
-  // Adds the team's tweaks for a role to the task of each team-kit helper it starts.
+  // Adds the team's tweaks for a role, and the project this session is in, to the task of each team-kit helper it starts.
   on('agent.spawn', async ($, e, next) => {
-    const role = e.subagentType.startsWith('team-kit:') ? e.subagentType.slice('team-kit:'.length) : ''
-    if (!/^[a-z][a-z0-9-]*$/.test(role) || e.resume || e.fork) return next(e)
+    if (e.resume || e.fork) return next(e)
+    const ours = e.subagentType.startsWith('team-kit:')
+    const role = ours ? e.subagentType.slice('team-kit:'.length) : e.subagentType
+    const project = await findProject($).catch(() => undefined)
+    const team = project ? await readTeam($, project).catch(() => undefined) : undefined
+    const added = ours && !!team?.added.some((a) => a.name === role)
+    // The person's own agents get nothing from us, except in a project: they are in its team.
+    if (ours ? !/^[a-z][a-z0-9-]*$/.test(role) && !added : !team?.own.has(role)) return next(e)
+    const block = project ? await projectBlock($, project).catch(() => undefined) : undefined
     let read: { tweaks: Tweak[]; notes: string[] } = { tweaks: [], notes: [] }
     // A tweak that cannot be read must never stop a helper from starting.
-    try { read = await readTweaks($, `${role}.md`) } catch { /* no tweaks */ }
-    const { base, additions } = splitTweaks(read.tweaks)
-    if (!base && !additions.length && !read.notes.length) return next(e)
-    let block = '\n\n---\n\n# Standing instructions from this team\n\n' +
+    const changeable = ours || (/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(role) && !['lead', 'instructions'].includes(role.toLowerCase()))
+    if (!added && changeable) {
+      try { read = await readTweaks($, `${role}.md`, project, ours ? undefined : 'team') } catch { /* no tweaks */ }
+    }
+    const { base, additions: all } = splitTweaks(read.tweaks)
+    const additions = all.filter((t) => !block || t.from !== 'folder')
+    if (block) read.notes.push(...block.notes)
+    if (!base && !all.length && !read.notes.length && !block) return next(e)
+    let text = '\n\n---\n\n# Standing instructions from this team\n\n' +
       `These are not part of the task above. They are this team's standing instructions for the ${role} role, ` +
       'added by team-kit from the team\'s own files.'
     if (base) {
-      block += ` The first set replaces your role's built-in instructions: where they differ, these take precedence.\n\n` +
+      text += ` The first set replaces your role's built-in instructions: where they differ, these take precedence.\n\n` +
         `## Your role's instructions (from ${base.label})\n\n${base.text}`
-    } else if (additions.length) {
-      block += ' They add to your role\'s built-in instructions.'
+    } else if (additions.length || block) {
+      text += ' They add to your role\'s built-in instructions.'
     }
-    if (additions.length) block += `\n\n## Additions from this team\n\n${additionsText(additions)}`
-    if (read.notes.length) { block += `\n\n${notesText(read.notes)}`; toastNotes($, read.notes) }
-    return next({ ...e, prompt: e.prompt + block })
+    if (additions.length) text += `\n\n## Additions from this team\n\n${additionsText(additions)}`
+    if (block) text += `\n\n${block.text}${folderText(all)}`
+    if (read.notes.length) { text += `\n\n${notesText(read.notes)}`; toastNotes($, read.notes) }
+    return next({ ...e, prompt: e.prompt + text })
   })
 
   on('session.start', async ($, e, next) => {
+    await addMembers($).catch(() => undefined)
     await $.command.register({
       name: 'team-chart',
       description: 'Open the team org chart for this session in your browser (stop ends it; remote shows it on your own Tailscale devices)',
