@@ -23,6 +23,10 @@ public static class TkBrowser {
   [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcess(string a, StringBuilder c, IntPtr p, IntPtr t, bool h, uint f, IntPtr e, string d, ref Start s, out Proc o);
   static void Say(string s) { try { Console.Out.WriteLine(s); Console.Out.Flush(); } catch { } }
   static long Free() { var m = new Mem(); m.len = (uint)Marshal.SizeOf(m); GlobalMemoryStatusEx(ref m); return (long)(m.freePage >> 20); }
+  static long Peak(IntPtr job) {  // the most they used together, also between two looks
+    int n = Marshal.SizeOf(typeof(Ext)); IntPtr b = Marshal.AllocHGlobal(n);
+    try { return QueryInformationJobObject(job, 9, b, n, IntPtr.Zero) ? (long)((ulong)((Ext)Marshal.PtrToStructure(b, typeof(Ext))).PeakJob >> 20) : 0; } finally { Marshal.FreeHGlobal(b); }
+  }
   static int[] Pids(IntPtr job) {
     int n = 8 + 8 * 2000; IntPtr b = Marshal.AllocHGlobal(n);
     try { if (!QueryInformationJobObject(job, 3, b, n, IntPtr.Zero)) return new int[0]; var r = new int[Marshal.ReadInt32(b, 4)]; for (int i = 0; i < r.Length; i++) r[i] = (int)Marshal.ReadInt64(b, 8 + 8 * i); return r; } finally { Marshal.FreeHGlobal(b); }
@@ -38,7 +42,7 @@ public static class TkBrowser {
     if (free < need) { Say("{\"stop\":\"memory: Windows can give out only " + free + " MB more, a test browser starts from " + need + " MB\"}"); return 3; }
     Clean(name);
     string prof = Path.Combine(Path.GetTempPath(), name + Process.GetCurrentProcess().Id);
-    IntPtr job = CreateJobObject(IntPtr.Zero, null); var e = new Ext(); e.B.Flags = 0x2000 | 0x200; e.JobMem = (UIntPtr)((ulong)(max + max / 8) << 20);  // ends with the job; the memory of all together, a little above max, so that the reason below comes first
+    IntPtr job = CreateJobObject(IntPtr.Zero, null); var e = new Ext(); e.B.Flags = 0x2000 | 0x200; e.JobMem = (UIntPtr)((ulong)(max + max / 2) << 20);  // ends with the job; the memory of all together: a wall for a sudden burst, above max, so that the reason below comes first
     if (!SetInformationJobObject(job, 9, ref e, Marshal.SizeOf(e))) { Say("{\"stop\":\"no job object: " + Marshal.GetLastWin32Error() + "\"}"); return 4; }
     var s = new Start(); s.cb = Marshal.SizeOf(s); Proc p;
     var cmd = new StringBuilder("\"" + exe + "\" --headless --disable-gpu --no-first-run --hide-scrollbars --remote-debugging-port=" + port + " \"--user-data-dir=" + prof + "\" about:blank");
@@ -48,11 +52,12 @@ public static class TkBrowser {
     var gone = new ManualResetEvent(false);
     var t = new Thread(() => { try { while (Console.In.ReadLine() != null) { } } catch { } gone.Set(); }); t.IsBackground = true; t.Start();
     int code = 0;
-    for (int k = 1; !gone.WaitOne(200); k++) {
+    for (int k = 1; !gone.WaitOne(100); k++) {
       var ids = Pids(job); if (ids.Length == 0) { Say("{\"stop\":\"the browser ended by itself\"}"); code = 5; break; }
       long sum = 0; var each = new StringBuilder();
       foreach (var id in ids) try { using (var q = Process.GetProcessById(id)) { long m = q.PrivateMemorySize64 >> 20; sum += m; each.Append(each.Length > 0 ? "," : "").Append("\"" + id + "\":" + m); } } catch { }
-      if (sum > max || k % 5 == 0) Say("{\"mb\":" + sum + ",\"free\":" + Free() + ",\"each\":{" + each + "}}");
+      long peak = Peak(job); if (peak > max) sum = Math.Max(sum, peak);
+      if (sum > max || k % 10 == 0) Say("{\"mb\":" + sum + ",\"free\":" + Free() + ",\"each\":{" + each + "}}");
       if (sum > max) { Say("{\"stop\":\"memory: the browser used " + sum + " MB, the limit is " + max + " MB\"}"); code = 6; break; }
     }
     TerminateJobObject(job, 1);
