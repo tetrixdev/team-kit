@@ -46,6 +46,7 @@ function pinBoxes() {
   return pins;
 }
 async function takeShot(seq, session) {
+  if (!await paneTurn(seq)) return;
   let pins = new Map();
   try {
     const ms = await loadShotLib();
@@ -76,7 +77,7 @@ async function takeShot(seq, session) {
     }
     const png = out.toDataURL("image/png");
     await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seq, session, png, pane: { state: shown.state, missing: shown.missing || 0 }, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
+      body: JSON.stringify({ seq, session, png, pane: { state: shown.state, lost: shown.lost || {} }, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
   } catch (e) { console.error("screenshot failed", e); }
   finally { for (const e of document.querySelectorAll("[data-shot-pin]")) e.removeAttribute("data-shot-pin"); }
 }

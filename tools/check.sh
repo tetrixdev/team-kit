@@ -16,7 +16,7 @@
 #    and tools/test-projects.py: projects: which one a folder belongs to, the page against the hook, writes and undo
 #    and tools/test-agents-page.mjs: undo per agent and scope, and saving an agent that another tab deleted
 #    and tools/test-settings.mjs: Settings keeps every byte of the person's own lead.md
-#  5 --page: a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
+#  5 --page: the side window's reader in a browser (tools/test-pane.py --browser), and a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
 # Fixture: $TK_FIXTURE (a folder shaped like ~/.claude/projects) or, made once, a copy of
 # the local session with the most helpers, at ${TMPDIR:-/tmp}/team-kit-fixture. Delete it to refresh.
@@ -157,6 +157,7 @@ PY
   if wait $NET; then ok "speed test: $(cat "$W/net.out")"; else bad "speed test (tools/test-net.py):"; sed 's/^/        /' "$W/net.out" | tail -15; fi
   # 5
   if [ $PAGE = 1 ]; then
+    if out=$(timeout 60 python3 "$HERE/test-pane.py" "$FX" "$DIR" --browser 2>/dev/null); then ok "side window in a browser: $out"; else bad "side window in a browser (tools/test-pane.py --browser):"; sed 's/^/        /' <<<"$out" | head -30; fi
     NH=$(ls "$(dirname "$SJ")/$SID/subagents/"agent-*.meta.json | wc -l); WANT=$((NH + 1))
     for v in timeline; do
       X="document.querySelectorAll('#tllabels > *').length === $WANT"

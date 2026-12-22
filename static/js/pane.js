@@ -96,30 +96,59 @@ function paneRead(ask, take = d => typeof d === "string" && d.length <= 64000 ? 
     again = setInterval(send, 200); late = setTimeout(end, ask.wait * 1000, null); at?.addEventListener("load", send); send();  // again: a page that is still loading hears nothing
   });
 }
+// Two tabs of this page can be in sight at once: the one last used is the one the person means.
+const paneTab1 = Math.random().toString(36).slice(2); let paneUsed = 0, paneNoted = 0;
+function paneUse() {
+  paneUsed = Date.now(); if (Math.abs(paneUsed - paneNoted) < 1000) return;
+  paneNoted = paneUsed; try { localStorage.setItem("teamKitUsed:" + sid, paneTab1); } catch {}
+}
+for (const n of ["pointerdown", "keydown", "wheel", "focus"]) addEventListener(n, paneUse, { capture: true, passive: true });
+addEventListener("blur", () => { if (document.activeElement?.localName === "iframe") paneUse(); });  // a click in the shown page
+if (document.hasFocus()) paneUse();
+async function paneTurn(seq) {  // may this tab draw screenshot `seq`? The one last used at once, another when that one does not
+  const key = "teamKitShot:" + sid, get = k => { try { return localStorage.getItem(k); } catch { return null; } }, last = get("teamKitUsed:" + sid);
+  if (last && last !== paneTab1) for (let i = 0; i < 8; i++) { if (get(key) === String(seq)) return false; await new Promise(r => setTimeout(r, 100)); }
+  try { localStorage.setItem(key, seq); } catch {}
+  return true;
+}
 async function paneLook(ask) {
-  if (ask.n <= pane.asked) return;
+  if (pane.asked === ask.n) return;
   pane.asked = ask.n;
   const id = sid, state = !pane.cur ? "none" : pane.min ? "minimised" : ag.open ? "covered" : pane.cur.kind === "html" && !pane.frame ? "stopped" : "open";
   const view = state === "open" && pane.cur.kind === "html" ? await paneRead(ask) : null;
-  const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
+  const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", ago: document.hasFocus() ? 0 : Math.round((Date.now() - paneUsed) / 1000), view }) });
   await r.text();  // unread, the browser keeps the request open
 }
 // Any page can send messages to the one around it, and enough of them, or big ones, slow this page down even when
-// nobody listens (seen: requests here took seconds, or got no answer). So they are counted and weighed, never used;
-// a page that floods is taken out. Everything not sent by this page itself counts: a frame inside the shown page can send too.
-const PANE_FLOOD = { count: 1000, size: 20e6, ms: 100 };  // most in one second: messages, characters or bytes, time to unpack them
-let paneMsgs = { from: 0, count: 0, size: 0, ms: 0 };
-addEventListener("message", e => {
+// nobody listens (seen: requests here took seconds, or got no answer). So they are counted and weighed, never used.
+// Only what lasts counts: each message fills a bucket that runs empty at the speed this page can bear, and a full one
+// means overload. One burst, one big message, or what waited while this page was busy fits in it. Everything not
+// sent by this page itself counts: a frame inside the shown page can send too.
+const PANE_FLOOD = { count: [1000, 1500], size: [20e6, 40e6], ms: [100, 400] };  // messages, characters or bytes, time to unpack them: what a second takes away, and what fits
+let paneMsgs = { at: 0, count: 0, size: 0, ms: 0 };
+function paneWeigh(m, now, more) {  // adds one message to the buckets `m`; true: one is full
+  const s = (now - m.at) / 1000; m.at = now; let full = false;
+  for (const k in PANE_FLOOD) { const [out, fits] = PANE_FLOOD[k]; m[k] = Math.max(0, m[k] - s * out) + Math.min(more[k], fits * .7); if (m[k] > fits) full = true; }
+  return full;
+}
+function paneMessage(e) {
   if (!pane.frame || e.source === window) return;
-  const m = e.timeStamp - paneMsgs.from > 1000 ? paneMsgs = { from: e.timeStamp, count: 0, size: 0, ms: 0 } : paneMsgs, t = performance.now(), d = e.data;
-  m.count++; m.size += d?.length || d?.byteLength || 0; m.ms += performance.now() - t;
-  if (m.count <= PANE_FLOOD.count && m.size <= PANE_FLOOD.size && m.ms <= PANE_FLOOD.ms) return;
+  const t = performance.now(), d = e.data, size = d?.length || d?.byteLength || 0, now = performance.now();
+  if (!paneWeigh(paneMsgs, now, { count: 1, size, ms: now - t })) return;
+  paneMsgs = { at: now, count: 0, size: 0, ms: 0 };
+  if (pane.cur?.kind === "url") {  // somebody may have typed something there: it stays, and only the counting rests
+    removeEventListener("message", paneMessage);
+    const say = $("#panefail"), was = pane.cur.key; say.textContent = "This page sends so many messages that it slows everything here down. Close it if that bothers you."; say.hidden = false;
+    setTimeout(() => { if (pane.cur?.key === was && say.textContent.startsWith("This page sends")) say.hidden = true; addEventListener("message", paneMessage); }, 30000);
+    return;
+  }
   for (const o of $("#panebody").querySelectorAll("iframe")) o.remove();
   clearTimeout(pane.late); pane.frame = null;  // pane.shown stays: it comes back with the reload button, a save or show_page
   $("#panenotehead").textContent = "This page was stopped";
-  $("#panenotewhy").textContent = "It sent the org chart page too many or too big messages, which slows everything here down. Reload starts it again.";
+  $("#panenotewhy").textContent = "It kept sending the org chart page too many or too big messages, which slows everything here down. Reload starts it again.";
   $("#panenoteopen").hidden = true; $("#panenote").hidden = false;
-});
+}
+addEventListener("message", paneMessage);
 const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));
 function paneHead(p) {
   const name = p.title || (p.kind === "url" ? p.url : "Shown by Claude"), at = paneUrl(p);
@@ -133,51 +162,94 @@ function paneHead(p) {
   if (other) { const u = new URL(location.href); u.hostname = at.host; $("#panehostlink").href = u.href; $("#panehostlink").textContent = `Open the org chart as ${at.host}`; }
 }
 // ---- chart_screenshot ----
-// A browser doesn't let a page draw what is in a frame, so the shown page draws itself (panedraw.js) and hands
-// over a PNG. That is data from a page that can be anything: only a real PNG of exactly the size asked for is taken.
-const PANE_PNG = 24e6, PANE_PX = 16e6, PANE_DRAW = 5;  // most bytes and pixels; seconds
+// A browser doesn't let a page draw what is in a frame, so the shown page hands over a copy of its visible part as
+// an SVG (panedraw.js). It is painted in an empty sandboxed frame made for it and thrown away after: inside a picture
+// an SVG runs no script and loads nothing, and a picture that takes too long to paint holds up that frame, not this
+// page. Pictures from the shown page's own folder are put in there too: the shown page itself may not read them.
+const PANE_PNG = 24e6, PANE_PX = 16e6, PANE_SVG = 40e6, PANE_DRAW = 5, PANE_ALL = 8;  // most bytes, pixels and characters; seconds for the copy, and for all of it
+const PANE_IMG = { pixels: 60e6, all: 100e6, bytes: 30e6, count: 100 };  // most pixels of one picture and of all, before any is unpacked
 function panePng(d, w, h) {  // the picture's bytes, or null
   if (!(d?.png instanceof ArrayBuffer) || d.png.byteLength < 45 || d.png.byteLength > PANE_PNG) return null;
   const v = new DataView(d.png);
   return v.getUint32(0) === 0x89504e47 && v.getUint32(4) === 0x0d0a1a0a && v.getUint32(8) === 13 && v.getUint32(12) === 0x49484452 && v.getUint32(16) === w && v.getUint32(20) === h ? d.png : null;
 }
-// Pictures from the shown page's own folder: only this page can read them, so it puts them in, where the shown page says they are.
-async function panePictures(g, info, s) {
-  let list = []; try { const d = JSON.parse(info); if (Array.isArray(d.pictures)) list = d.pictures.slice(0, 40); } catch {}
-  const base = new URL(pane.cur.url, location.origin).href, nums = (v, n) => Array.isArray(v) && v.length === n && v.every(x => Number.isFinite(x) && Math.abs(x) < 1e5);
-  let failed = 0;
-  await Promise.all(list.map(async p => {
-    try {
-      const u = new URL(String(p.src).slice(0, 2000), base); if (!u.href.startsWith(base) || !nums(p.box, 4) || !nums(p.clip, 4)) throw 0;
-      const i = new Image(); i.src = u.href;
-      await Promise.race([i.decode(), new Promise((_, no) => setTimeout(no, 1500))]);
-      const [x, y, w, h] = p.box, W = i.naturalWidth || w, H = i.naturalHeight || h, r = Math.max(0, Math.min(+p.round || 0, w / 2, h / 2));
-      const k = p.fit === "contain" ? Math.min(w / W, h / H) : p.fit === "cover" ? Math.max(w / W, h / H) : p.fit === "none" ? 1 : p.fit === "scale-down" ? Math.min(1, w / W, h / H) : 0;
-      const dw = k ? W * k : w, dh = k ? H * k : h;
-      g.save(); g.scale(s, s); g.beginPath(); g.rect(p.clip[0], p.clip[1], p.clip[2] - p.clip[0], p.clip[3] - p.clip[1]); g.clip();
-      g.beginPath(); g.roundRect(x, y, w, h, r); g.clip();
-      g.drawImage(i, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); g.restore();
-    } catch { failed++; }
-  }));
-  return failed;
+function panePixels(buf) {  // how many pixels a picture file unpacks to, from its first bytes; null: not a kind known here
+  const b = new Uint8Array(buf), v = new DataView(buf), n = b.length, s = (i, k) => String.fromCharCode(...b.subarray(i, i + k));
+  if (n < 30) return null;
+  if (s(1, 3) === "PNG") return v.getUint32(16) * v.getUint32(20);
+  if (s(0, 4) === "GIF8") return v.getUint16(6, true) * v.getUint16(8, true);
+  if (s(0, 2) === "BM") return Math.abs(v.getInt32(18, true) * v.getInt32(22, true));
+  if (v.getUint32(0) === 0x00000100) return 65536;  // ico
+  if (s(0, 4) === "RIFF" && s(8, 4) === "WEBP") {
+    const k = s(12, 4), u24 = i => b[i] | b[i + 1] << 8 | b[i + 2] << 16;
+    if (k === "VP8X") return (u24(24) + 1) * (u24(27) + 1);
+    if (k === "VP8L") { const x = v.getUint32(21, true); return ((x & 0x3fff) + 1) * ((x >>> 14 & 0x3fff) + 1); }
+    return (v.getUint16(26, true) & 0x3fff) * (v.getUint16(28, true) & 0x3fff);
+  }
+  if (s(4, 4) === "ftyp") { let most = 0; for (let i = 8; i < Math.min(n - 16, 65536); i++) if (b[i] === 105 && s(i, 4) === "ispe") most = Math.max(most, v.getUint32(i + 8) * v.getUint32(i + 12)); return most || null; }
+  if (b[0] === 0xff && b[1] === 0xd8) for (let i = 2; i + 9 < n && b[i] === 0xff;) {
+    if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(b[i + 1])) return v.getUint16(i + 5) * v.getUint16(i + 7);
+    i += b[i + 1] === 0xff ? 1 : 2 + v.getUint16(i + 2);
+  }
+  return null;
 }
+const paneData = blob => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(blob); });
+// The pictures the copy names, as data; "" for one that can't be had. Only from the shown page's own folder.
+async function panePictures(list, end) {
+  const base = new URL(pane.cur.url, location.origin).href; let pixels = 0, bytes = 0;
+  const got = await Promise.all(list.slice(0, PANE_IMG.count).map(async p => {
+    try {
+      const u = new URL(String(p).slice(0, 2000), base); if (!u.href.startsWith(base)) return null;
+      const r = await fetch(u, { signal: AbortSignal.timeout(Math.max(1, end - performance.now())) }), type = (r.headers.get("Content-Type") || "").split(";")[0];
+      if (!r.ok || !type.startsWith("image/") || +r.headers.get("Content-Length") > PANE_IMG.bytes) return null;
+      return { type, buf: await r.arrayBuffer() };
+    } catch { return null; }
+  }));
+  return Promise.all(got.map(async g => {
+    if (!g) return "";
+    const n = g.type === "image/svg+xml" ? 0 : panePixels(g.buf);
+    if (n === null || n > PANE_IMG.pixels || pixels + n > PANE_IMG.all || bytes + g.buf.byteLength > PANE_IMG.bytes) return "";
+    pixels += n; bytes += g.buf.byteLength; return paneData(new Blob([g.buf], { type: g.type }));
+  }));
+}
+const PANE_PAINT = `<script>onmessage = async e => { const { svg, pictures, pw, ph } = e.data, port = e.ports[0]; try {
+  let size = 0, gone = new Set(); const full = svg.replace(/data:image\\/x-tk,(\\d+);/g, (m, i) => { const p = pictures[i] || ""; size += p.length; if (p && size < 60e6) return p; gone.add(i); return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"; });
+  const i = new Image(); await new Promise((ok, no) => { i.onload = ok; i.onerror = no; i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(full); }); await i.decode();
+  const c = document.createElement("canvas"); c.width = pw; c.height = ph; c.getContext("2d").drawImage(i, 0, 0, pw, ph);
+  const png = await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer(); port.postMessage({ png, gone: gone.size }, [png]);
+} catch { port.postMessage(null); } }<\/script>`;
+function paneRender(job, ms) {  // null: it failed or took too long
+  return new Promise(done => {
+    const f = document.createElement("iframe"), { port1, port2 } = new MessageChannel();
+    const end = v => { clearTimeout(late); port1.close(); f.remove(); done(v); }, late = setTimeout(end, ms, null);
+    f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
+    f.style.cssText = "position:fixed;left:-9px;top:0;width:1px;height:1px;border:0;visibility:hidden";
+    port1.onmessage = e => end(e.data); f.onload = () => f.contentWindow.postMessage(job, "*", [port2]);
+    f.srcdoc = "<!doctype html>" + PANE_PAINT; document.body.append(f);
+  });
+}
+const PANE_LOST = ["frame", "picture", "video", "canvas"];
 // What stands in the window, as a canvas of its own, and how it went (for the tool's answer).
 async function paneDraw(s) {
-  const p = pane.cur, f = pane.frame, r = f?.getBoundingClientRect();
+  const p = pane.cur, f = pane.frame, r = f?.getBoundingClientRect(), end = performance.now() + PANE_ALL * 1000;
   if (!p || paneBox.hidden) return { state: "none" };
   if (p.kind === "url") return { state: "url" };
   if (!r?.width || !r.height) return { state: "stopped" };
   const k = Math.min(s, Math.sqrt(PANE_PX / (r.width * r.height))), w = f.clientWidth, h = f.clientHeight, pw = Math.round(w * k), ph = Math.round(h * k);
-  const got = await paneRead({ n: `draw ${Date.now()}`, wait: PANE_DRAW, draw: { w, h, pw, ph } }, d => ({ png: panePng(d, pw, ph), info: typeof d?.info === "string" && d.info.length <= 64000 ? d.info : "" }));
+  const got = await paneRead({ n: `draw ${Date.now()}`, wait: PANE_DRAW, draw: { w, h } }, d => typeof d?.svg === "string" && d.svg.length <= PANE_SVG && typeof d.info === "string" && d.info.length <= 300000 ? d : { svg: null });
   if (!got) return { state: "late" };
-  if (!got.png) return { state: "failed" };
+  if (!got.svg) return { state: "failed" };
   try {
-    const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }); c.width = pw; c.height = ph;
-    g.drawImage(await createImageBitmap(new Blob([got.png], { type: "image/png" })), 0, 0);
-    let missing = 0; try { missing = Math.max(0, Math.min(999, Math.floor(JSON.parse(got.info).missing) || 0)); } catch {}
-    missing += await panePictures(g, got.info, pw / w);
-    g.getImageData(0, 0, 1, 1);  // throws when a picture may not be read back: the whole screenshot would fail on it
-    return { state: "drawn", canvas: c, missing };
+    let info = {}; try { info = JSON.parse(got.info) || {}; } catch {}
+    const lost = Object.fromEntries(PANE_LOST.map(x => [x, Math.max(0, Math.min(999, Math.floor(info.lost?.[x]) || 0))]));
+    const pictures = await panePictures(Array.isArray(info.local) ? info.local : [], end - 1500);
+    const out = await paneRender({ svg: got.svg, pictures, pw, ph }, Math.max(1000, end - performance.now())), png = panePng(out, pw, ph);
+    if (!out) return { state: performance.now() >= end - 50 ? "late" : "failed" };
+    if (!png) return { state: "failed" };
+    lost.picture += out.gone;
+    const c = document.createElement("canvas"); c.width = pw; c.height = ph;
+    c.getContext("2d").drawImage(await createImageBitmap(new Blob([png], { type: "image/png" })), 0, 0);
+    return { state: "drawn", canvas: c, lost, missing: PANE_LOST.reduce((n, x) => n + lost[x], 0) };
   } catch (e) { console.error("side window not drawn", e); return { state: "failed" }; }
 }
 const PANE_NOT = { url: "This page comes from another address; a browser doesn't let it be drawn in this picture.", late: "The page in the window did not draw itself in time.",
