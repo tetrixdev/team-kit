@@ -434,6 +434,7 @@
   @media (max-width: 760px) { #agents { left: 0; width: auto; } #aglist { padding: 14px 12px 30px; } .pjrow { padding: 12px; } #agents #agdetail { padding: 14px 14px 50px; } #agdetail textarea:not(.short) { height: 34vh; } #agsub { display: none; } }
   .agx { position: sticky; top: 0; float: right; z-index: 1; margin: -4px -6px 0 8px; background: var(--bg); border-color: transparent; }
   .agx > span { display: none; } @container (max-width: 860px) { .hbtn.agx { float: none; position: static; width: auto; padding: 0 12px; margin: 0 0 12px; border-color: var(--line); color: var(--ink); font-size: var(--fs-s); } .agx > span { display: inline; } .agx > .fi { display: none; } }
+  .pjlost { margin-bottom: 12px; }
   .pjfrom { border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); background: var(--sunk); font-size: 13.5px; } .pjfrom .pjtag { margin-bottom: 4px; }
   .pjplaces { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 6px; } .pjplace { display: flex; gap: 6px; } .pjplace input { flex: 1; min-width: 0; width: auto !important; } .pjplace select { max-width: 45%; min-width: 0; } .pjplace .hbtn { height: auto; }
   #agdetail textarea.mid { height: 180px; min-height: 90px; } #agdetail > .agh { margin-top: 16px; } #agdetail > p { margin: 4px 0 10px; overflow-wrap: anywhere; } #agdetail p .link { font-size: 13.5px; text-decoration: underline; line-height: 1.7; }
