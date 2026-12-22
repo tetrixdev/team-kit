@@ -164,7 +164,7 @@ function agDraw() {
   const a = agBy(ag.sel), d = ag.drafts[ag.edit], shut = `<button class="hbtn icon agx" type="button" data-do="shut" title="Close" aria-label="Close">${fi("f00d")}<span>&larr; All projects</span></button>`, own = pjPanel(d);
   if (own) { agDet.innerHTML = shut + own; if (d) { agConf(); agCount(); } return; }
   if (!a && !d) { agDet.innerHTML = `${shut}<p class="muted" id="agname" tabindex="-1">This is no longer there.</p>${agUnsaved(ag.sel)}`; return; }
-  agDet.innerHTML = `${shut}${a ? agTop(a) : `<div class="agtop"><h2 id="agname" tabindex="-1">${d.fresh ? `New member${d.pid ? ` for ${esc(pjName(d.pid))}` : " of the template"}` : esc(agCap(agLostName(d)))}</h2></div>`}<div class="agwhen">${fi("f017")}<span>${esc(agWhen(a || d))}</span></div>
+  agDet.innerHTML = `${shut}${a ? agTop(a) : `<div class="agtop"><h2 id="agname" tabindex="-1">${d.fresh ? `New member${d.pid ? ` for ${esc(pjName(d.pid))}` : " of the template"}` : esc(agCap(agLostName(d)))}</h2></div>`}${!a && agMissing(d) ? "" : `<div class="agwhen">${fi("f017")}<span>${esc(agWhen(a || d))}</span></div>`}
     ${ag.say ? `<div class="okbox" role="status">${esc(ag.say)}</div>` : ""}${d ? d.own ? agOwnForm(a, d) : a ? agForm(a, d) : agLostForm(d) : a.original === undefined ? `<div class="${a.bad ? "errbox" : "muted"}">${a.bad ? `Its instructions can't be read: ${esc(a.bad)}.` : "loading…"}</div>` : ag.ask ? agAsk(a) : agActs(a) + agRead(a)}`;
   if (a?.pid && a.original === undefined && !a.bad) pjFill(ag.data.pj, ag.sel).then(got => { if (!got || agBy(ag.sel)?.type !== a.type || !agDet.childNodes.length) return; const f = document.activeElement?.id; agRedraw(); if (f === "agname") agFocus("#agname"); });
   if (d) { agConf(); agCount(); }
@@ -261,7 +261,7 @@ function agConf() {
     : c?.gone ? `<div class="warnbox" role="alert"><b>${whole ? `The project ${esc(pjName(pid))}` : "This"} was deleted elsewhere since you began.</b> Your text is still here. ${c.back
     ? `Put ${whole ? "the project" : "it"} back ${whole ? "with everything in it" : "with all its settings"}, and then save your text in it?<div class="row"><button class="btn" type="button" data-do="revive">Put ${whole ? "the project" : "it"} back with my text</button></div>`
     : whole || !d.own && !d.proj ? "There is no backup of it, so this text can't be saved there. Copy what you want to keep."
-    : `There is no backup of it. Saving makes a new one with only what you see here: other settings it had, such as its tools or permissions, are lost.<div class="row"><button class="btn" type="button" data-do="anew">Make it anew from this</button></div>`}</div>` : c ? `<div class="warnbox" role="alert"><b>The saved text was changed elsewhere since you began.</b> Nothing is overwritten: yours is below, this is the saved one now:
+    : `There is no backup of it. Saving makes a new one with only what you see here: ${d.proj ? "changes to its team and members added there" : "other settings it had, such as its tools or permissions,"} are lost.<div class="row"><button class="btn" type="button" data-do="anew">Make it anew from this</button></div>`}</div>` : c ? `<div class="warnbox" role="alert"><b>The saved text was changed elsewhere since you began.</b> Nothing is overwritten: yours is below, this is the saved one now:
     <div class="preview">${esc(c.all || c.text) || "(empty)"}</div><div class="row"><button class="btn" type="button" data-do="mine">Save mine instead of it</button><button class="btn" type="button" data-do="both">Put mine under it, then I'll look</button></div></div>` : "";
   agCount();
 }
@@ -388,6 +388,10 @@ async function agRevive(d) {
   if (!r.ok && !r.conflict) $("#agbad").innerHTML = `<div class="errbox">Not put back: ${esc(r.error)}. Your text is still here.</div>`;
   else if (!agNow(d)) await agSave();  // changed before it was deleted: both texts are shown instead
 }
+async function agAnew(d) {  // nothing can bring it back: made again from the draft; when that fails, the draft is what it was
+  const was = d.hash; d.hash = ""; d.fresh = !!d.proj; agConf(); await agSave();
+  if (!d.hash && ag.drafts[d.key] === d) { d.hash = was; d.fresh = false; const bad = $("#agbad")?.innerHTML; agConf(); if (bad) $("#agbad").innerHTML = bad; agKeep(); }
+}
 agBox.addEventListener("click", e => {
   const go = e.target.closest("[data-edit]"), b = e.target.closest("[data-do]"), d = ag.drafts[ag.edit], a = agBy(ag.sel);
   if (go) return agEdit(go.dataset.edit);
@@ -399,7 +403,7 @@ agBox.addEventListener("click", e => {
     own: () => agEdit(agOwnDraft(a).key),
     ask: () => { ag.ask = true; ag.say = ag.bad = ""; agDraw(); agFocus('[data-do="keep"]'); },
     keep: () => { ag.ask = false; agDraw(); agFocus('[data-do="ask"]'); },
-    save: agSave, remove: () => agRemove(b), undo: () => agUndo(b.dataset.backup), revive: () => agRevive(d), anew: () => { d.hash = ""; agConf(); agSave(); },
+    save: agSave, remove: () => agRemove(b), undo: () => agUndo(b.dataset.backup), revive: () => agRevive(d), anew: () => agAnew(d),
     undone: () => { delete ag.failed[b.dataset.backup]; try { localStorage.setItem(AG_HIDE, JSON.stringify([...agHidden(), b.dataset.backup].slice(-200))); } catch {} agDrawGone(); },
     drop: () => {
       if (agDirty(d) && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Throw my text away"; b.classList.add("danger"); return; }
