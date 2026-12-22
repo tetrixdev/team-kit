@@ -8,7 +8,7 @@
     /* text */
     --ink: light-dark(#1f1e1b, #ecebe6); --muted: light-dark(#6b6862, #a39f96); --faint: light-dark(#9a968d, #75716a);
     /* meaning: the page's accent (warm), the person (blue), the call (green), the lead (orange), states */
-    --accent: light-dark(#c4623a, #e07a4f); --call: light-dark(#1f8f5f, #3fbf86); --call-pill: light-dark(#1a7a51, #3fbf86); --call-ink: light-dark(#fff, #0f1a14); --accent-ink: light-dark(#ad5330, #e07a4f); --lead: #d97757; --lead-ink: light-dark(#b4532f, #d97757); --you: light-dark(#3b73d9, #6b9af5);
+    --accent: light-dark(#c4623a, #e07a4f); --call: light-dark(#1f8f5f, #3fbf86); --call-pill: light-dark(#1a7a51, #3fbf86); --call-ink: light-dark(#fff, #0f1a14); --accent-ink: light-dark(#ad5330, #e07a4f); --lead: #d97757; --lead-ink: light-dark(#b4532f, #d97757); --you: light-dark(#3b73d9, #6b9af5); --you-ink: light-dark(#2b5cb8, #8ab0f8); --off: light-dark(#9a473f, #d9958d); --work-ink: light-dark(#1d6e42, #5fca8d);
     --work: light-dark(#2f8f5a, #48b97a); --idle: light-dark(#c08a2a, #d9a441); --done: light-dark(#8a8780, #7d7a73); --bad: light-dark(#c2362b, #ef6b5f);
     --track: light-dark(#ecebe5, #211f1c);
     /* one per agent (agentInk in usage.js): at least 3:1 on their own tile, and apart from each other, the lead's orange and the person's blue */
@@ -394,7 +394,7 @@
   /* The Agents view (static/js/agents.js): it stands where a window at full width does. With an agent open (.one)
      the cards become a narrow list beside its instructions. */
   #agents { background: var(--bg); outline: none; container-type: inline-size; }
-  #agents .ph { background: var(--card); } #agall { height: 26px; }
+  #agents .ph { background: var(--card); }
   #agentsbtn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); }
   #agentsbtn .fi { color: var(--muted); } #agentsbtn[aria-pressed="true"] .fi { color: inherit; }
   #agsub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -402,32 +402,45 @@
   #agundo[hidden] { display: none; } .agun { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; } .agun .preview { flex: 1 0 100%; } #agundo .btn { padding: 3px 10px; } #agents .bad { color: var(--bad); }
   #agbody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   #aglist, #agdetail { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
-  #aglist { padding: 22px 24px 40px; } #aglist > * { max-width: 1180px; margin-left: auto; margin-right: auto; }
+  #aglist { padding: 20px 22px 36px; container-type: inline-size; } #aglist > * { max-width: 1300px; margin-left: auto; margin-right: auto; }
   #agents:not(.one) #agdetail { display: none; }
-  .aglead { display: flex; justify-content: center; } .aglead .agcard { width: min(360px, 100%); }
-  .aggroup { position: relative; margin-top: 26px; padding: 12px 14px 14px; border: 1px solid var(--line-2); border-radius: var(--r-l); }
-  .aggroup::before { content: ""; position: absolute; left: 50%; bottom: 100%; height: 26px; border-left: 1px solid var(--line-2); }  /* the line up to the lead */
-  .aggroup h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; } .aggroup h3 .muted { font-weight: 400; font-size: 12px; margin-left: 6px; }
-  .agcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-  .agcard { font: inherit; color: var(--ink); text-align: left; display: flex; gap: 10px; align-items: flex-start; min-width: 0; padding: 11px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-1); cursor: pointer; }
-  .agcard:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--sunk) 55%, var(--card)); }
-  .agcard .tile { width: 32px; height: 32px; border-radius: 9px; font-size: 15px; }
-  .agcard.new { border-style: dashed; border-color: var(--line-2); box-shadow: none; background: none; } .agcard.new .tile { background: var(--sunk); color: var(--muted); }
-  .agtx { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-  .agtx b, #agname { font-weight: 650; overflow-wrap: anywhere; } .agtx b::first-letter, #agname::first-letter { text-transform: uppercase; }
-  .agds { font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .agmark { font-size: 11px; font-weight: 600; margin-top: 3px; padding: 0 7px; border-radius: 999px; color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 13%, transparent); }
-  .agmark.un { color: var(--ink); background: color-mix(in srgb, var(--idle) 26%, transparent); }
-  #agents.one #agbody { grid-template-columns: 226px minmax(0, 1fr); }
-  .one #aglist { padding: 12px 10px 30px; border-right: 1px solid var(--line); background: var(--card); }
-  .one .aggroup { border: 0; padding: 0; margin-top: 14px; } .one .aggroup::before, .one .aggroup h3 .muted, .one .agds { display: none; } .one .aggroup h3 { font-size: 11px; color: var(--muted); margin: 0 0 4px 8px; }
-  .one .agcards { grid-template-columns: minmax(0, 1fr); gap: 1px; } .one .aglead .agcard { width: 100%; }
-  .one .agcard { padding: 6px 8px; border-color: transparent; box-shadow: none; background: none; align-items: center; } .one .agcard .tile { width: 24px; height: 24px; border-radius: 7px; font-size: 12px; }
-  .one .agcard:hover { background: var(--sunk); } .one .agcard[aria-current] { background: color-mix(in srgb, var(--accent) 12%, transparent); } .one .agmark { margin-top: 0; }
-  @container (max-width: 640px) { #agents.one #agbody { grid-template-columns: minmax(0, 1fr); } #agents.one #aglist { display: none; } }
+  /* The list (static/js/projects.js): the Partner, a row per project, the template. Blue: changed here; soft red: left out; green: added. */
+  .agtx { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; } .agtx b, #agname, .pjhead strong { font-weight: 650; overflow-wrap: anywhere; } #agname:not(.asis)::first-letter { text-transform: uppercase; }
+  .agds { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .agmark { font-size: 11.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; } .agmark.un { color: var(--ink); background: color-mix(in srgb, var(--idle) 26%, transparent); }
+  .pjnode, .pjchip, .pjhead { font: inherit; color: var(--ink); text-align: left; cursor: pointer; min-width: 0; }
+  .pjnode { display: flex; gap: 10px; align-items: center; width: 100%; padding: 10px 12px; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow-1); }
+  .pjnode .tile { width: 32px; height: 32px; border-radius: 9px; font-size: 15px; } .pjnode:hover, .pjchip:hover { background: color-mix(in srgb, var(--sunk) 55%, var(--card)); border-color: var(--faint); }
+  .pjnode.partner { width: min(460px, 100%); border-color: var(--lead-ink); padding: 13px 16px; } .partner .tile { width: 40px; height: 40px; font-size: 19px; } .partner b { font-size: 16px; }
+  #aglist [aria-current="true"], .pjchips.flat [aria-current="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pjrow { margin-top: 16px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); box-shadow: var(--shadow-1); padding: 16px 18px; } .pjrow h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .pjrow.tpl { background: none; box-shadow: none; border: 2px dashed var(--line-2); margin-top: 28px; } .tpl .pjnode, .tpl .pjchip { border-style: dashed; background: none; box-shadow: none; }
+  .pjnone p { margin: 0 0 12px; } .pjrow .btn.primary .fi { font-size: 12px; margin-right: 4px; }
+  .pjtop { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 14px 20px; align-items: start; }
+  .pjhead { display: block; width: 100%; border: 0; background: none; padding: 0; border-radius: 6px; } .pjhead strong { font-size: 17px; } .pjhead:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+  .pjhead .nm { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; } .pjhead .fold { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 13px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; } .fold .fi { font-size: 12px; margin-right: 6px; } .pjhead .fold > .fi { margin-right: -6px; line-height: 19px; } .pjhead .goal { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+  .pjchips { display: grid; grid-template-columns: repeat(auto-fill, minmax(131px, 1fr)); gap: 10px 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); } .pjchips.flat { border: 0; padding: 0; margin-top: 6px; }
+  .pjchip { position: relative; display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 4px 4px 4px 5px; font-size: 13px; background: none; border: 1.5px solid var(--line-2); border-radius: 8px; } .pjchip > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+  .pjchip .tile { width: 24px; height: 24px; font-size: 12px; border-radius: 6px; } .pjchip.new .tile { background: var(--sunk); color: var(--muted); }
+  .pjchip.changed, .pjnode.changed { border-color: var(--you); background: color-mix(in srgb, var(--you) 7%, var(--card)); } .pjchip.added { border-color: var(--work); background: color-mix(in srgb, var(--work) 6%, var(--card)); }
+  .pjchip.left_out { border: 1px dashed color-mix(in srgb, var(--off) 50%, transparent); color: var(--off); background: none; } .left_out .tile { filter: grayscale(1); opacity: .55; }
+  .pjchip .sign { position: absolute; top: -7px; right: -6px; width: 17px; height: 17px; border-radius: 50%; font-size: 9px; display: flex; align-items: center; justify-content: center; color: var(--card); background: var(--you); } .added > .sign { background: var(--work); } .left_out > .sign { background: var(--card); color: var(--off); border: 1px solid color-mix(in srgb, var(--off) 50%, var(--card)); }
+  .pjchip .undot { position: absolute; bottom: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--idle); border: 1.5px solid var(--card); }
+  .pjtag { display: inline-block; white-space: nowrap; font-size: 12.5px; line-height: 1.35; font-weight: 600; padding: 1px 9px; border-radius: 99px; } .pjtag.changed { color: var(--you-ink); background: color-mix(in srgb, var(--you) 13%, transparent); } .pjtag.added { color: var(--work-ink); background: color-mix(in srgb, var(--work) 15%, transparent); } .pjtag.left_out { color: var(--off); border: 1px dashed color-mix(in srgb, var(--off) 50%, transparent); }
+  @container (max-width: 800px) { .pjtop { grid-template-columns: minmax(0, 1fr) 220px; } } @container (max-width: 560px) { .pjtop { grid-template-columns: minmax(0, 1fr); } }
+  /* Beside the rows where both fit, else over them; on a small window the page covers the chat too. */
+  #agents.one #agbody { grid-template-columns: minmax(0, 1fr) clamp(400px, 44%, 760px); } .one #agdetail { border-left: 1px solid var(--line-2); }
+  @container (max-width: 860px) { #agents.one #agbody { grid-template-columns: minmax(0, 1fr); } #agents.one #aglist { display: none; } .one #agdetail { border: 0; } }
+  @media (max-width: 760px) { #agents { left: 0; width: auto; } #aglist { padding: 14px 12px 30px; } .pjrow { padding: 12px; } #agents #agdetail { padding: 14px 14px 50px; } #agdetail textarea:not(.short) { height: 34vh; } #agsub { display: none; } }
+  .agx { position: sticky; top: 0; float: right; z-index: 1; margin: -4px -6px 0 8px; background: var(--bg); border-color: transparent; }
+  .agx > span { display: none; } @container (max-width: 860px) { .hbtn.agx { float: none; position: static; width: auto; padding: 0 12px; margin: 0 0 12px; border-color: var(--line); color: var(--ink); font-size: var(--fs-s); } .agx > span { display: inline; } .agx > .fi { display: none; } }
+  .pjlost { margin-bottom: 12px; }
+  .pjfrom { border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); background: var(--sunk); font-size: 13.5px; } .pjfrom .pjtag { margin-bottom: 4px; }
+  .pjplaces { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 6px; } .pjplace { display: flex; gap: 6px; } .pjplace input { flex: 1; min-width: 0; width: auto !important; } .pjplace select { max-width: 45%; min-width: 0; } .pjplace .hbtn { height: auto; }
+  #agdetail textarea.mid { height: 180px; min-height: 90px; } #agdetail > .agh { margin-top: 16px; } #agdetail > p { margin: 4px 0 10px; overflow-wrap: anywhere; } #agdetail p .link { font-size: 13.5px; text-decoration: underline; line-height: 1.7; }
   #agdetail { padding: 22px 28px 60px; } #agdetail > * { max-width: 860px; }
-  .agtop { display: flex; gap: 12px; align-items: center; font-size: 12.5px; } .agtop .tile.lg { width: 40px; height: 40px; border-radius: 11px; font-size: 19px; }
-  #agname { margin: 0; font-size: 20px; outline: none; }
+  .agtop { margin-bottom: 10px; display: flex; gap: 12px; align-items: center; font-size: 12.5px; } .agtop .tile.lg { width: 40px; height: 40px; border-radius: 11px; font-size: 19px; }
+  #agname { margin: 0; font-size: 20px; outline: none; } p#agname { font-size: 14px; }
   .agwhat { margin: 10px 0; } .agwhen { display: flex; gap: 8px; font-size: 12.5px; color: var(--muted); margin: 0 0 14px; } .agwhen .fi { line-height: 18px; font-size: 12px; }
   #agdetail .wins { margin: 4px 0 0; } .agabout { font-size: 12.5px; margin-top: 8px; }
   .agtext { margin-top: 12px; padding: 16px 20px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-l); overflow-wrap: anywhere; }

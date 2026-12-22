@@ -28,7 +28,7 @@ try {
       netOpen() {}, paneLayout() {}, fi: () => '', badge: () => '', short: s => s.split(':').pop(), md: s => s, esc: s => String(s ?? ''), document: { body: el(), addEventListener() {}, visibilityState: 'hidden' },
       askOwn: (p, o = {}) => fetch(url + p, { ...o, headers: { ...o.headers, 'X-Team-Kit-Token': token } }) })
     const js = x => vm.runInContext(x, page)
-    js(src('setup.js')); js(src('agents.js'))
+    js(src('setup.js')); js(src('agents.js')); js(src('projects.js'))
     js(`ag.sid = sid; ag.open = true`); await js('agLoad()')
     return { $, js, gone: () => js('agGone()'),
       remove: async (id, scopes) => { js(`agPick(${JSON.stringify(id)})`); const a = js('agBy(ag.sel)'); $('#agdetail').querySelectorAll = () => (scopes || []).map(s => ({ dataset: { gone: s, hash: a.tweaks[s].hash } })); await js('agRemove')({ dataset: { hash: a.hash } }) },
@@ -80,11 +80,13 @@ try {
   u.js('agPick("lead/lead"); agPick("personal/mine"); ag.ask = true'); const asks = u.js('agAsk(agBy(ag.sel))')
   await u.remove('personal/mine'); await u.undo('mine')
   need(/not saved/i.test(asks) || u.js('JSON.stringify(ag.drafts)').includes('new'), 'deleting an agent drops the unsaved text in it; the question says only "You can undo this"')
+  need(u.js('agBy("personal/mine")')?.hash === u.js('ag.drafts["personal/mine|own"]')?.hash, 'the unsaved text does not fit the agent that was put back')
   rmSync(f, { force: true }); await t.js('agLoad()')
   t.js('agPick("new"); Object.assign(ag.drafts.new, { name: "typed", description: "d", text: "first" })'); const saving = t.js('agSave()')
   t.js('ag.drafts.new.text = "first and more"'); await saving  // typed on while the save was on its way
   const left = t.js('JSON.stringify(ag.drafts)'), made = join(A, 'typed.md')
   need(left.includes('first and more') || /first and more/.test(read(made)), `typed on while a new agent was being saved: that text is gone (file ${JSON.stringify(read(made))}, drafts ${left})`)
+  t.js('ag.busy = false'); await t.js('agSave()'); need(/first and more/.test(read(made)) && t.js('ag.say') === 'Saved.' && !Object.keys(t.js('ag.drafts')).length, `saving what was typed on: ${read(made)} ${t.$('#agbad').innerHTML}`)
   rmSync(made, { force: true })
   for (const [size, text] of [['19 KB', 'long words\n'.repeat(1700)], ['27 KB', 'long words\n'.repeat(2500)], ['70 KB', 'long words\n'.repeat(6400)]]) {  // by hand a file may be longer than the page saves
     const g = join(D, 'critic.md'); writeFileSync(g, text); const x = await tab()
@@ -92,6 +94,8 @@ try {
     if (gone) await x.undo('critic')
     need(read(g) === text, `a change of ${size}: removed ${gone}, and after the undo ${read(g)?.length ?? 'no file'}: ${Object.values(x.js('ag.failed'))}`); rmSync(g, { force: true })
   }
+  writeFileSync(lead, '- mine\n'.repeat(4000)); await t.js('agLoad()'); await t.remove(LEAD, ['personal']); await t.answer('git', S); await t.undo('lead')
+  need(read(lead) === `${S}\n` + '- mine\n'.repeat(4000), `a long text beside a new answer, which must be in the part that is read: ${read(lead)?.slice(0, 80)}`); rmSync(lead, { force: true })
   const again = await tab(); writeFileSync(f, all); await again.js('agLoad()'); await again.remove('personal/mine'); writeFileSync(f, all.replace('old', 'made again')); await again.js('agLoad()'); again.js('agDrawGone()')
   need(!/Mine is deleted/.test(again.$('#agundo').innerHTML), 'the page says "Mine is deleted" beside an agent of that name that is there')
 } catch (e) { fails.push(String(e.stack || e)) } finally {

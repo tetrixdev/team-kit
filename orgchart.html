@@ -16,7 +16,7 @@
   <button id="call" type="button" title="A voice call is open: show it"><i class="dot"></i> <span id="calltext">On a call</span></button>
   <span id="live" class="muted" title="Live connection to the server"><i class="dot"></i> live</span>
   <button id="themebtn" class="hbtn icon" type="button" title="Theme"><i class="fi t-system">&#xf042;</i><i class="fi t-light">&#xf185;</i><i class="fi t-dark">&#xf186;</i></button>
-  <button id="agentsbtn" class="hbtn" type="button" title="All types of agents and their instructions" aria-pressed="false"><i class="fi" aria-hidden="true">&#xf0c0;</i>Agents</button>
+  <button id="agentsbtn" class="hbtn" type="button" title="Your projects, their teams and what each is told" aria-pressed="false"><i class="fi" aria-hidden="true">&#xf0c0;</i>Agents</button>
   <button id="setupbtn" class="hbtn icon" type="button" title="Settings" aria-label="Settings"><i class="fi" aria-hidden="true">&#xf013;</i></button>
   <select id="sessions" title="Session"></select>
   <div id="hbud" role="group" aria-label="Budgets"></div>
@@ -45,7 +45,7 @@
   <div id="panebody"><div id="panenote" hidden><b id="panenotehead"></b><span class="muted" id="panenotewhy"></span><a class="hbtn" id="panenoteopen" target="_blank" rel="noopener">Open in a new tab</a></div></div>
 </section>
 <section id="agents" role="region" aria-label="Agents" tabindex="-1" hidden>
-  <div class="ph"><button class="hbtn" type="button" id="agall" hidden>&larr; All agents</button><b>Agents</b><span class="muted" id="agsub">who can work for you, and what each is told</span><span class="acts"><button class="hbtn icon" type="button" id="agclose" title="Back to the timeline" aria-label="Back to the timeline"><i class="fi" aria-hidden="true">&#xf00d;</i></button></span></div>
+  <div class="ph"><b>Agents</b><span class="muted" id="agsub">your projects, who works on them, and what each is told</span><span class="acts"><button class="hbtn icon" type="button" id="agclose" title="Back to the timeline" aria-label="Back to the timeline"><i class="fi" aria-hidden="true">&#xf00d;</i></button></span></div>
   <div id="agundo" role="status" hidden></div>
   <div id="agbody"><nav id="aglist" aria-label="Agents"></nav><div id="agdetail"></div></div>
 </section>
@@ -115,6 +115,7 @@
 <script src="/static/js/timeline.js"></script>
 <script src="/static/js/overview.js"></script>
 <script src="/static/js/agents.js"></script>
+<script src="/static/js/projects.js"></script>
 <script src="/static/js/pane.js"></script>
 <script src="/static/js/main.js"></script>
 </body>

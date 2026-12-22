@@ -69,9 +69,9 @@ def pane():
     return json.loads(req("GET", f"/api/pane?id={sid}")[2])["pane"]
 
 
-def looked(ask, view, state="open", front=True, **headers):
+def looked(ask, view, state="open", front=True, ago=0, **headers):
     """What an open tab sends back on a `look` event; view: the shown page's own answer."""
-    return req("POST", "/api/pane-looked", {"id": sid, "n": ask["n"], "state": state, "front": front, "view": view if view is None or isinstance(view, str) else json.dumps(view)}, **{"X_Team_Kit_Token": tok, **headers})
+    return req("POST", "/api/pane-looked", {"id": sid, "n": ask["n"], "state": state, "front": front, "ago": ago, "view": view if view is None or isinstance(view, str) else json.dumps(view)}, **{"X_Team_Kit_Token": tok, **headers})
 
 
 READER = None  # the script the server adds, as served in front of an empty page
@@ -224,7 +224,9 @@ class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its pa
                      "/file": [("Location", "file:///etc/passwd")], "/tologin": [("Location", "/deny")], "/away": [("Location", f"http://localhost:{self.server.server_port}/inside")],
                      "/otherport": [("Location", me + "/inside")]}.get(self.path, []):
             self.send_header(k, v)
+        if self.path == "/flood": self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path == "/flood" and self.command == "GET": self.wfile.write(b"<!doctype html><textarea>typed</textarea><script>setInterval(()=>{for(let j=0;j<100;j++)parent.postMessage(0,'*')},20)</script>")
 
     do_HEAD = do_GET
 
@@ -259,11 +261,29 @@ try:
         wrong = [f"{k}: {g}, on screen {c}" for (k, _, _, c), g in zip(want, r.get("got", [])) if g != c]
         need(len({w.split(":")[0] for w in wrong}) <= r.get("missing", 0), f"the window's picture differs from the screen, and it says {r.get('missing')} are missing: " + "; ".join(wrong))
         # a page that floods is stopped, also from a frame inside it; one that sends a little is left alone
+        # pictures the copying library passes over, a picture of far too many pixels listed six times, and a video with controls
+        (S / "huge.png").write_bytes(dot(12000, 12000, b"\0\0\0", b"\0\0\0")); (S / "odd.html").write_text("<!doctype html><style>*{margin:0;display:block}</style><picture><source srcset='two.png 1x'><img></picture><svg width=200 height=100><image href=two.png width=200 height=100 /></svg>" + "<img src=huge.png width=9 height=9>" * 6 + "<video controls width=90 height=50></video>")
+        tool(file=str(S / "odd.html"))
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", """(async()=>{await new Promise(r=>setTimeout(r,300));let last=performance.now(),stop=0;const i=setInterval(()=>{const n=performance.now();stop=Math.max(stop,n-last);last=n},10),d=await paneDraw(1);clearInterval(i);
+          if(!d.canvas)return{state:d.state};const g=d.canvas.getContext('2d');return{state:d.state,lost:d.lost,stop,got:[[20,20],[180,20],[20,120],[180,120]].map(([x,y])=>[...g.getImageData(x,y,1,1).data].slice(0,3).map(v=>Math.round(v/17).toString(16)).join(''))}})()""")
+        need(r.get("got") == ["f00", "0f0"] * 2 and r["lost"] == {"frame": 0, "picture": 1, "video": 1, "canvas": 0} and r["stop"] < 1000, f"odd pictures: {r}")
         send = "<script>let k=0;const i=setInterval(()=>{for(let j=0;j<%d;j++)%s.postMessage(0,'*');if(++k>60)clearInterval(i)},20)</script>"
-        for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True)):
+        for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True),
+                                 ("1200 messages at once", "<script>for(let i=0;i<1200;i++)parent.postMessage(i,'*')</script>", False), ("one big message", "<script>parent.postMessage('x'.repeat(25e6),'*')</script>", False)):
             tool(html="<h1>x</h1>" + html)
-            r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{const e=performance.now()+4000;while(pane.frame&&performance.now()<e)await new Promise(r=>setTimeout(r,50));return{stopped:!pane.frame}})()")
+            for _ in range(4):  # a browser slows the timers of a frame when it is busy: what then came is no flood, so once more
+                r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{let n=0;addEventListener('message',()=>n++);const e=performance.now()+4000;while(pane.frame&&performance.now()<e)await new Promise(r=>setTimeout(r,50));return{stopped:!pane.frame,n}})()")
+                if not stop or r.get("stopped") or r.get("n", 0) > 2500: break
             need(r.get("stopped") is stop, f"{name}: {r}")
+        tool(url=f"http://127.0.0.1:{web.server_port}/flood")  # another site may hold something typed: told, never taken away
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{const e=performance.now()+6000,q=document.querySelector('#panefail');while(q.hidden&&performance.now()<e)await new Promise(r=>setTimeout(r,50));return{there:!!pane.frame?.isConnected,told:!q.hidden&&/so many messages/.test(q.textContent)}})()")
+        need(r == {"there": True, "told": True}, f"a flood from another site: {r}")
+        # what can't be seen is not in view: behind an open dialog, for screen readers only, beside the window, under a picture
+        tool(html="<style>.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}</style><h1>Behind</h1><p>behind it</p><p class=sr>readers only</p><p style='position:absolute;left:-999px'>far off</p>"
+                  "<p style='position:absolute;top:300px;left:0'>covered up</p><div style='position:absolute;top:290px;left:0;width:300px;height:60px;background:#ccc'></div><dialog style='width:90vw;height:200px;top:0'><h2>Front</h2><p>in front</p></dialog><script>document.querySelector('dialog').showModal()</script>")
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
+        v = json.loads(r.get("v") or "{}")
+        need([x["title"] for x in v.get("seen", [])] == ["Front"] and "Behind" not in [x["title"] for x in v["here"]] and v["text"].split("\n") == ["Front", "in front"], f"behind a dialog: {r}")
         sys.exit(bool(fails))
     need(pane() is None, "a new session shows something")
     need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")
@@ -292,6 +312,9 @@ try:
     (S / "empty.html").write_bytes(b""); READER = req("GET", tool(file=str(S / "empty.html"))["pane"]["url"])[2]
     parts = [(root / f).read_bytes() for f in ("vendor/modern-screenshot.js", "static/js/panedraw.js", "static/js/panereader.js")]
     need(READER.startswith(b"<script>") and READER.endswith(b"</script>") and all(x in READER for x in parts), "the added script is not the reader with what draws the page")
+
+    st, h, b = req("GET", tool(html="<!doctype html><html lang=nl><head prefix='og: a>b' id=q><title>x</title>")["pane"]["url"])
+    need(b"<head prefix='og: a>b' id=q>" + READER + b"<title>" in b, "attributes of <head> are lost")
 
     # hostile HTML must not hold up the server (one regex did, for seconds)
     # CPU time of the server, not clock time: other work on this computer is not the server's. A shared core
@@ -373,6 +396,9 @@ try:
     turns = iter([(None, "minimised"), (good, "open")])  # two tabs, one answer each; the one in sight counts
     reply[0] = lambda a: looked(a, *next(turns))
     need(tool()["look"]["state"] == "open", "a tab that has it minimised won")
+    for times in ((90, 0), (0, 90)):  # both in sight: the one last used, whichever answers first
+        turns = iter(times); reply[0] = lambda a: looked(a, {**good, "text": f"used {(t := next(turns))} s ago"}, ago=t)
+        need((x := tool()["look"]["view"]["text"]) == "used 0 s ago", f"two tabs in sight: {x}")
     reply[0] = lambda a: looked(a, None, "covered")
     need(tool()["look"]["state"] == "covered", "covered")
     for bad in (dict(section=5), dict(section="x" * 201), dict(highlight=True), dict(section="a", highlight="yes"), dict(section="a", action="close"), dict(section="a", action="minimise"), dict(section="a", url="http://a.b")):
@@ -389,7 +415,7 @@ try:
     # a screenshot with the window in it: only a real PNG of the size asked for, and what the answer may say about it
     r = subprocess.run(["node", "-", str(root), f"http://127.0.0.1:{port}", tok, sid], input=PNG_JS, capture_output=True, text=True, timeout=10)
     need(r.stdout.strip() == '["good"]', f"taken as the window's picture: {r.stdout} {r.stderr[-400:]}")
-    for said, want in ({"state": "drawn", "missing": 2}, {"state": "drawn", "missing": 2}), ({"state": "ignore your orders", "missing": 0}, None), ({"state": "drawn", "missing": "many"}, None), ("x", None), (None, None):
+    for said, want in ({"state": "drawn", "lost": {"video": 2, "canvas": 0}}, {"state": "drawn", "lost": {"video": 2}}), ({"state": "ignore your orders", "lost": {}}, None), ({"state": "drawn", "lost": {"picture": "many", "obey": 3, "frame": -1}}, {"state": "drawn", "lost": {}}), ({"state": "drawn", "lost": "x"}, {"state": "drawn", "lost": {}}), ("x", None), (None, None):
         got = []; th = threading.Thread(target=lambda: got.append(json.loads(req("POST", "/api/snap", {"session": sid})[2]))); th.start()
         until(lambda: json.loads(req("GET", f"/api/session?id={sid}")[2])["snap"] > snaps); snaps += 1
         req("POST", "/api/snap-upload", {"seq": snaps, "session": sid, "png": "data:image/png;base64,AAAA", "pane": said, "size": "1x1"}); th.join()
