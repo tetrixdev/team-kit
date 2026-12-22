@@ -260,6 +260,8 @@ try:
     v = tool()["look"]["view"]
     need(v == {"scroll": 0, "height": 0, "window": [0, 0], "percent": 0, "whole": True, "here": [{"id": "", "title": "a  b c"}], "inView": [], "text": "", "total": 0,
                "go": {"found": False, "hidden": False, "id": "i" * 100, "title": ""}, "sections": []}, f"odd fields: {v}")
+    reply[0] = lambda a: looked(a, {"asleep": True, "go": {"found": True, "id": "b", "title": "B"}})
+    need((v := tool(section="b")["look"]["view"])["asleep"] is True and v["go"]["found"], f"a tab not drawn yet: {v}")
     many = [{"id": "i", "title": "t" * 100}] * 150
     reply[0] = lambda a: looked(a, {**good, "text": "x" * 5000, "seen": many, "here": many})
     v = tool()["look"]["view"]

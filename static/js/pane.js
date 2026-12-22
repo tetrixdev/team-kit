@@ -85,15 +85,15 @@ function paneFrame(p) {
 // page has no origin to name; the ask holds nothing but the section's words.
 function paneRead(ask) {
   return new Promise(done => {
-    const ports = []; let again = 0, late = 0;
-    const end = v => { clearInterval(again); clearTimeout(late); for (const p of ports) p.close(); done(v); };
+    const ports = [], at = pane.frame; let again = 0, late = 0;
+    const end = v => { clearInterval(again); clearTimeout(late); at?.removeEventListener("load", send); for (const p of ports) p.close(); done(v); };
     const send = () => {
       const f = pane.frame, { port1, port2 } = new MessageChannel(); if (!f?.contentWindow) return;
       ports.push(port1);
       port1.onmessage = e => { if (f === pane.frame) end(typeof e.data === "string" && e.data.length <= 64000 ? e.data : null); };
       f.contentWindow.postMessage({ teamKit: "look", n: ask.n, go: ask.go, mark: ask.mark }, "*", [port2]);
     };
-    again = setInterval(send, 200); late = setTimeout(end, ask.wait * 1000, null); send();  // again: a page that is still loading hears nothing
+    again = setInterval(send, 200); late = setTimeout(end, ask.wait * 1000, null); at?.addEventListener("load", send); send();  // again: a page that is still loading hears nothing
   });
 }
 async function paneLook(ask) {

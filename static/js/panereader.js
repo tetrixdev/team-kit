@@ -33,6 +33,8 @@
       || all.find(s => plain(s.title).includes(w)) || all.find(s => each.every(x => plain(s.title).includes(x)));
   }
 
+  const titled = hit => hit.title ?? sections().find(x => x.id === hit.id || x.el === hit.el)?.title ?? "";
+
   // What scrolls: the page, or else the outermost big scrolling box in the middle of the window.
   function scroller() {
     const root = document.scrollingElement || document.documentElement, body = document.body;
@@ -96,16 +98,20 @@
     while (!(hit = find(words)) && (document.readyState !== "complete" && performance.now() < 5000 || performance.now() < 2000)) await pause(80);  // a page that is still building itself
     if (!hit) return { found: false };
     for (let d = hit.el; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
-    place(hit.el); await pause(60); place(hit.el);
+    place(hit.el); if (!document.hidden) { await pause(60); place(hit.el); }
     if (marked) mark(hit.el);
-    const s = hit.title === undefined ? sections().find(x => x.id === hit.id || x.el === hit.el) : hit;
-    return { found: true, id: tidy(hit.id, 100), title: s?.title ?? "", hidden: !drawn(hit.el) };
+    return { found: true, id: tidy(hit.id, 100), title: titled(hit), hidden: !drawn(hit.el) };
   }
 
   async function answer(ask) {
     while (document.readyState === "loading" && performance.now() < 5000) await pause(40);
     if (ask.go) while (document.readyState !== "complete" && performance.now() < 2500) await pause(40);  // pictures still move things
-    for (let i = 0; !innerHeight && i < 10; i++) await pause(40);  // just shown again
+    for (let i = 0; !innerHeight && !document.hidden && i < 10; i++) await pause(40);  // just shown again
+    if (!innerHeight) {  // a tab that was reloaded in the background gives its frame no size until somebody looks at it
+      const hit = ask.go && find(ask.go);
+      if (hit) addEventListener("resize", () => { if (last === ask.n) go(ask.go, ask.mark); }, { once: true });
+      return JSON.stringify({ asleep: true, go: ask.go ? { found: !!hit, id: tidy(hit?.id, 100), title: hit ? titled(hit) : "" } : null, sections: sections().slice(0, 120).map(name), total: 0 });
+    }
     const went = ask.go ? await go(ask.go, ask.mark) : null;
     return JSON.stringify({ ...look(), go: went });
   }

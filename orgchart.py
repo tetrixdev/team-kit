@@ -4577,6 +4577,8 @@ def pane_seen(raw):
     y, height, view = num("y"), num("height"), num("view")
     out = {"scroll": y, "height": height, "window": [num("width"), view], "percent": min(100, round(100 * y / (height - view))) if height > view else 0, "whole": height <= view + 4,
            "here": names(d.get("here"), 5), "inView": names(d.get("seen"), 30), "text": txt(d.get("text"), 700), "total": num("total")}
+    if d.get("asleep") is True:  # a background tab that has not been drawn: nothing is in view yet
+        out["asleep"] = True
     if isinstance(go := d.get("go"), dict):
         out["go"] = {"found": go.get("found") is True, "hidden": go.get("hidden") is True, **names([go], 1)[0]}
         if not out["go"]["found"]:
