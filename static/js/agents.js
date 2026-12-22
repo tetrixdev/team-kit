@@ -151,7 +151,7 @@ function agRead(a) {
       const dead = s === "personal" && n.includes("project") && rep("project");
       return `<section class="agmine"><h3>${AG_WHERE[s]}: ${rep(s) ? "your own version" : `added to the ${a.pid ? "template" : "original"}`}</h3><div class="path">${esc(a.tweaks[s].link || agPath(a, s))}</div>
         ${dead ? `<div class="warnbox">Not used here: this folder has its own version.</div>` : ""}<div class="md">${md(agText(a.tweaks[s]))}</div></section>`; }).join("");
-  } else body = `<div class="md">${md(text || "") || '<span class="muted">It has no instructions yet.</span>'}</div>`;
+  } else body = `<div class="md">${(text || "").trim() ? md(text) : '<span class="muted">It has no instructions yet.</span>'}</div>`;
   const about = !team || a.pid || ag.tab !== "now" ? "" : !n.length ? "This is the original; you have not changed it."
     : n.some(rep) ? a.source === "lead" ? "Your own version, used instead of the original." : "This is what the helper gets: the original, and after it your own version, with the word that yours counts where they differ."
     : agMine(a).length ? "The original, with your own instructions after it." : "The original, with your choices from Settings after it.";
@@ -174,7 +174,7 @@ function agActs(a) {
   const has = k => agScopes(a).some(s => agKind(a.tweaks?.[s]) === k), room = agScopes(a).some(s => agKind(a.tweaks?.[s]) !== "replace"), here = a.pid ? "here" : "of my own";
   const no = `<span class="muted">Can't be changed here: ${esc(a.why || "the file can't be written")}.</span>`;
   return `${agUnsaved(agId(a))}
-    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked)}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions ${here}`) : "")
+    <div class="row agacts">${a.locked ? `<span class="muted">Can't be changed here: ${esc(a.locked.replace(/\.$/, ""))}.</span>` : a.state === "left_out" ? agBtn("use", "Use again", "primary") : agTeam(a) ? (room ? agBtn("add", has("add") ? "Change my own instructions" : `Add instructions ${here}`) : "")
       + agBtn("replace", has("replace") ? "Change my own version" : a.source === "lead" ? "Replace with my own version" : "Add my own version that goes first")
       + (agMine(a).length ? agBtn("ask", a.pid ? "Follow the template again" : "Back to the original") : "") + (a.pid && a.source !== "lead" ? agBtn("leave", "Leave out of this project") : "")
       : a.editable ? agBtn("own", "Change") + agBtn("ask", a.pid ? "Remove from this project" : "Delete", "danger") : no}</div>${ag.bad ? `<div class="errbox" role="alert">${esc(ag.bad)}</div>` : ""}`;

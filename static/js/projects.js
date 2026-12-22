@@ -52,8 +52,8 @@ function pjRow(p) {
   const id = "p/" + p.id, places = p.places || [];
   return `<section class="pjrow" aria-label="${esc(p.name)}"><div class="pjtop"><button type="button" class="pjhead" ${pjCur(id)}><span class="nm"><strong>${esc(p.name)}</strong>${pjUn(id)}</span>
       ${p.broken ? `<span class="goal bad">${esc(p.broken)}</span>` : `<span class="fold">Places: ${places.length ? places.map(x => `<span>${fi("f07b")}${esc(pjPlace(x))}</span>`).join("") : "No folders"}</span>
-      ${p.goal ? `<span class="goal"><span class="muted">Goal:</span> ${esc(p.goal)}</span>` : ""}${p.effect === "later" ? `<span class="fold">${fi("f017")}<span>Not used yet: it has no folder${places.length ? " on this computer" : ""}.</span></span>` : ""}`}</button>${p.lead ? pjLead(pjMember(p, p.lead), `For ${p.name}`) : ""}</div>
-    ${p.members?.length ? `<div class="pjchips">${p.members.map(m => pjChip(pjMember(p, m))).join("")}</div>` : ""}</section>`;
+      ${p.goal ? `<span class="goal"><span class="muted">Goal:</span> ${esc(p.goal)}</span>` : ""}${p.effect === "later" ? `<span class="fold">${fi("f017")}<span>Not used yet: it has no folder${places.length ? " on this computer" : ""}.</span></span>` : ""}`}</button>${p.lead && !p.broken ? pjLead(pjMember(p, p.lead), `For ${p.name}`) : ""}</div>
+    ${p.members?.length && !p.broken ? `<div class="pjchips">${p.members.map(m => pjChip(pjMember(p, m))).join("")}</div>` : ""}</section>`;
 }
 const pjNew = () => `<button type="button" class="btn primary" ${pjCur("p/new")}>${fi("2b")} New project${ag.drafts["p/new"] && agDirty(ag.drafts["p/new"]) ? " (not saved yet)" : ""}</button>`;
 function pjList() {
@@ -122,7 +122,7 @@ function pjPanel(d) {  // null: not one of this file's panels
     <div class="row agacts">${agBtn("editp", "Edit project")}<button class="btn" type="button" data-ag="add/${esc(pid)}">Add a member</button>${agBtn("ask", "Delete", "danger")}</div>
     <h3 class="agh">Goal</h3><p>${esc(p.goal) || '<span class="muted">None written yet.</span>'}</p><h3 class="agh">Places</h3><p>${p.places.map(x => esc(pjPlace(x))).join("<br>") || "No folders"}</p>
     ${(p.notes || []).map(n => `<div class="warnbox">${esc(n)}</div>`).join("")}
-    <h3 class="agh">Instructions for everyone on this project</h3><div class="agtext"><div class="md">${md(p.instructions) || '<span class="muted">None written yet.</span>'}</div></div>
+    <h3 class="agh">Instructions for everyone on this project</h3><div class="agtext"><div class="md">${p.instructions?.trim() ? md(p.instructions) : '<span class="muted">None written yet.</span>'}</div></div>
     <h3 class="agh">Team</h3><p>${own.length ? own.map(m => `<button type="button" class="link" data-ag="m/${esc(pid)}/${esc(m.type)}">${esc(m.source === "lead" ? "Lead" : pjTitle(short(m.name)))}</button> ${pjTag(m.state)}`).join("<br>") + "<br>Everyone else follows the template." : "Exactly the template."}</p>
     ${orphans.map((o, i) => `<div class="warnbox"><b>${esc(pjTitle(short(o.name)))}</b>: ${o.kind === "added" ? "added here, but the template now has a member of this name, which is the one in use." : "you wrote a text for it here, but the template has no such member any more."}<div class="preview">${esc(o.kind === "added" ? o.entry.original : agText(o.change))}</div><div class="row"><button type="button" class="btn" data-do="orphan" data-i="${i}">Remove this text</button></div></div>`).join("")}`;
 }
