@@ -189,7 +189,9 @@ def frontmatter(path):
 def definitions(cwd):
     """Agent roles: this plugin's, the user's, and the project's."""
     defs = {}
-    sources = [(HERE / "agents", "team-kit:"), (HOME / ".claude" / "agents", "")]
+    here = project_match(cwd)  # the hook adds its members as this plugin's
+    sources = [(here["dir"] / "agents", "team-kit:")] if here and not here["broken"] else []
+    sources += [(HERE / "agents", "team-kit:"), (HOME / ".claude" / "agents", "")]
     if cwd:
         sources.append((Path(cwd) / ".claude" / "agents", ""))
     for folder, prefix in sources:
@@ -1100,13 +1102,18 @@ def removed_view(sid):
 def tweak_write(sid, body):
     """One change: write or delete <name>.md in one scope's folder. backup: keep the text that is there now first.
     restored: this text puts that backup back. The caller holds writing()."""
-    scope, name, action = body.get("scope"), body.get("name"), body.get("action")
+    scope, name = body.get("scope"), body.get("name")
     dirs = tweak_dirs(sid)
     if scope not in dirs:
         return {"ok": False, "error": "unknown scope" if scope != "project" else "this session has no project folder (it runs in the home folder)"}
-    d = dirs[scope]
     if name not in tweak_names():
         return {"ok": False, "error": "unknown name: use lead or a team-kit role"}
+    return tweak_change(dirs[scope], scope, name, body)
+
+
+def tweak_change(d, scope, name, body):
+    """tweak_write for one folder and a name that was checked."""
+    action = body.get("action")
     f = d / f"{name}.md"
     old = tweak_read(f)
     # The page must say which version it saw (base: the file's hash; "" or null when there was
@@ -1215,9 +1222,9 @@ def tweak_view(f):
 def agent_effective(role, original, dirs, project=None, team=None):
     """What the lead, or a new helper of a team-kit role, gets: its instructions and what the tweak files make of
     them. A role's own instructions always stay (a hook can't take them away); a replacement comes after them,
-    in the task, and says that it goes first. project: its goal and instructions come after its changes and before
-    those of the folder; the lead also gets who is added or left out (team)."""
-    base, adds, notes, after = None, [], [], []
+    in the task, and says that it goes first. project: its goal and instructions come after its changes; the lead
+    also gets who is added or left out (team). A folder's own files (the hook puts them last) are not in dirs then."""
+    base, adds, notes = None, [], []
     for scope, d in dirs.items():
         label = "personal, ~/.claude/team-kit" if scope == "personal" else f"project {project['name']}, {home_short(d)}" if scope == "team" else f"this project, {d}"
         t = tweak_apply(d / f"{role}.md", f"{label}/{role}.md")
@@ -1226,15 +1233,14 @@ def agent_effective(role, original, dirs, project=None, team=None):
             if t["replace"]:
                 base, adds = t, []
             else:
-                (after if project and scope == "project" else adds).append(t)
+                adds.append(t)
         if scope != "team" and role in ("lead", "challenger") and (d / "explorer.md").exists():
             notes.append(f"{label}/explorer.md is not read: the Explorer role was renamed to Challenger. Rename the file to challenger.md.")
-    listed = lambda ts: "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in ts)
-    added, block = listed(adds), ""
+    added, block = "\n\n".join(f"### From {t['label']}\n\n{t['text']}" for t in adds), ""
     if project:
         block, more = project_block(project, team)
         notes += more
-        block = f"\n\n{block}" + (f"\n\n## Additions from this folder\n\n{listed(after)}" if after else "")
+        block = f"\n\n{block}"
     noted = "\n\n## Notes from team-kit about these files\n\nTell the person, they may not know:\n" + "\n".join(f"- {n}" for n in notes) if notes else ""
     if role == "lead":
         own_text = base and base["text"].replace("{{root}}", str(HERE))
@@ -1429,11 +1435,17 @@ def agent_compose(old, fields, text):
 def agent_write(sid, body):
     """One change to an own agent file: create, save, delete, or restore a deleted one. The page names a scope and an
     agent; the file is looked up here, never taken from the page. The caller holds writing()."""
-    no = lambda why, **more: {"ok": False, "error": why, **more}
-    scope, name, action = body.get("scope"), body.get("name"), body.get("action")
+    scope = body.get("scope")
     dirs = agent_scopes(sid).get(scope) if isinstance(scope, str) else None
     if not dirs:
-        return no("this session has no project folder (it runs in the home folder)" if scope == "project" else "unknown scope")
+        return {"ok": False, "error": "this session has no project folder (it runs in the home folder)" if scope == "project" else "unknown scope"}
+    return agent_change(dirs, scope, body)
+
+
+def agent_change(dirs, scope, body):
+    """agent_write for the agent files in these folders; a new one goes in the first."""
+    no = lambda why, **more: {"ok": False, "error": why, **more}
+    name, action = body.get("name"), body.get("action")
     if action not in ("create", "save", "delete", "restore"):
         return no("unknown action")
     if not isinstance(name, str) or not name:
@@ -1444,7 +1456,7 @@ def agent_write(sid, body):
     text = body["text"].replace("\r\n", "\n").replace("\r", "\n").strip() if body.get("text") is not None else None
     if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "".join(fields.values())) or re.search(r"\n", fields.get("model", "") + fields.get("tools", "")):
         return no("the description, model or tools hold a character that can't be stored")
-    old = agent_files(sid, scope).get(name)
+    old = agent_files_in(dirs, scope).get(name)
     now = lambda: agent_view(old, scope) if old else None
     if action in ("create", "restore"):
         if old:
@@ -1593,7 +1605,7 @@ def place_real(path):
     """Where a place on this computer really is, or None when it is no whole path."""
     if path == "~" or path.startswith("~/"):
         path = str(HOME) + path[1:]
-    return os.path.realpath(path) if os.path.isabs(path) else None
+    return os.path.realpath(re.sub(r"\A/+", "/", path)) if os.path.isabs(path) else None
 
 
 def project_match(cwd):
@@ -1631,9 +1643,10 @@ def member_locked(name, m):
 
 
 def project_added(p, template):
-    """(the members added in this project {name: agent_file}, those that can't be used because the template has the name)"""
+    """(the members added in this project {name: agent_file}, those that can't be used: the template has the name, or
+    the file is too big)"""
     have, taken = agent_files_in([p["dir"] / "agents"], "project"), {n.lower() for n in template} | {"lead"}
-    good = lambda n: n.lower() not in taken and MEMBER_NAME.fullmatch(n)
+    good = lambda n: n.lower() not in taken and MEMBER_NAME.fullmatch(n) and len(have[n]["raw"]) <= AGENT_MAX
     return {n: a for n, a in sorted(have.items()) if good(n)}, {n: a for n, a in sorted(have.items()) if not good(n)}
 
 
@@ -1691,7 +1704,7 @@ def project_view(p, template, lead):
     orphans = [{"kind": "change", "name": f.stem, "change": t} for f in sorted(d.glob("*.md")) if f.stem not in OWN_FILES and f.stem not in template and MEMBER_NAME.fullmatch(f.stem) and (t := tweak_view(f))]
     orphans += [{"kind": "added", "name": n, "entry": {**agent_view(a, "added"), "state": "added"}} for n, a in clash.items()]
     notes += [f"There are changes here for {o['name']}, who is not in the template any more." if o["kind"] == "change" else
-              f"{o['name']} was added here, but the template has that name now. The one from the template is used." for o in orphans]
+              f"{o['name']} was added here, but can't be used: the template has that name now, or its file has an odd name or is too big." for o in orphans]
     return {"id": p["id"], "name": p["name"], "goal": p["goal"], "places": places, "instructions": (p["instructions"] or {}).get("text", ""), "hash": project_hash(p), "order": p["order"],
             "effect": "place" if any(x["machine"] == "local" for x in places) else "later", "broken": p["broken"], "notes": ([p["broken"]] if p["broken"] else []) + notes, "dir": home_short(d),
             "lead": member("lead", lead, "lead"), "members": members, "orphans": orphans}
@@ -1702,7 +1715,294 @@ def projects_view(sid):
     projects = projects_read()
     machines = ["local"] + [s["name"] for s in res_sources(session_cwd(sid))[0] if s["kind"] == "machine" and s.get("ssh") and s["name"] != "local"]
     return {"ok": True, "current": here and here["id"], "partner": {"later": True}, "machines": machines, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "dir": home_short(PROJECTS_DIR),
-            "projects": [project_view(p, template, lead) for p in projects], "removed": []}
+            "projects": [project_view(p, template, lead) for p in projects], "removed": projects_removed(projects)}
+
+
+def projects_removed(projects):
+    """What was removed from the projects and can be put back, newest first: a project, a change, an added member."""
+    whole = digest(os.fsencode(PROJECTS_DIR))
+    places = {digest(os.fsencode(p["dir"])): ("change", p) for p in projects}
+    places.update({digest(os.fsencode(p["dir"] / "agents")): ("member", p) for p in projects})
+    out, seen, ids = [], set(), {p["id"] for p in projects}
+    try:
+        names = os.listdir(AGENT_BIN)
+    except OSError:
+        return []
+    found = [m for n in names if (m := BACKUP.fullmatch(n) or PROJECT_BACKUP.fullmatch(n)) and m[3] == "project"]
+    for m in sorted(found, key=lambda m: (m[1], int(m[2] or 0)), reverse=True):
+        kept, key = AGENT_BIN / m[0], (m[4], m[5])
+        kind, p = ("project", None) if m[4] == whole and not m[5].endswith(".md") else places.get(m[4], (None, None))
+        if not kind or key in seen:
+            continue
+        seen.add(key)
+        try:
+            at = time.mktime(time.strptime(m[1], "%Y%m%d-%H%M%S"))
+            if kind == "project":
+                if m[5] in ids or not kept.is_dir():
+                    continue
+                was = project_read(m[5], kept)
+                pid, title, name, text = m[5], was["name"], was["name"], (was["instructions"] or {}).get("text", "")
+            else:
+                pid, title, name, text = p["id"], p["name"], m[5][:-3], kept.read_bytes().decode("utf-8", "replace")
+                if os.path.lexists(p["dir"] / ("agents" if kind == "member" else "") / m[5]):
+                    continue  # there is something in its place again
+        except (OSError, ValueError, OverflowError):
+            continue
+        out.append({"kind": kind, "project": pid, "projectName": title, "name": name, "backup": home_short(kept), "text": text, "at": at})
+    return out
+
+
+PROJECT_BACKUP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?-(project)-([0-9a-f]{16})-([a-z0-9][a-z0-9-]{0,39})")
+MACHINE = re.compile(r"[^\W_][\w .@:-]{0,79}")  # a name to show and to look up; no letter a shell would act on
+
+
+def project_clean(body):
+    """(the fields of a create or save that were given, checked; what is wrong with them: (sentence, field) or None)"""
+    out = {}
+    for k, most in (("name", 80), ("goal", 2000), ("instructions", None)):
+        v = body.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, str):
+            return out, (f"the {k} must be text", k)
+        v = v.replace("\r\n", "\n").replace("\r", "\n").strip(JS_SPACE)
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:
+            return out, (f"the {k} hold{'s' if k != 'instructions' else ''} half an emoji, which can't be stored: take it out and save again", k)
+        if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", v) or k == "name" and re.search("[\n\t\u2028\u2029]", v):
+            return out, (f"the {k} hold{'s' if k != 'instructions' else ''} a character that can't be stored", k)
+        if most and len(v) > most:
+            return out, (f"the {k} is too long: at most {most} letters", k)
+        out[k] = v
+    if out.get("name") == "":
+        return out, ("a project needs a name", "name")
+    if body.get("places") is not None:
+        ps, places = body["places"], []
+        if not isinstance(ps, list) or len(ps) > 50:
+            return out, ("the places must be a list of at most 50", "places")
+        for p in ps:
+            m, at = (p.get("machine"), p.get("path")) if isinstance(p, dict) else (None, None)
+            if not isinstance(m, str) or not isinstance(at, str):
+                return out, ("a place needs a machine and a folder", "places")
+            m, at = m.strip(), at.strip()
+            if not MACHINE.fullmatch(m):
+                return out, (f"{m[:80]!r} can't be the name of a machine", "places")
+            if not re.match(r"/|~(/|\Z)|[A-Za-z]:[\\/]", at) or len(at) > 1000 or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", at) or m == "local" and not place_real(at):
+                return out, (f"{at[:80]!r} is not a whole folder path: start it with / or ~/", "places")
+            one = {"machine": m, "path": at.rstrip("/") or "/"}
+            if place_key(one) not in map(place_key, places):
+                places.append(one)
+        out["places"] = places
+    return out, None
+
+
+def instructions_big(text):
+    size = len(text.encode("utf-8")) + 1
+    return f"the instructions are too big: {size} bytes, the most is {TWEAK_MAX} (20 KB)" if size > TWEAK_MAX else None
+
+
+def place_key(p):
+    """Two places with the same key are one folder. On another machine only the spelling can be compared."""
+    return (p["machine"], place_real(p["path"]) if p["machine"] == "local" else p["path"].rstrip("/") or "/")
+
+
+def project_place_taken(places, but):
+    """Another project that has one of these places: in both, it would not be clear which one a session is in."""
+    keys = {place_key(p): p["path"] for p in places}
+    for o in projects_read():
+        for p in o["places"] if o["id"] != but else ():
+            if place_key(p) in keys:
+                return f"{keys[place_key(p)]} is a place of the project {o['name']!r} already; a folder can be in one project only"
+    return None
+
+
+def project_data(j):
+    return (json.dumps(j, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def project_id(name):
+    """A folder name for a new project: from its name, and never one that is there or can still be put back."""
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    stem = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:34].strip("-") or "project"
+    kept = {m[5] for f in AGENT_BIN.glob("*-project-*") if (m := PROJECT_BACKUP.fullmatch(f.name))}
+    n, pid = 1, stem
+    while os.path.lexists(PROJECTS_DIR / pid) or pid in kept:
+        n += 1
+        pid = f"{stem}-{n}"
+    return pid
+
+
+def project_write(sid, body):
+    """One change to the projects. The page names a project and a member; the files are looked up here, never taken
+    from the page. Nothing is started by it. The caller holds writing()."""
+    no = lambda why, **more: {"ok": False, "error": why, **more}
+    action, name = body.get("action"), body.get("name")
+    if any(v is not None and not isinstance(v, str) for v in (body.get(k) for k in ("id", "hash", "base", "backup" if action == "restore" else "id"))):
+        return no("every field must be text")
+    if action in ("create", "save"):
+        new, wrong = project_clean(body)
+        if wrong:
+            return no(wrong[0], field=wrong[1])
+    if action == "create":
+        if not new.get("name"):
+            return no("a project needs a name", field="name")
+        taken = project_place_taken(new.get("places", []), None)
+        if taken:
+            return no(taken, field="places")
+        if instructions_big(new.get("instructions", "")):
+            return no(instructions_big(new["instructions"]), field="instructions")
+        pid = project_id(new["name"])
+        order = max([p["order"] for p in projects_read()], default=0)
+        j = {"format": PROJECT_FORMAT, "id": pid, "name": new["name"], "goal": new.get("goal", ""), "places": new.get("places", []), "left_out": [], "order": int(order) + 1}
+        tmp = None
+        try:  # whole or not at all: made under a name that is no project's, then renamed
+            PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=PROJECTS_DIR))
+            tmp.chmod(0o755)
+            err = put_file(tmp / "project.json", project_data(j), False) or new.get("instructions") and put_file(tmp / "instructions.md", (new["instructions"] + "\n").encode(), False)
+            if err:
+                raise OSError(0, err)
+            tmp.rename(PROJECTS_DIR / pid)
+        except OSError as e:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+            return no(f"could not make the project: {e.strerror}")
+        return {"ok": True, "id": pid, "hash": project_hash(project_read(pid, PROJECTS_DIR / pid))}
+    if action == "restore":
+        return project_restore(body.get("backup"))
+    pid = body.get("id")
+    d = project_dirs().get(pid)
+    if not d:
+        return no("that project is not there any more", conflict=True, current=None)
+    p, template = project_read(pid, d), template_members()
+    whole = lambda: project_view(project_read(pid, d), template, lead_view())
+    if action in ("save", "delete") and (body.get("hash") or "") != project_hash(p):
+        return no("the project changed since the page read it; reload and try again", conflict=True, current=whole())
+    if action == "delete":
+        stem, stamp, n = f"project-{digest(os.fsencode(PROJECTS_DIR))}-{pid}", time.strftime("%Y%m%d-%H%M%S"), 0
+        while os.path.lexists(kept := AGENT_BIN / f"{stamp}{f'-{n}' if n else ''}-{stem}"):
+            n += 1
+        try:
+            AGENT_BIN.mkdir(parents=True, exist_ok=True)
+            d.rename(kept)
+        except OSError as e:
+            return no(f"could not delete: {e.strerror}")
+        return {"ok": True, "deleted": True, "backup": home_short(kept)}
+    if p["broken"]:
+        return no(p["broken"] + " Repair that file, or delete the project (it can be put back).")
+
+    def put_json(**changes):
+        data = project_data({**p["json"], "format": p["json"].get("format", PROJECT_FORMAT), **changes})
+        if len(data) > PROJECT_MAX:
+            return "the project is too big"
+        return put_file(d / "project.json", data, True) if data != p["raw"] else None
+    if action == "save":
+        taken = project_place_taken(new.get("places", []), pid)
+        if taken:
+            return no(taken, field="places")
+        f, old, more = d / "instructions.md", p["instructions"], {}
+        text = new.pop("instructions", None)
+        if text is not None and text != (old["text"].replace("\r\n", "\n").strip(JS_SPACE) if old else ""):
+            if old and old["why"]:
+                return no(old["why"], field="instructions")
+            if instructions_big(text):
+                return no(instructions_big(text), field="instructions")
+            if text:
+                err = put_file(f, (text + "\n").encode("utf-8"), bool(old))
+            else:
+                kept, err = backup_make(f, "project", f.read_bytes())
+                if not err:
+                    more["backup"] = home_short(kept)
+                    f.unlink()
+            if err:
+                return no(err)
+        err = put_json(**new)
+        return no(err) if err else {"ok": True, "id": pid, "hash": project_hash(project_read(pid, d)), **more}
+    if action == "order":
+        n = body.get("order")
+        if not isinstance(n, (int, float)) or isinstance(n, bool) or not abs(n) < 1e9:
+            return no("the order must be a number")
+        err = put_json(order=n)
+        return no(err) if err else {"ok": True, "id": pid, "hash": project_hash(p)}
+    if not isinstance(name, str) or not name:
+        return no("which agent?")
+    added, clash = project_added(p, template)
+    if action in ("leave_out", "use"):
+        if action == "leave_out" and name not in template:
+            return no("an agent that was added here is taken away with remove" if name in added else "there is no such agent in the template")
+        out = [n for n in p["left_out"] if n != name] + ([name] if action == "leave_out" else [])
+        err = put_json(left_out=out)
+        return no(err) if err else {"ok": True, "id": pid, "hash": project_hash(p)}
+    if action == "add" or action == "remove" or action == "member" and name in added:
+        if action == "add" and (name.lower() in {n.lower() for n in template} or name == "lead"):
+            return no("the template has an agent of that name; change it in this project instead", field="name")
+        answer = agent_change([d / "agents"], "project", {**body, "action": {"add": "create", "remove": "delete", "member": "save"}[action]})
+        if answer.get("current"):
+            answer["current"] = {**answer["current"], "source": "added", "state": "added", "type": f"team-kit:{name}"}
+        return answer
+    if action == "member" and name != "lead":
+        if name not in template:
+            return no("that agent is not there any more", conflict=True, current=None)
+        if member_locked(name, template[name]):
+            return no(member_locked(name, template[name]))
+    if action in ("member", "reset"):
+        if name.lower() == "instructions" or not MEMBER_NAME.fullmatch(name):
+            return no("there is no such agent")
+        return tweak_change(d, "project", name, {"text": body.get("text"), "base": body.get("base"), "backup": body.get("backup") or action == "reset", "action": "write" if action == "member" else "delete"})
+    return no("unknown action")
+
+
+def project_restore(ref):
+    """Puts back what a backup holds: a project with all its files, a change, or an added member; never over something."""
+    no = lambda why, **more: {"ok": False, "error": why, **more}
+    base = (ref or "").rpartition("/")[2]
+    m = PROJECT_BACKUP.fullmatch(base)
+    if m and m[4] == digest(os.fsencode(PROJECTS_DIR)) and ref == home_short(AGENT_BIN / base):
+        kept, to = AGENT_BIN / base, PROJECTS_DIR / m[5]
+        if not kept.is_dir() or kept.is_symlink():
+            return no("the backup is gone, or was put back already")
+        if os.path.lexists(to):
+            return no("there is a project in that folder again", conflict=True, current=None)
+        was = project_read(m[5], kept)
+        taken = project_place_taken(was["places"], None)
+        if taken:
+            return no(taken + ". Take it out of that project first", field="places")
+        try:
+            PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+            kept.rename(to)
+        except OSError as e:
+            return no(f"could not put it back: {e.strerror}")
+        return {"ok": True, "id": m[5], "hash": project_hash(project_read(m[5], to))}
+    kept, m = backup_find(ref, "project")
+    if not kept or not kept.is_file():
+        return no("the backup is gone, or was put back already")
+    for pid, d in project_dirs().items():
+        for sub in ("", "agents"):
+            if digest(os.fsencode(d / sub)) != m[4]:
+                continue
+            to, name = d / sub / m[5], m[5][:-3]
+            if sub:
+                a = agent_file(kept, "backup")
+                if not a:
+                    return no("the backup is not of an agent")
+                name = a["name"]
+                if name.lower() in {n.lower() for n in template_members()} or name in agent_files_in([d / sub], "project"):
+                    return no("there is an agent of that name again", conflict=True, current=None)
+            if os.path.lexists(to):
+                return no("there is something in its place again", conflict=True, current=None if sub else tweak_view(to))
+            raw = kept.read_bytes()
+            err = put_file(to, raw, False)
+            if err:
+                return no(err)
+            try:
+                to.chmod(kept.stat().st_mode & 0o777)
+            except OSError:
+                pass
+            backup_used(kept)
+            return {"ok": True, "id": pid, "name": name, "hash": digest(raw)}
+    return no("the project it belongs to is not there; put that back first")
 
 
 # ---- Resources: the team's machines and outside services (README, "Resources") ----
@@ -5209,10 +5509,10 @@ class H(BaseHTTPRequestHandler):
             return self.pane_post()
         if u.path == "/api/pane-looked":
             return self.pane_looked()
-        if u.path in ("/api/tweaks", "/api/agents"):
+        if u.path in ("/api/tweaks", "/api/agents", "/api/projects"):
             if not self.token_ok():
                 return self.send_error(403)
-            write = tweak_write if u.path == "/api/tweaks" else agent_write
+            write = {"/api/tweaks": tweak_write, "/api/agents": agent_write, "/api/projects": project_write}[u.path]
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 if not 0 <= n <= 6 * 5 * TWEAK_MAX + 4096:  # the longest text put back, each letter written as \u0000
