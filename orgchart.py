@@ -1681,10 +1681,11 @@ def project_view(p, template, lead):
     team, notes = project_team(p, template, added), []
 
     def member(name, a, kind):
-        change = tweak_view(d / f"{name}.md") if kind != "added" and not member_locked(name, a) else None
+        can = kind != "added" and not member_locked(name, a)  # an added one's file is its own: nothing to change beside it
+        change = tweak_view(d / f"{name}.md") if can else None
         state = "added" if kind == "added" else "left_out" if name in p["left_out"] and kind != "lead" else "changed" if change and change["body"] else "template"
         base = agent_effective(name, a["original"], home) if kind in ("lead", "role") else a["original"]
-        dirs = {**(home if kind != "own" else {}), "team": d} if kind != "added" else {}
+        dirs = {**(home if kind != "own" else {}), **({"team": d} if can else {})}
         return {**{k: v for k, v in a.items() if k != "tweaks"}, "state": state, "change": change, "locked": member_locked(name, a) if kind == "own" else None, "original": base,
                 "effective": base if p["broken"] else agent_effective(name, a["original"], dirs, p, team if kind == "lead" else None)}
     members = [member(n, a, "role" if a["source"] == "plugin" else "own") for n, a in template.items()]
@@ -1932,7 +1933,7 @@ def project_write(sid, body):
     if action in ("leave_out", "use"):
         if action == "leave_out" and name not in template:
             return no("an agent that was added here is taken away with remove" if name in added else "there is no such agent in the template")
-        out = [n for n in p["left_out"] if n != name] + ([name] if action == "leave_out" else [])
+        out = [n for n in p["left_out"] if n != name] if action == "use" else p["left_out"] + [name] * (name not in p["left_out"])
         err = put_json(left_out=out)
         return no(err) if err else {"ok": True, "id": pid, "hash": project_hash(p)}
     if action == "add" or action == "remove" or action == "member" and name in added:

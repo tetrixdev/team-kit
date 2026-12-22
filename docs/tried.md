@@ -391,3 +391,12 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - The test that two page servers share one lock now holds the lock itself: sixteen saves at once missed a broken lock once on a busy computer.
 - **Projects on the Agents page** (stayed): a project's member is read by `agents.js` as an agent with one scope of its own (`here`), so the editor, drafts, two-tab warning and undo are the same code as for the template; `projects.js` only draws the rows and a project's own panel and form. In a clash on a project, "Put mine under it" takes the saved name, goal and places where they were not touched here (before, it silently put the old goal back).
 - **Narrow list beside an open agent** (went): the rows stay beside the panel from 860 px, below that the panel takes their place; under 760 px the page also covers the chat, which left it only 234 px on a phone.
+- **Projects, the server and the hooks** (stayed): `/api/projects` in `orgchart.py`, the project part in `hooks/register.ts`, `tools/test-projects.py`.
+  - Added members are registered with Claude Code's own `$.agent.register` as `team-kit:<name>`, so they have their own instructions, model and tools. Went: telling the lead to paste their text into the task of a general helper.
+  - Left-out members are named in the lead's text and stay startable. Blocking them (`agent.offer`) is possible, but then the person could not ask for one either.
+  - The goal and instructions go to every member, not only to the lead: a rule such as "never change a price" must reach who does the work.
+  - The hash a save must name covers name, goal, places and instructions, not who is left out or the order, so leaving someone out never makes a text being typed a conflict.
+  - A damaged `project.json` is not repaired or guessed at. Both sides check every field, because a wrong guess would silently give a session the wrong project.
+  - The test found: an own agent named "instructions" was shown with the project's instructions as its change; leaving someone out twice changed the order of the list.
+  - A project is deleted by a rename of its whole folder, and made under a hidden name first, so there is never half a project.
+  - A live test with a home folder of its own needs a login. Setting only `CLAUDE_CONFIG_DIR` to the real folder gives one, but Claude Code then writes a `.claude.json` and a session log there: don't.
