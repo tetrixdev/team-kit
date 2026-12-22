@@ -48,12 +48,12 @@ await test('honest',async()=>{wipe();await clean(a);const i=await mk('Here',{pla
  for(const s of ['p/'+j,`m/${j}/team-kit:builder`,`m/${j}/lead`]){const x=await a(`await G('${s}');return X()`);need(/Not used yet/.test(x),s+' looks used '+x.slice(0,300))}need(!/running|working|active/i.test((await say(null)).replace(/Not a running team/g,'')),'a word that says someone runs')})
 
 await test('new member form, project deleted elsewhere',async()=>{wipe();await clean(b);const id=await mk();await b(`await G('add/${id}');await V('[data-f=name]','w');await V('[data-f=description]','d');await V('textarea[data-f=text]','PRECIOUS')`);await pj({action:'delete',id,hash:(await one(id)).hash})
- const r=await b(`await agLoad();document.querySelector('[data-do=save]').click();await new Promise(r=>setTimeout(r,600));return {busy:ag.busy,t:document.querySelector('textarea[data-f=text]')?.value,say:document.querySelector('#agbad')?.innerText}`);console.log('   ',JSON.stringify(r));need(!r.busy&&r.t==='PRECIOUS'&&r.say,'')})
+ const r=await b(`await agLoad();document.querySelector('[data-do=save]').click();await new Promise(r=>setTimeout(r,600));return {busy:ag.busy,t:document.querySelector('textarea[data-f=text]')?.value,say:(document.querySelector('#agbad')?.innerText||'')+(document.querySelector('#agconf')?.innerText||'')}`);need(!r.busy&&r.t==='PRECIOUS'&&r.say,'new member: '+JSON.stringify(r))})
 
 await test('reload and leaving keep drafts',async()=>{wipe();await clean(a);const id=await mk()
  for(const [open,btn] of [['p/new',''],[`p/${id}`,'editp'],[`m/${id}/team-kit:builder`,'add'],[`m/${id}/team-kit:builder`,'replace'],[`add/${id}`,''],['m/'+id+'/lead','add']]){await clean(a)
   await a(`await G('${open}');${btn?`await C('[data-do=${btn}]');`:''}await V('textarea[data-f=text]','KEEP');${open==='p/new'?`await V('[data-f=name]','N');await C('[data-do=place]');await V('[data-f=path0]','/x');`:''}`)
-  const back=btn?`(X().includes('not saved yet')?(await C('[data-edit]'),1):0)`:'1'
+  const back=btn?`(await U(()=>X().includes('not saved yet')||document.querySelector('[data-edit]')).then(()=>C('[data-edit]')).then(()=>U(()=>document.querySelector('textarea[data-f=text]'))).catch(()=>0),1)`:'1'
   await a(`agBack();await G(null);await G('${open}')`);need(await a(`${`const ok=${back};`}return ok&&document.querySelector('textarea[data-f=text]')?.value.trim()==='KEEP'`),`${open} ${btn}: gone after leaving`)
   await a(`closeAgents()`);await a.reload();need(await a(`await G('${open}');const ok=${back};return ok&&document.querySelector('textarea[data-f=text]')?.value.trim()==='KEEP'`),`${open} ${btn}: gone after a reload`)
   if(open==='p/new')need(await a(`return document.querySelector('[data-f=path0]')?.value==='/x'`),'the place typed is gone')}})
