@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds review.html and COVERAGE.md from the profiles in this folder.
   build.py                  both files, after a check that every profile is complete
+  build.py --online FILE    also writes the page to FILE, to put online: one file, nothing loaded from outside
   build.py --prompts DIR    also writes each role's prompt (role + shared, above the JUDGE line) to DIR
 """
 import html, os, re, sys
@@ -205,6 +206,9 @@ Made by `build.py`, which looks up each rule of the present files word for word 
     return head + '\n' + '\n\n'.join(out) + '\n', tot
 
 CSS = '''
+.grp{font-size:20px;margin:26px 0 4px}.dec small{display:block;font-size:14.5px;color:var(--soft);margin-top:3px}.dec details{margin:10px 0 0}.dec li{margin:6px 0}
+.mk{display:inline-block;font-size:12px;font-weight:600;line-height:1.5;padding:0 7px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}.mk.measured{color:var(--e)}.mk.estimate{color:var(--g)}.mk.unknown{color:var(--p)}
+.words dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 24px;margin:10px 0 0}.words dt{font-weight:700}.words dd{margin:0}
 .tree{display:grid;justify-items:center;gap:4px;margin:14px 0}.tree i{font-style:normal;font-size:24px;line-height:1.1;color:var(--acc);font-weight:700}.tree b{display:block;font-size:18px}
 .me,.pa,.ps>div{border:2px solid var(--acc);border-radius:10px;padding:8px 16px;background:var(--accbg);font-size:15px}.me{font-weight:700}.pa{max-width:460px;text-align:center}
 .ps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;width:100%}.ps span{font-size:13px;color:var(--soft)}
@@ -218,7 +222,8 @@ CSS = '''
 @media(max-width:700px){.loop{grid-template-columns:1fr;gap:30px}.loop li.s4,.loop li.s5,.loop li.s6{grid-area:auto}.loop li.s1::after,.loop li.s2::after,.loop li.s3::after,.loop li.s4::after,.loop li.s5::after{content:"\\2193";top:auto;right:auto;bottom:-29px;left:calc(50% - 8px)}.loop li.s6::after{content:none}}
 .scroll td{min-width:90px}
 :root{--bg:#faf9f6;--card:#fff;--ink:#22252a;--soft:#5b616b;--line:#dcdad3;--acc:#1f5fa8;--accbg:#e8f0fa;--new:#8a3f0b;--newbg:#fdeedd;--p:#a3302a;--g:#7a5b00;--e:#1d6b3f}
-@media(prefers-color-scheme:dark){:root{--bg:#16181c;--card:#1f2228;--ink:#e8e9eb;--soft:#a9afb9;--line:#363a43;--acc:#8fbdf2;--accbg:#22324a;--new:#ffbd85;--newbg:#47301d;--p:#ff9d95;--g:#e8c766;--e:#83d6a4}}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#16181c;--card:#1f2228;--ink:#e8e9eb;--soft:#a9afb9;--line:#363a43;--acc:#8fbdf2;--accbg:#22324a;--new:#ffbd85;--newbg:#47301d;--p:#ff9d95;--g:#e8c766;--e:#83d6a4}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#16181c;--card:#1f2228;--ink:#e8e9eb;--soft:#a9afb9;--line:#363a43;--acc:#8fbdf2;--accbg:#22324a;--new:#ffbd85;--newbg:#47301d;--p:#ff9d95;--g:#e8c766;--e:#83d6a4}
 *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:56px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif;overflow-wrap:break-word}
 main{max-width:1080px;margin:auto;padding:20px 16px 80px}#ov table{font-size:13.5px;line-height:1.4}#ov td{padding:5px 8px}#ov td:nth-child(4){min-width:300px}@media(min-width:1160px){#ov{width:min(1400px,calc(100vw - 48px));margin-left:50%;transform:translateX(-50%)}}a{color:var(--acc)}
@@ -240,6 +245,16 @@ table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{text-align:left
 @media(max-width:700px){#ov table,#ov tbody,#ov tr,#ov td{display:block}#ov tr:first-child{display:none}#ov tr{border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:6px 4px;background:var(--card)}#ov td{border:0;padding:3px 10px;min-width:0!important}#ov td[data-l]::before{content:attr(data-l);display:block;font-size:12px;color:var(--soft)}}
 @media print{nav{display:none}}
 '''
+GROUPS = ['Only you can choose here, or a lot depends on it.', 'Sorted by how much depends on it. Say nothing, and the advice is followed. You can change your mind later.']
+WORDS = [('You', 'Longer texts say "the person". That is you.'), ('Helper', 'An AI that does one job for a project. Each has a role: Builder, Breaker and so on.'),
+  ('Lead', 'Runs one project: gives the helpers their work and checks what they claim.'), ('Partner', 'The one you talk to, about all projects.'),
+  ('Builder', 'Makes and improves the thing itself.'), ('Breaker', 'Tests it and looks for faults.'), ('Critic', 'Compares results without knowing which is which.'),
+  ('Challenger', 'Builds a completely different solution, to see if it is better.'), ('Flow watcher', 'Looks for what holds everyone up.'),
+  ('Reference, Teacher, Speed', 'Find out how others do it, what is possible at best, and how to make something faster.'),
+  ('Reviewer, Reader, Designer', 'New: read a change for faults, read instructions with fresh eyes, decide how it looks.'),
+  ('Brief', 'The task a helper gets when it starts.'), ('Main branch', 'The official version of a project. Merging puts a change into it.'),
+  ('Effort', 'How long the AI thinks before it answers.'), ('List price', 'What the AI use would cost if paid per word. With a subscription you don\'t pay this; it only shows what is heavy and what is light.'),
+  ('Dev server, team-kit session', 'Where the examples come from: the logs of earlier projects, and two days of work on the page that shows the team.')]
 def main():
     roles = [NEW[0], *OLD, *NEW[1:]]
     files = {r: rd(f'{D}/{r}.md') for r in ['shared', *roles]}
@@ -251,13 +266,28 @@ def main():
         out = ''
         for c in re.split(r'^### ', b, flags=re.M)[1:]:
             h, *cl = c.strip().splitlines(); kv = [re.match(r'- ([\w ]+): (.*)', l).groups() for l in cl if l.strip()]
-            out += f'<div class="case"><h4>{inl(h)}</h4><dl>' + ''.join(f'<div><dt>{k}</dt><dd>{inl(v[0].upper() + v[1:])}</dd></div>' for k, v in kv) + '</dl></div>'
+            out += f'<div class="case"><h4>{inl(h)}</h4><dl>' + ''.join(f'<div><dt>{k}</dt><dd>{mark(inl(v[0].upper() + v[1:]))}</dd></div>' for k, v in kv) + '</dl></div>'
         return out
-    for b in re.split(r'^## ', rd(f'{D}/decisions.md'), flags=re.M)[1:]:
-        cs = cases(b); q, *ls = b.split('\n### ')[0].strip().splitlines(); nd += 1; sit = next((l[13:] for l in ls if l.startswith('- Situation: ')), ''); n = q.split('.')[0]; rec = next(l for l in ls if 'Recommend:' in l)
-        pick = re.search(r'Recommend: (\w)', rec)[1]; why = re.sub(r'^- Recommend: \w\. ', '', rec)
-        li = ''.join(f'<li class="{"rec" if l[2] == pick else ""}"><b>{n}{l[2]}</b> {inl(l[5].upper() + l[6:])}</li>' for l in ls if re.match(r'- [A-D]: ', l))
-        decs += f'<div class="dec{" wide" if cs else ""}" id="d{n}"><h3>{inl(q)}</h3>{"<p>" + inl(sit[0].upper() + sit[1:]) + "</p>" if sit else ""}<ul>{li}</ul><p><b>My advice: {n}{pick}.</b> {inl(why)}</p>{cs}</div>'
+    mark = lambda h: re.sub(r'\[(measured|estimate|unknown)\]', r'<span class="mk \1">\1</span>', h)
+    up = lambda x: mark(inl(x[0].upper() + x[1:]))
+    seen = []; first = []
+    for gi, g in enumerate(re.split(r'^# ', rd(f'{D}/decisions.md'), flags=re.M)[1:]):
+        gh, g = g.split('\n', 1); cards = ''
+        for b in re.split(r'^## ', g, flags=re.M)[1:]:
+            cs = cases(b); q, *ls = b.split('\n### ')[0].strip().splitlines(); nd += 1; n = q.split('.')[0]; seen.append(int(n))
+            if gi == 0: first.append(n)
+            kv = dict(re.match(r'- ([\w ]+?): (.*)', l).groups() for l in ls if l.strip())
+            pick, why = kv['Recommend'].split('. ', 1)
+            for w in ('About', 'Recommend') + (() if cs else ('Case', 'Cost')): assert w in kv, f'decision {n}: {w}'
+            opts = [k for k in 'ABCD' if k in kv]; assert pick in opts
+            sub = lambda k: next((f'<small><b>{a}</b> {inl(kv[k + e])}</small>' for e, a in ((' notice', "You'd notice:"), (' you do', 'What you do:')) if k + e in kv), '')
+            same = 'A notice' in kv and 'B notice' not in kv  # nothing differs: said once, under the options
+            li = ''.join(f'<li class="{"rec" if k == pick else ""}"><b>{n}{k}</b> {up(kv[k])}{"" if same else sub(k)}</li>' for k in opts)
+            more = cs or f'<p><b>Real case:</b> {up(kv["Case"])}</p><p><b>Cost:</b> {up(kv["Cost"])}</p>'
+            cards += f'<div class="dec{" wide" if gi == 0 else ""}" id="d{n}"><h3>{inl(q)}</h3><p>{up(kv["About"])}</p><ul>{li}</ul>' + (f'<p><small><b>You\'d notice:</b> {inl(kv["A notice"])}</small></p>' if same else '') + \
+                f'<p><b>My advice: {n}{pick}.</b> {inl(why)}</p><details{" open" if gi == 0 else ""}><summary>{"Per role: a real case, without it, and cost" if cs else "A real case, and what it costs"}</summary>{more}</details></div>'
+        decs += f'<h3 class="grp">{inl(gh)}</h3><p>{GROUPS[gi]}</p><div class="decs">{cards}</div>'
+    assert sorted(seen) == list(range(1, nd + 1)), seen
     rows = ''
     for r in roles:
         _, p, j, _ = split(files[r]); s = sections(p)
@@ -266,26 +296,34 @@ def main():
     _, sp, sj, sr = split(files['shared']); ss = sections(sp); allk = [v['Measured'] for t in files.values() for _, v in kpis(split(t)[2])]
     count = {k: allk.count(k) for k in BADGE}
     nav = '<nav><a href="#top">Partner and leads</a><a href="#loop">Goal loop</a><a href="#decs">Decisions</a><a href="#ov">All roles</a><a href="#models">Models</a><a href="#docs">Shared docs</a>' + ''.join(f'<a href="#{r}">{nm(r)}</a>' for r in roles) + '<a href="#shared">Shared</a><a href="#more">Format and rules</a></nav>'
-    page = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Function profiles for the team: review</title><style>{CSS}</style></head><body id="top">{nav}<main>
-<h1>Function profiles for the team: review</h1>
-<p>Drafts for {len(roles)} roles: the Partner, the lead of each project, your 8 helpers and {len(NEW) - 1} new ones. Nothing here is in use yet. First the Partner and the leads, then the goal loop, then {nd} decisions; answer with codes such as "1A 2A". Then all roles on one screen, models and effort, the shared documentation, and each role in full.</p>
-<p>No role is merged or dropped. The Breaker's work is split: reading a change goes to the Reviewer.</p>
+    page = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How your AI team works: profiles to review</title><meta name="claude:search" content="Proposal for how a team of AI helpers works: one Partner, a lead per project, a goal loop, {nd} numbered decisions with real cases, costs and advice, and every role with its goals, requirements and measures. Read and answer with codes such as 1A 12A."><style>{CSS}</style></head><body id="top">{nav}<main>
+<h1>How your AI team works: profiles to review</h1>
+<p>You work with a team of AI helpers. This page proposes how that team works from now on: who does what, what each one is judged on, and how you keep a grip on it. It covers {len(roles)} roles: a new Partner, the lead of each project, the 8 helpers you have, and {len(NEW) - 1} new ones. <b>Nothing here is in use yet.</b></p>
+<p><b>What is asked of you:</b> {len(first)} decisions really need you: {", ".join(f'<a href="#d{x}">{x}</a>' for x in first[:-1])} and <a href="#d{first[-1]}">{first[-1]}</a>. For the other {nd - len(first)} the advice stands unless you object. Answer with codes, such as "1A 12A". The two parts before the decisions explain what they are about; everything after them is there to look things up.</p>
+<details class="box words"><summary>Words used on this page</summary><dl>{"".join(f"<div><dt>{a}</dt><dd>{b}</dd></div>" for a, b in WORDS)}</dl></details>
 <section class="role" id="split"><h2>One Partner, one lead per project <span class="tag new">new</span></h2><p class="lead">You always talk to the Partner, about everything. Each project has its own lead and team. You can go to a lead directly at any time.</p>{tree_pic()}
 <div class="two"><div><h3>What the Partner does</h3><ul><li>Passes on your exact words, never less. Its own reading stands apart.</li><li>Thinks along, and says once what it doubts. You decide.</li><li>Tells you what matters, one thing at a time.</li><li>Sees to it that each project has a goal loop.</li></ul></div>
-<div><h3>What a lead sends up</h3><ul><li><b>At once:</b> danger, something you wait for and can look at, a question that holds up work, a correction, slowing progress.</li><li><b>About every 15 minutes:</b> one line, while you wait for something.</li><li><b>After each piece of work, and daily:</b> goal, score, what is next.</li><li><b>Not:</b> helpers' reports and trouble it solves itself.</li></ul></div></div>
+<div><h3>What a lead reports to the Partner</h3><ul><li><b>At once:</b> danger, something you wait for and can look at, a question that holds up work, a correction, slowing progress.</li><li><b>About every 15 minutes:</b> one line, while you wait for something.</li><li><b>After each piece of work, and daily:</b> goal, score, what is next.</li><li><b>Not:</b> helpers' reports and trouble it solves itself.</li></ul></div></div>
 <p>In full: <a href="#partner">Partner</a> and <a href="#lead">Lead</a>. Yours to decide: <a href="#d13">13</a> and <a href="#d14">14</a>.</p></section>
 <section class="role" id="loop"><h2>The goal loop <span class="tag new">new</span></h2><p class="lead">You say what you want to reach. The lead turns it into tests you agree on, and starts this by itself for every larger piece of work.</p>{loop_pic()}
-{folds(rd(f"{D}/goal-loop.md"))}<h3>What the goal file looks like, with a made-up example</h3><details><summary>docs/goal.md, filled in</summary>{md(rd(f"{D}/goal-template.md").split(chr(10), 1)[1])}</details></section>
-<h2 id="decs">Your decisions</h2><div class="decs">{decs}</div>
+{folds(rd(f"{D}/goal-loop.md"))}<h3 id="goalfile">What the goal file looks like, with a made-up example</h3><details><summary>docs/goal.md, filled in</summary>{md(rd(f"{D}/goal-template.md").split(chr(10), 1)[1])}</details></section>
+<h2 id="decs">Your decisions</h2><p>The blue option is the advice. Each figure is marked: <span class="mk measured">measured</span> comes from our own logs, <span class="mk estimate">estimate</span> is worked out or guessed, <span class="mk unknown">unknown</span> means nobody has looked yet. Dollars are at list price; with a subscription they only show what is heavy and what is light.</p>{decs}
 <section id="ov"><h2 style="margin-top:32px">All roles on one screen</h2><table><tr><th>Role</th><th>Why it exists</th><th>Primary goal</th><th>Judged on</th></tr>{rows}</table>
-<p>Every helper is also judged on two things: whether what it claims holds, and whether others' work was left unharmed. Of all {len(allk)} measures, {count["now"]} can be read from the logs now, {count["small tool"]} need a small tool first, and {count["rubric"]} are judged with a rubric (poor, good, excellent).</p></section>
+<p>No present role is merged or dropped. The Breaker's work is split: reading a change goes to the Reviewer.</p><p>Every helper is also judged on two things: whether what it claims holds, and whether others' work was left unharmed. Of all {len(allk)} measures, {count["now"]} can be read from the logs now, {count["small tool"]} need a small tool first, and {count["rubric"]} are judged with a rubric (poor, good, excellent).</p></section>
 <section class="role" id="models"><h2>Models and effort <span class="tag new">proposal</span></h2><p><b>inherit</b> means: the model you picked for the session. The last column is what a trial compares it with.</p>{md(mtable(files, roles))}{folds(rd(f"{D}/models.md"))}</section>
 <section class="role" id="docs"><h2>The team's shared documentation <span class="tag new">new</span></h2>{folds(rd(f"{D}/team-docs.md"))}</section>
 {''.join(role_html(r, files[r]) for r in roles)}
 <section class="role" id="shared"><h2>Shared by every helper</h2><div class="note">{md(re.sub(r"^# .*", "", sr).strip())}</div><h3>Minimum requirements, yes or no</h3>{md(find(ss, "Minimum"))}<h3>Measures</h3>{kpi_html(kpis(sj))}<details><summary>The working rules</summary>{md(ss["Rules for every helper"])}</details></section>
 <section id="more" class="box"><h2>Format and rules</h2><details><summary>The format, and why the helper sees only part of it</summary>{md(rd(f"{D}/FORMAT.md"))}</details><details><summary>Where every present rule went ({tot["same"]} word for word, none dropped)</summary>{md(cov)}</details></section>
 </main></body></html>'''
+    page = re.sub(r'(?<![#\w])decision (\d+)\b', lambda m: f'<a href="#d{m[1]}">decision {m[1]}</a>' if int(m[1]) <= nd else m[0], page)
+    for f, a, w in (('models', 'models', 'Models and effort'), ('goal-loop', 'loop', 'The goal loop'), ('team-docs', 'docs', 'Shared documentation'), ('goal-template', 'goalfile', 'the example below')):
+        page = page.replace(f'<code>{f}.md</code>', f'<a href="#{a}">{w}</a>')  # a reader of the page has no files
+    loads = re.findall(r'<(?:script|link|img|iframe)\b|@import|url\(', page); assert not loads, loads  # one file, nothing from outside
     open(f'{D}/review.html', 'w', encoding='utf-8').write(page)
+    if '--online' in sys.argv:  # the same page, for a private page online
+        out = sys.argv[sys.argv.index('--online') + 1]; os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        open(out, 'w', encoding='utf-8').write(page)
     if '--prompts' in sys.argv:
         out = sys.argv[sys.argv.index('--prompts') + 1]; os.makedirs(out, exist_ok=True)
         for r in roles:
