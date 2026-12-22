@@ -16,11 +16,13 @@ function agKeep() {
   try { sessionStorage.setItem(agStore(), JSON.stringify({ ...keep, at, scroll: agDet.scrollTop })); } catch {}
 }
 addEventListener("pagehide", agKeep);
-// Called with every new live connection: another session has its own view; the first one after a reload brings it back.
+// Another session has its own view, and the first call after a reload brings it back. Called once before anything can
+// open or write here (main.js, openAgents) and with every new live connection: that one comes after the first picture.
 function agentsLive() {
   if (ag.sid === sid) { if (ag.open) agLoad(); return; }
   agKeep();
   let was = {}; try { was = JSON.parse(sessionStorage.getItem("teamKitAgents:" + sid)) || {}; } catch {}
+  if (!ag.sid && ag.open) was = { open: true, sel: ag.sel, tab: ag.tab, edit: ag.edit, drafts: { ...was.drafts, ...ag.drafts } };  // opened before the page knew its session
   Object.assign(ag, AG0(), { sid, data: null, seen: "", error: "", say: "", bad: "", ask: false });
   for (const k of Object.keys(AG0())) if (was[k] !== undefined) ag[k] = was[k];
   agShown();
@@ -76,6 +78,7 @@ function agShown() {
   paneLayout();
 }
 function openAgents(sel) {
+  if (sid && ag.sid !== sid) agentsLive();  // what this tab kept first, else it would replace what is opened now
   if (sel !== undefined) agPick(sel);
   if (ag.open) return;
   ag.open = true; agShown(); agKeep(); agLoad(); agBox.focus({ preventScroll: true });

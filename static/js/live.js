@@ -40,7 +40,12 @@ async function refresh() {
 }
 
 // Live: the server pushes 'update' the moment a log or the view changes.
+// The page says which code and stylesheet it was made from, so the first word of the live connection already shows a
+// change made while the page was loading. (A server from before this leaves the {{…}} as they are.)
 let live = null;
+{ const made = document.querySelector('meta[name="team-kit-version"]')?.content.split(" ") || [];
+  if (/^-?\d+$/.test(made[0])) window.codeVersion = made[0];
+  if (/^\d+$/.test(made[1])) window.cssVersion = made[1]; }
 function connect() {
   if (live) live.close();
   live = new EventSource(`/api/events?id=${encodeURIComponent(sid)}`);

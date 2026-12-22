@@ -16,6 +16,7 @@
 #    and tools/test-agents.py: agent types: what the page shows is what the hook gives; writes only from the page
 #    and tools/test-projects.py: projects: which one a folder belongs to, the page against the hook, writes and undo
 #    and tools/test-agents-page.mjs: undo per agent and scope, and saving an agent that another tab deleted
+#    and tools/test-start.mjs: what a link or a click opens before the live connection stays open; code changed while loading
 #    and tools/test-settings.mjs: Settings keeps every byte of the person's own lead.md
 #  5 --page: the side window's reader in a browser (tools/test-pane.py --browser), and a screenshot of the page (the timeline) via tools/shot.mjs; fails on page errors or if
 #    the page does not draw one lane header card per agent
@@ -104,6 +105,7 @@ timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
 timeout 40 python3 "$HERE/test-agents.py" "$DIR" > "$W/agents.out" 2>&1 & AGT=$!
 timeout 60 python3 "$HERE/test-projects.py" "$DIR" > "$W/projects.out" 2>&1 & PRJ=$!
 timeout 30 node "$HERE/test-agents-page.mjs" "$DIR" > "$W/agp.out" 2>&1 & AGP=$!
+timeout 30 node "$HERE/test-start.mjs" "$DIR" > "$W/start.out" 2>&1 & STARTT=$!
 # 3
 if [ -n "${VAL:-}" ]; then
   wait $VAL; rc=$(cat "$W/validate.rc"); out=$(sed "s#$W/p#$DIR#g" "$W/validate.out")
@@ -120,7 +122,7 @@ TEAM_CHART_PROJECTS="$FX" python3 -I "$DIR/orgchart.py" "$SID" --port "$PORT" > 
 for i in $(seq 100); do grep -q 'http://127.0.0.1:' "$W/srv.log" && break; kill -0 $SRV 2>/dev/null || break; sleep 0.05; done
 URL=$(grep -o 'http://127.0.0.1:[0-9]*' "$W/srv.log" | head -1)
 if [ -z "$URL" ]; then bad "orgchart.py did not start: $(tail -5 "$W/srv.log")"; else
-  if out=$(python3 - "$URL" "$SID" "$(dirname "$SJ")/$SID/subagents" "$DIR" <<'PY'
+  if out=$(python3 - "$URL" "$SID" "$(dirname "$SJ")/$SID/subagents" "$DIR" 2>&1 <<'PY'
 import json, sys, glob, os, urllib.request
 base, sid, sub = sys.argv[1:4]
 def get(p, raw=False):
@@ -167,7 +169,7 @@ print(f"{len(metas)} helpers, {len(s.get('roles', []))} roles")
 if errs:
     print("\n".join(errs), file=sys.stderr); sys.exit(1)
 PY
-  2>&1); then ok "orgchart.py serves the fixture: $out"; else bad "endpoints:"; sed 's/^/        /' <<<"$out" | tail -15; fi
+  ); then ok "orgchart.py serves the fixture: $out"; else bad "endpoints:"; sed 's/^/        /' <<<"$out" | tail -15; fi
   grep -i 'traceback\|error' "$W/srv.log" | head -5 | sed 's/^/        server: /'
   grep -qi traceback "$W/srv.log" && bad "server printed a traceback"
   if wait $PANE; then ok "side window: $(cat "$W/pane.out")"; else bad "side window (tools/test-pane.py):"; sed 's/^/        /' "$W/pane.out" | head -15; fi
@@ -188,6 +190,7 @@ if wait $GPUT; then ok "nvidia-smi guard: $(cat "$W/gpu.out")"; else bad "nvidia
 if wait $AGT; then ok "agent types: $(cat "$W/agents.out")"; else bad "agent types (tools/test-agents.py):"; cut -c1-400 "$W/agents.out" | sed 's/^/        /' | tail -15; fi
 if wait $PRJ; then ok "projects: $(cat "$W/projects.out")"; else bad "projects (tools/test-projects.py):"; cut -c1-400 "$W/projects.out" | sed 's/^/        /' | tail -15; fi
 if wait $AGP; then ok "agents page: $(cat "$W/agp.out")"; else bad "agents page (tools/test-agents-page.mjs):"; sed 's/^/        /' "$W/agp.out" | head -15; fi
+if wait $STARTT; then ok "page start: $(cat "$W/start.out")"; else bad "page start (tools/test-start.mjs):"; sed 's/^/        /' "$W/start.out" | head -15; fi
 if wait $SETT; then ok "settings: $(cat "$W/set.out")"; else bad "settings (tools/test-settings.mjs):"; sed 's/^/        /' "$W/set.out" | head -15; fi
 if wait $STOPT; then ok "server stop and start: $(cat "$W/stop.out")"; else bad "server stop and start (tools/test-stop.mjs):"; sed "s/^/        /" "$W/stop.out" | head -15; fi
 if wait $WINT; then ok "winload guard: $(cat "$W/win.out")"; else bad "winload guard (tools/test-winload.py):"; sed 's/^/        /' "$W/win.out" | tail -15; fi

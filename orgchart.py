@@ -4642,11 +4642,14 @@ PAGE = HERE / "orgchart.html"
 CSS = HERE / "static" / "orgchart.css"
 
 
+CODE_AT = Path(__file__).stat().st_mtime_ns  # of the code that runs: a newer file on disk counts once the server runs it
+
+
 def version():
     """Changes whenever the server's or the page's code changes; the page reloads itself on a new one.
     Not the stylesheet: css_version() has its own event, and the page swaps it in place."""
-    files = [Path(__file__), PAGE, *sorted(f for f in (HERE / "static").rglob("*.*") if f != CSS)]  # static/: the page's scripts
-    return str(hash(tuple(f.stat().st_mtime_ns for f in files if f.exists())))
+    files = [PAGE, *sorted(f for f in (HERE / "static").rglob("*.*") if f != CSS)]  # static/: the page's scripts
+    return str(hash((CODE_AT, *(f.stat().st_mtime_ns for f in files if f.exists()))))
 
 
 def css_version():
@@ -4784,7 +4787,8 @@ def page_html():
             return m[0]
         js = re.sub(r"<(?=!--|/?script)", r"\\x3C", js, flags=re.I)  # in a string or a comment: else it would end the element
         return f"<script>{js}\n//# sourceURL=/static/js/{m[1]}\n</script>"
-    html = PAGE.read_text(encoding="utf-8").replace("{{TOKEN}}", TOKEN)
+    made = f"{version()} {css_version()}"  # before the files are read: a change in between shows as a newer version
+    html = PAGE.read_text(encoding="utf-8").replace("{{TOKEN}}", TOKEN).replace("{{VERSION}}", made)
     html = re.sub(r'<script src="/static/js/([a-z]+\.js)"></script>', script, html)
     try:
         css = CSS.read_text(encoding="utf-8")
@@ -5720,7 +5724,12 @@ class H(BaseHTTPRequestHandler):
         if not self.own_page():
             return self.send_error(403)
         if u.path == "/":
-            self.send(page_html().encode(), "text/html")
+            sys.setswitchinterval(0.0005)  # 17 files: after each this thread waits this long (else 5 ms) for one that computes
+            try:
+                page = page_html().encode()
+            finally:
+                sys.setswitchinterval(0.005)  # Python's own: the short one all the time costs a busy server 10 % more CPU
+            self.send(page, "text/html")
         elif u.path == "/api/first":  # one JSON line per part, each sent as soon as it is known
             RES["wanted"] = time.time(); res_start()
             num = lambda k: float(q[k]) if re.fullmatch(r"\d+(\.\d+)?", q.get(k) or "") else None
@@ -5865,7 +5874,8 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.write(b"event: look\ndata: " + json.dumps({k: ask[k] for k in ("n", "go", "mark", "wait")}).encode() + b"\n\n"); self.wfile.flush()
                 if version() != ver:
                     ver = version()
-                    self.wfile.write(f"event: hello\ndata: {ver}\n\n".encode()); self.wfile.flush()
+                    # retry: after a restart the page is back within a second (else 3 to 5)
+                    self.wfile.write(f"event: hello\ndata: {ver}\nretry: 1000\n\n".encode()); self.wfile.flush()
                 if css_version() != cssv:  # the stylesheet alone: the page swaps it, no reload
                     cssv = css_version()
                     self.wfile.write(f"event: css\ndata: {cssv}\n\n".encode()); self.wfile.flush()
@@ -6059,7 +6069,6 @@ if __name__ == "__main__":
         os._exit(128 + sig)
     for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", signal.SIGTERM)):
         signal.signal(sig, on_signal)
-    sys.setswitchinterval(0.0005)  # a thread that reads files waits this long (else 5 ms) per file for one that computes: 17 files make the page
     all_s = sessions()
     if not all_s:
         sys.exit("No Claude Code sessions found in ~/.claude/projects")
