@@ -30,6 +30,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (q.move) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.move[0], y: q.move[1] }, s)
     if (q.click) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: q.click[0], y: q.click[1], button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, s)
     for (const c of q.keys ?? '') { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: c, text: type === 'keyDown' ? c : undefined }, s); await new Promise((r) => setTimeout(r, q.pace ?? 100)) }
+    if (q.wheel) await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: q.wheel[0], y: q.wheel[1], deltaX: 0, deltaY: 60 }, s)
     if (q.text) await send('Input.insertText', { text: q.text }, s)
     if (q.enter) for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', text: type === 'keyDown' ? '\r' : undefined, windowsVirtualKeyCode: 13 }, s)
     out = { value: q.js ? await run(s, q.js) ?? null : null }
