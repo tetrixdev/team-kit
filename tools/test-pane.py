@@ -288,7 +288,7 @@ try:
         need(r.get("got") == ["f00", "0f0"] * 2 and r["lost"] == {"frame": 1, "picture": 3, "video": 1, "canvas": 0} and r["stop"] < 1000, f"odd pictures: {r}")
         send = "<script>let k=0;const i=setInterval(()=>{for(let j=0;j<%d;j++)%s.postMessage(0,'*');if(++k>60)clearInterval(i)},20)</script>"
         for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True),
-                                 ("1200 messages at once", "<script>for(let i=0;i<1200;i++)parent.postMessage(i,'*')</script>", False), ("one big message", "<script>parent.postMessage('x'.repeat(25e6),'*')</script>", False)):
+                                 ("5000 messages at once", "<script>for(let i=0;i<5000;i++)parent.postMessage(i,'*')</script>", False), ("one big message", "<script>parent.postMessage('x'.repeat(25e6),'*')</script>", False)):
             tool(html="<h1>x</h1>" + html)
             for _ in range(4):  # a browser slows the timers of a frame when it is busy: what then came is no flood, so once more
                 r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{let n=0;addEventListener('message',()=>n++);const e=performance.now()+4000;while(pane.frame&&performance.now()<e)await new Promise(r=>setTimeout(r,50));return{stopped:!pane.frame,n}})()")
@@ -303,6 +303,11 @@ try:
         r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
         v = json.loads(r.get("v") or "{}")
         need([x["title"] for x in v.get("seen", [])] == ["Front"] and "Behind" not in [x["title"] for x in v["here"]] and v["text"].split("\n") == ["Front", "in front"], f"behind a dialog: {r}")
+        # hidden in ways that leave the line its place
+        hidden = {"see-through letters": "color:transparent", "a filter": "filter:opacity(0)", "no size": "font-size:0", "cut away, no pointer events": "pointer-events:none;clip-path:inset(100%)"}
+        tool(html="<h1>x</h1>" + "".join(f"<p style='{css}'>{name}.</p>" for name, css in hidden.items()))
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
+        need(json.loads(r.get("v") or "{}").get("text", "").strip() == "x", f"called in view, though nobody can see it: {r}")
         sys.exit(bool(fails or (T / "opened").exists()))
     need(pane() is None, "a new session shows something")
     need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")
