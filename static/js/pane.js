@@ -83,15 +83,15 @@ function paneFrame(p) {
 // each ask has a port of its own that takes one answer, and no other message from it is read;
 // the answer is passed on as it is: a string with a length limit, never read or drawn here. "*": a sandboxed
 // page has no origin to name; the ask holds nothing but the section's words.
-function paneRead(ask) {
+function paneRead(ask, take = d => typeof d === "string" && d.length <= 64000 ? d : null) {
   return new Promise(done => {
     const ports = [], at = pane.frame; let again = 0, late = 0;
     const end = v => { clearInterval(again); clearTimeout(late); at?.removeEventListener("load", send); for (const p of ports) p.close(); done(v); };
     const send = () => {
       const f = pane.frame, { port1, port2 } = new MessageChannel(); if (!f?.contentWindow) return;
       ports.push(port1);
-      port1.onmessage = e => { if (f === pane.frame) end(typeof e.data === "string" && e.data.length <= 64000 ? e.data : null); };
-      f.contentWindow.postMessage({ teamKit: "look", n: ask.n, go: ask.go, mark: ask.mark }, "*", [port2]);
+      port1.onmessage = e => { if (f === pane.frame) end(take(e.data)); };
+      f.contentWindow.postMessage({ teamKit: "look", n: ask.n, go: ask.go, mark: ask.mark, draw: ask.draw }, "*", [port2]);
     };
     again = setInterval(send, 200); late = setTimeout(end, ask.wait * 1000, null); at?.addEventListener("load", send); send();  // again: a page that is still loading hears nothing
   });
@@ -130,13 +130,63 @@ function paneHead(p) {
   $("#panehost").hidden = !other;
   if (other) { const u = new URL(location.href); u.hostname = at.host; $("#panehostlink").href = u.href; $("#panehostlink").textContent = `Open the org chart as ${at.host}`; }
 }
-// chart_screenshot: a browser doesn't let a page draw what is in a frame, so the picture says so instead of a blank.
-function paneShot(g, s) {
-  const r = pane.frame?.getBoundingClientRect(); if (!r?.width) return;
+// ---- chart_screenshot ----
+// A browser doesn't let a page draw what is in a frame, so the shown page draws itself (panedraw.js) and hands
+// over a PNG. That is data from a page that can be anything: only a real PNG of exactly the size asked for is taken.
+const PANE_PNG = 24e6, PANE_PX = 16e6, PANE_DRAW = 5;  // most bytes and pixels; seconds
+function panePng(d, w, h) {  // the picture's bytes, or null
+  if (!(d?.png instanceof ArrayBuffer) || d.png.byteLength < 45 || d.png.byteLength > PANE_PNG) return null;
+  const v = new DataView(d.png);
+  return v.getUint32(0) === 0x89504e47 && v.getUint32(4) === 0x0d0a1a0a && v.getUint32(8) === 13 && v.getUint32(12) === 0x49484452 && v.getUint32(16) === w && v.getUint32(20) === h ? d.png : null;
+}
+// Pictures from the shown page's own folder: only this page can read them, so it puts them in, where the shown page says they are.
+async function panePictures(g, info, s) {
+  let list = []; try { const d = JSON.parse(info); if (Array.isArray(d.pictures)) list = d.pictures.slice(0, 40); } catch {}
+  const base = new URL(pane.cur.url, location.origin).href, nums = (v, n) => Array.isArray(v) && v.length === n && v.every(x => Number.isFinite(x) && Math.abs(x) < 1e5);
+  let failed = 0;
+  await Promise.all(list.map(async p => {
+    try {
+      const u = new URL(String(p.src).slice(0, 2000), base); if (!u.href.startsWith(base) || !nums(p.box, 4) || !nums(p.clip, 4)) throw 0;
+      const i = new Image(); i.src = u.href;
+      await Promise.race([i.decode(), new Promise((_, no) => setTimeout(no, 1500))]);
+      const [x, y, w, h] = p.box, W = i.naturalWidth || w, H = i.naturalHeight || h, r = Math.max(0, Math.min(+p.round || 0, w / 2, h / 2));
+      const k = p.fit === "contain" ? Math.min(w / W, h / H) : p.fit === "cover" ? Math.max(w / W, h / H) : p.fit === "none" ? 1 : p.fit === "scale-down" ? Math.min(1, w / W, h / H) : 0;
+      const dw = k ? W * k : w, dh = k ? H * k : h;
+      g.save(); g.scale(s, s); g.beginPath(); g.rect(p.clip[0], p.clip[1], p.clip[2] - p.clip[0], p.clip[3] - p.clip[1]); g.clip();
+      g.beginPath(); g.roundRect(x, y, w, h, r); g.clip();
+      g.drawImage(i, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); g.restore();
+    } catch { failed++; }
+  }));
+  return failed;
+}
+// What stands in the window, as a canvas of its own, and how it went (for the tool's answer).
+async function paneDraw(s) {
+  const p = pane.cur, f = pane.frame, r = f?.getBoundingClientRect();
+  if (!p || paneBox.hidden) return { state: "none" };
+  if (p.kind === "url") return { state: "url" };
+  if (!r?.width || !r.height) return { state: "stopped" };
+  const k = Math.min(s, Math.sqrt(PANE_PX / (r.width * r.height))), w = f.clientWidth, h = f.clientHeight, pw = Math.round(w * k), ph = Math.round(h * k);
+  const got = await paneRead({ n: `draw ${Date.now()}`, wait: PANE_DRAW, draw: { w, h, pw, ph } }, d => ({ png: panePng(d, pw, ph), info: typeof d?.info === "string" && d.info.length <= 64000 ? d.info : "" }));
+  if (!got) return { state: "late" };
+  if (!got.png) return { state: "failed" };
+  try {
+    const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }); c.width = pw; c.height = ph;
+    g.drawImage(await createImageBitmap(new Blob([got.png], { type: "image/png" })), 0, 0);
+    let missing = 0; try { missing = Math.max(0, Math.min(999, Math.floor(JSON.parse(got.info).missing) || 0)); } catch {}
+    missing += await panePictures(g, got.info, pw / w);
+    g.getImageData(0, 0, 1, 1);  // throws when a picture may not be read back: the whole screenshot would fail on it
+    return { state: "drawn", canvas: c, missing };
+  } catch (e) { console.error("side window not drawn", e); return { state: "failed" }; }
+}
+const PANE_NOT = { url: "This page comes from another address; a browser doesn't let it be drawn in this picture.", late: "The page in the window did not draw itself in time.",
+  failed: "The page in the window could not be drawn.", stopped: "The window shows no page." };
+function paneShot(g, s, side, r) {  // r: where the frame stood when the picture was asked for
+  if (!r?.width || side.state === "none" || side.state === "stopped") return;
+  if (side.canvas) return g.drawImage(side.canvas, r.left * s, r.top * s, r.width * s, r.height * s);
   const st = getComputedStyle(paneBox); g.save();
   g.fillStyle = st.backgroundColor; g.fillRect(r.left * s, r.top * s, r.width * s, r.height * s);
   g.fillStyle = st.color; g.font = `${14 * s}px sans-serif`; g.textAlign = "center";
-  g.fillText("The window shows its page here; a frame can't be drawn in this picture.", (r.left + r.width / 2) * s, (r.top + r.height / 2) * s, r.width * s * .95); g.restore();
+  g.fillText(PANE_NOT[side.state], (r.left + r.width / 2) * s, (r.top + r.height / 2) * s, r.width * s * .95); g.restore();
 }
 function paneAddr() {  // the address, cut in the middle to what fits
   const el = $("#paneaddr"), p = pane.cur; if (!p || el.hidden) return;

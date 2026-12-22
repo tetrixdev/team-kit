@@ -4347,8 +4347,11 @@ def pane_reader_at(head):
 
 
 def pane_reader():
+    """The script itself: the reader, with the function that draws the page. Nothing of it is a global of the page."""
+    js = HERE / "static" / "js"
     try:
-        return b"<script>" + (HERE / "static" / "js" / "panereader.js").read_bytes() + b"</script>"
+        return (b"<script>{ const teamKitDraw = () => { const module = {}, exports = {};\n" + (HERE / "vendor" / "modern-screenshot.js").read_bytes() + b"\nreturn (\n"
+                + (js / "panedraw.js").read_bytes() + b"\n)(exports); };\n" + (js / "panereader.js").read_bytes() + b"}</script>")
     except OSError:
         return b""
 
@@ -4948,11 +4951,11 @@ class H(BaseHTTPRequestHandler):
         with SNAP["done"]:
             want = SNAP["seqs"][sid] = SNAP["seqs"].get(sid, 0) + 1
             got = SNAP["done"].wait_for(lambda: SNAP["file"] and SNAP["file"][:2] == (sid, want), timeout=15)
-            file, size = SNAP["file"], SNAP["size"]
+            file, size, side = SNAP["file"], SNAP["size"], SNAP.get("pane")
         if not got:
             return self.send({"ok": False, "error": f"The org chart tab showing this session ({sid[:8]}) did not answer within 15 seconds;"
                               " a tab in the background does not draw. Bring it to the front and try again."})
-        return self.send({"ok": True, "file": file[2], "size": size})
+        return self.send({"ok": True, "file": file[2], "size": size, "pane": side})
 
     def snap_upload(self, body):
         data = str(body.get("png") or "")
@@ -4964,6 +4967,8 @@ class H(BaseHTTPRequestHandler):
         f = SHOTS / (time.strftime("chart-%Y%m%d-%H%M%S", time.localtime(t)) + f"{t % 1:.3f}"[1:] + "-" + re.sub(r"[^\w-]", "", sid)[:8] + ".png")
         f.write_bytes(base64.b64decode(data.split(",", 1)[1]))
         with SNAP["done"]:
+            side = body.get("pane") if isinstance(body.get("pane"), dict) else {}  # how it went with the page in the side window
+            SNAP["pane"] = {"state": side.get("state"), "missing": side.get("missing")} if side.get("state") in ("drawn", "url", "late", "failed", "stopped", "none") and type(side.get("missing")) is int else None
             SNAP["file"], SNAP["size"] = (sid, int(body.get("seq") or 0), str(f)), body.get("size")
             SNAP["done"].notify_all()
         self.send({"ok": True})

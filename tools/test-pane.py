@@ -70,7 +70,7 @@ def looked(ask, view, state="open", front=True, **headers):
     return req("POST", "/api/pane-looked", {"id": sid, "n": ask["n"], "state": state, "front": front, "view": view if view is None or isinstance(view, str) else json.dumps(view)}, **{"X_Team_Kit_Token": tok, **headers})
 
 
-READER = b"<script>" + (root / "static/js/panereader.js").read_bytes() + b"</script>"
+READER = None  # the script the server adds, as served in front of an empty page
 events, asks, reply = [], [], [None]  # reply[0]: how this test's tab answers a look
 
 
@@ -191,6 +191,10 @@ try:
         need("frame-ancestors 'none'" in (h.get_all("Content-Security-Policy") or []) and h["X-Frame-Options"] == "DENY", f"{path} may be framed")
     need(req("POST", "/api/pane", {"id": sid})[1]["X-Frame-Options"] == "DENY", "a POST answer may be framed")
 
+    (S / "empty.html").write_bytes(b""); READER = req("GET", tool(file=str(S / "empty.html"))["pane"]["url"])[2]
+    parts = [(root / f).read_bytes() for f in ("vendor/modern-screenshot.js", "static/js/panedraw.js", "static/js/panereader.js")]
+    need(READER.startswith(b"<script>") and READER.endswith(b"</script>") and all(x in READER for x in parts), "the added script is not the reader with what draws the page")
+
     # hostile HTML must not hold up the server (one regex did, for seconds)
     # CPU time of the server, not clock time: other work on this computer is not the server's. A shared core
     # makes CPU time up to 4 times longer too, so past .05 s it is held against 1 MB with nothing to scan, taken right after.
@@ -237,7 +241,8 @@ try:
         need(st == 200 and b == (src if want is None else want.replace(b"@", READER)) and int(h["Content-Length"]) == len(b), f"the reader in {src[:40]!r}: {b[:60]!r}, {len(b)} bytes")
         need((S / "r.html").read_bytes() == src, "the shown file itself was changed")
     need(b"</script" not in READER[8:-9].lower() and b"<!--" not in READER and tok.encode() not in READER, "the reader would end early, or holds the token")
-    need(subprocess.run(["node", "--check", str(root / "static/js/panereader.js")], capture_output=True, timeout=8).returncode == 0, "panereader.js does not parse")
+    (T / "reader.js").write_bytes(READER[8:-9])
+    need(subprocess.run(["node", "--check", str(T / "reader.js")], capture_output=True, timeout=8).returncode == 0, "the added script does not parse")
 
     # what is in view, and going to a section: this test plays the tab and the shown page
     u = tool(html="<h1>A</h1>")["pane"]; asks.clear()

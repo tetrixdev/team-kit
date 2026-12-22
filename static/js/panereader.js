@@ -115,11 +115,16 @@
     const went = ask.go ? await go(ask.go, ask.mark) : null;
     return JSON.stringify({ ...look(), go: went });
   }
-  let last = null, busy = null;  // an ask is repeated until it is answered: do it once, answer every port
+  async function draw(ask) {
+    if (!innerHeight) return null;
+    return teamKitDraw()(ask.draw);  // from orgchart.py: panedraw.js
+  }
+  let last = null, busy = null, port = null;  // an ask is repeated until it is answered: do it once, answer every port
   addEventListener("message", e => {
     if (e.source !== parent || e.data?.teamKit !== "look" || !e.ports[0]) return;
     e.stopImmediatePropagation();  // not a message of the page's own
-    if (e.data.n !== last) { last = e.data.n; busy = answer(e.data).catch(() => ""); }
-    busy.then(s => e.ports[0].postMessage(s));
+    if (e.data.n !== last) { last = e.data.n; busy = (e.data.draw ? draw : answer)(e.data).catch(() => ""); }
+    const to = port = e.ports[0], big = !!e.data.draw;
+    busy.then(s => { if (!big || to === port) to.postMessage(s); });  // a picture goes once, to the last that asked
   });
 })();

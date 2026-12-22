@@ -53,6 +53,7 @@ async function takeShot(seq, session) {
     // where it is (the page and every scrolled box in it); canvases (the timeline) come along as images.
     const w = innerWidth, h = innerHeight, s = devicePixelRatio || 1;
     const bg = getComputedStyle(document.body).backgroundColor;
+    const frame = pane.frame?.getBoundingClientRect(), side = paneDraw(s).catch(() => ({ state: "failed" }));  // the page in the side window draws itself meanwhile
     pins = pinBoxes();
     const drawn = await ms.domToCanvas(document.documentElement, { width: w, height: h, scale: s, backgroundColor: bg,
       features: { restoreScrollPosition: true },
@@ -64,7 +65,7 @@ async function takeShot(seq, session) {
     const g = out.getContext("2d");
     g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
     g.drawImage(drawn, 0, 0);
-    paneShot(g, s);
+    const shown = await side; paneShot(g, s, shown, frame);
     // Second pass: each far-stuck sticky box drawn alone, put where the window shows it.
     for (const e of pins.late || []) {
       const r = e.getBoundingClientRect();
@@ -74,7 +75,7 @@ async function takeShot(seq, session) {
     }
     const png = out.toDataURL("image/png");
     await fetch("/api/snap-upload", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seq, session, png, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
+      body: JSON.stringify({ seq, session, png, pane: { state: shown.state, missing: shown.missing || 0 }, size: `${w}x${h} window, devicePixelRatio ${s}, PNG ${out.width}x${out.height}` }) });
   } catch (e) { console.error("screenshot failed", e); }
   finally { for (const e of document.querySelectorAll("[data-shot-pin]")) e.removeAttribute("data-shot-pin"); }
 }
