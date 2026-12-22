@@ -8,6 +8,9 @@
   // Only by watching is it known which canvases are drawn on with WebGL (asking a canvas would decide it); for the page nothing changes.
   const threeD = new WeakSet();
   HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, { apply(f, c, a) { const g = Reflect.apply(f, c, a); if (g && /webgl|webgpu/.test(a[0])) threeD.add(c); return g; } });
+  // The side window allows no dialogs (pane.js): the calls do nothing there. The org chart page is told once, so that it can say so.
+  let told = false;
+  for (const n of ["alert", "confirm", "prompt", "print"]) window[n] = new Proxy(window[n], { apply(f, _, a) { if (!told) { told = true; parent.postMessage({ teamKit: "dialog" }, "*"); } return Reflect.apply(f, window, a); } });
   const HEAD = "h1,h2,h3,h4,h5,h6,[role=heading]", BLOCK = "p,li,td,th,dt,dd,pre,summary,figcaption,blockquote,div,section,article," + HEAD;
   const tidy = (s, n) => String(s ?? "").slice(0, n * 4).replace(/\s+/g, " ").trim().slice(0, n);
   const plain = s => tidy(s, 200).toLowerCase();

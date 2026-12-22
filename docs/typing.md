@@ -48,6 +48,10 @@ The side window's page can't send, and can't take the keyboard either (`static/j
 - While a text field has the focus, a clear layer lies over the shown page. Only a press there hands the keyboard over, not the mouse passing by. For Claude's own HTML the press and the wheel are passed on through `panereader.js`, as events a script made: a link opens and a button works, but what a browser allows only after a real press (a pop-up, full screen), a drag and a chosen caret position need a second press. A web page (`url`) gets neither: one press hands it over, then it scrolls and clicks.
 - If the shown page gets the focus all the same, it is hidden, keeps running and keeps what is in it; the page says so, with "Show it again". If it takes the focus even then, it is removed, and Reload starts it anew (what was in it is gone). This is the only protection where the browser has no `navigator.share` (Firefox, Chrome on Linux); a letter typed in the very moment of the change, some milliseconds, can be lost there or reach the shown page.
 
+The shown page can't open a dialog either (its frame has no `allow-modals`), as that would take the keys: in it `alert()` and `print()` do nothing, `confirm()` answers no, `prompt()` gives nothing, and there is no warning before leaving a page with unsaved input. For Claude's own HTML the page says once that a dialog was refused; for a web page (`url`) it can't know. In a tab of its own a shown page has its dialogs. The server's `PANE_CSP` still names `allow-modals` for that.
+
+Known limit: a script in the shown page that never pauses, such as `focus()` in an endless loop, can make the browser stop answering. A page can't stop another page's script; close the browser tab then.
+
 Another tab or window, a browser dialog and Tab don't hide it. A screen reader that moves into the shown page without a key can't be told from a script: the page is hidden, and the button is announced.
 
 ## POST /api/say (the page)
