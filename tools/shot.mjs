@@ -22,15 +22,18 @@
 // changed (the server's version differs from the page's window.codeVersion) and is never reused
 // after --eval (that may have changed the page). Page errors are those since the tab's last load,
 // as a fresh load would report. All worktrees with the same shot.mjs share one daemon, started
-// from the main checkout's copy, so it outlives a worktree. It quits after 10 minutes without a
-// request, or within 15 s when its own file is gone (worktree removed) or changed; it closes its
-// tabs, and the browser too when no other page is open in it.
+// from the main checkout's copy, so it outlives a worktree. It quits after 3 minutes without a
+// request (15 while another program has a page open in its browser; 2 s when somebody waits in line
+// for a browser on another port), or within 15 s when its own file is gone (worktree removed) or changed.
+// The browser is always closed with it: tools/browser/open.mjs, which also lets only one run at a time
+// on this computer and stops it above 2 GB or 20 pages; the shots under way then fail with that reason.
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { openBrowser, version, inLine, stoppedWhy } from './browser/open.mjs'
 
 const argv = process.argv.slice(2)
 const opt = { size: '1270x1100', quiet: 400, timeout: 30, port: 9333 }
@@ -46,42 +49,16 @@ const die = (m) => { console.error('shot: ' + m); process.exit(1) }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 const ME = fileURLToPath(import.meta.url)
 const hashOf = (f) => { try { return createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 12) } catch { return '' } }
-const HASH = hashOf(ME)
+const code = (f) => hashOf(f) + hashOf(join(dirname(f), 'browser/open.mjs')).slice(0, 6)  // this file and the one that opens the browser
+const HASH = code(ME)
 const SOCK = `${process.env.TMPDIR || '/tmp'}/team-kit-shotd-${opt.port}-${HASH}.sock`
 
-function findBrowser() {
-  if (process.env.SHOT_BROWSER) return process.env.SHOT_BROWSER
-  for (const n of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'microsoft-edge']) {
-    try { return execFileSync('which', [n], { encoding: 'utf8' }).trim() } catch {}
-  }
-  const paths = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    '/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe',
-    '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe',
-  ]
-  return paths.find(existsSync) || die('no Chrome, Chromium or Edge found; set SHOT_BROWSER')
-}
-
-async function version() {
-  try { return await (await fetch(`http://127.0.0.1:${opt.port}/json/version`, { signal: AbortSignal.timeout(500) })).json() } catch { return null }
-}
-
 // The browser and one DevTools connection to it.
-async function browser() {
-  let started = false
-  let info = await version()
-  if (!info) {
-    const exe = findBrowser()
-    const win = exe.startsWith('/mnt/')
-    const prof = win ? `C:\\Windows\\Temp\\team-kit-shot-${opt.port}` : `${process.env.TMPDIR || '/tmp'}/team-kit-shot-${opt.port}`
-    spawn(exe, ['--headless', '--disable-gpu', '--no-first-run', '--hide-scrollbars', `--remote-debugging-port=${opt.port}`, `--user-data-dir=${prof}`, 'about:blank'],
-      { detached: true, stdio: 'ignore', cwd: win ? '/mnt/c/' : undefined }).unref()
-    started = true
-    for (let i = 0; i < 100 && !(info = await version()); i++) await sleep(100)
-    if (!info) throw new Error(`browser did not open port ${opt.port}`)
-  }
+// A one-off shot uses the daemon's browser when that is on the same port, else one of its own, in its turn.
+async function browser(kind) {
+  let own = null, info = null
+  if (kind !== 'daemon' && await inLine({ ok: h => h.kind === 'daemon' && h.port === +opt.port })) info = await version(+opt.port)
+  if (!info) { own = await openBrowser({ port: +opt.port, kind, onStop: (why) => own?.onStop?.(why) ?? (kind === 'daemon' || die(why)) }); info = own.info }
   const ws = new WebSocket(info.webSocketDebuggerUrl)
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('websocket')) })
   let id = 0
@@ -95,7 +72,7 @@ async function browser() {
     if (ws.readyState !== 1) return rej(new Error('browser connection closed'))
     const n = ++id; waiting.set(n, [res, rej]); ws.send(JSON.stringify({ id: n, method, params, sessionId }))
   })
-  return { ws, send, listeners, started }
+  return { ws, send, listeners, own }
 }
 
 // A tab with its own network and error bookkeeping, in a browser context of its own: a browser
@@ -213,24 +190,27 @@ function line(o, r, ms) {
 
 // --daemon: serve shots on SOCK, one request per connection (a JSON line in, a JSON line out).
 async function daemon() {
-  const b = await browser()
+  const b = await browser('daemon')
   const tabs = new Map(), queues = new Map()
   let last = Date.now(), active = 0, quitting = false
-  const idleMs = Number(process.env.SHOT_IDLE_MS || 10 * 60 * 1000)
+  const idleMs = Number(process.env.SHOT_IDLE_MS || 3 * 60 * 1000)
   const quit = async () => {
     if (quitting) return
     quitting = true
     try { unlinkSync(SOCK) } catch {}  // first: a request from now on starts a new daemon
-    setTimeout(() => process.exit(0), 3000)
-    try {
-      for (const t of tabs.values()) await closeTab(b, t)
-      const { targetInfos } = await b.send('Target.getTargets')
-      if (!targetInfos.some(t => t.type === 'page' && t.url !== 'about:blank')) await b.send('Browser.close')
-    } catch {}
-    process.exit(0)
+    await b.own.close(); process.exit(0)
   }
-  setInterval(() => { if (!active && (Date.now() - last > idleMs || hashOf(ME) !== HASH)) quit() }, Math.min(15000, idleMs))
-  b.ws.onclose = quit
+  // Pages of other programs in this browser (tabs.mjs, lib.mjs): they go when their connection does, so one there is in use.
+  const others = async () => { try { return (await b.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && t.url !== 'about:blank' && ![...tabs.values()].some(x => x.targetId === t.targetId)).length } catch { return 0 } }
+  setInterval(async () => {
+    const idle = Date.now() - last
+    if (active || quitting || idle < Math.min(2000, idleMs)) return
+    if (code(ME) !== HASH || idle > 5 * idleMs) return quit()
+    if ((idle > idleMs || b.own.waiting()) && !await others() && !active) quit()
+  }, Math.min(2000, idleMs))
+  const stopped = []  // the shots under way: told why when the browser is stopped
+  b.own.onStop = async (why) => { quitting = true; try { unlinkSync(SOCK) } catch {} for (const f of stopped) f(why); await sleep(100); await b.own.close(); process.exit(1) }
+  b.ws.onclose = () => b.own.stopped || quit()
   const drop = (tab) => { for (const [k, t] of tabs) if (t === tab) tabs.delete(k); return closeTab(b, tab) }
   // A kept page goes on following the live session, which costs its server work: at most 6 stay
   // open, each for 2 minutes after its last use.
@@ -312,7 +292,7 @@ async function daemon() {
       const until = t + Math.max(1, Number(o.timeout || 30) - 1) * 1000
       const p = prev.then(() => shoot(o, until)).then(r => ({ ok: true, ...r, line: line(o, r, Date.now() - t) }), e => ({ ok: false, error: String(e.message || e) }))
       queues.set(key, p.catch(() => {}))
-      const answer = await p
+      const answer = await Promise.race([p, new Promise(r => stopped.push(why => r({ ok: false, error: `the test browser was stopped: ${why}` })))])
       last = Date.now(); active--
       c.end(JSON.stringify(answer) + '\n')
     })
@@ -328,18 +308,21 @@ async function viaDaemon(o) {
     c.on('end', () => { try { res(JSON.parse(buf)) } catch { rej(new Error('bad answer')) } })
     c.on('error', rej)
   })
-  try { return await ask() } catch {}
+  try { return await ask() } catch (e) { const why = e.message === 'bad answer' && stoppedWhy(t0); if (why) throw new Error(`the test browser was stopped: ${why}`) }
+  await inLine({ ok: h => h.kind === 'daemon' && h.port === +opt.port })
   let main = ''  // the main checkout's copy, when it is the same file: that one outlives this worktree
   try { main = join(dirname(execFileSync('git', ['-C', dirname(ME), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()), 'tools/shot.mjs') } catch {}
-  spawn(process.execPath, [main && hashOf(main) === HASH ? main : ME, '--daemon', '--port', String(opt.port)], { detached: true, stdio: 'ignore', cwd: '/' }).unref()
-  for (let i = 0; i < 200; i++) { await sleep(50); if (existsSync(SOCK)) { try { return await ask() } catch {} } }
-  throw new Error('the shot daemon did not start')
+  spawn(process.execPath, [main && code(main) === HASH ? main : ME, '--daemon', '--port', String(opt.port)], { detached: true, stdio: 'ignore', cwd: '/' }).unref()
+  for (let i = 0; i < 400 && !stoppedWhy(t0); i++) { await sleep(50); if (existsSync(SOCK)) { try { return await ask() } catch (e) { if (e.message === 'bad answer') break } } }
+  throw new Error(stoppedWhy(t0) || 'the shot daemon did not start')
 }
 
 if (opt.daemon) { await daemon() } else {
   if (pos.length < 2) { console.error('usage: node tools/shot.mjs <url> <out.png> [--size WxH] [--wait CSS] [--eval JS] [--expect JS] [--quiet ms] [--timeout s] [--scheme dark] [--full] [--keep]'); process.exit(2) }
   const [url, outArg] = pos
   const o = { url, out: outArg.startsWith('/') ? outArg : `${process.cwd()}/${outArg}`, size: opt.size, wait: opt.wait, eval: opt.eval, expect: opt.expect, js: opt.js ? readFileSync(opt.js, 'utf8') : undefined, quiet: opt.quiet, full: !!opt.full, timeout: opt.timeout, scheme: opt.scheme }
+  // The time runs once the browser is ours: standing in line is not the page's fault.
+  await inLine({ ok: h => h.kind === 'daemon' && h.port === +opt.port }).catch(e => die(e.message))
   setTimeout(() => die(`gave up after ${opt.timeout}s`), opt.timeout * 1000).unref()
   let r
   if (opt.keep) {
@@ -351,13 +334,12 @@ if (opt.daemon) { await daemon() } else {
     if (opt.js) console.log(JSON.stringify(a.result ?? null))
   } else {
     const [W, H] = o.size.split('x').map(Number)
-    const b = await browser().catch(e => die(e.message))
+    const b = await browser('once').catch(e => die(e.message))
     const tab = await openTab(b, W, H)
     await navigate(b, tab, url)
-    r = await take(b, tab, o).catch(async e => { await closeTab(b, tab); if (b.started) await b.send('Browser.close').catch(() => {}); die(e.message) })
+    r = await take(b, tab, o).catch(async e => { await closeTab(b, tab); await b.own?.close(); die(e.message) })
     await closeTab(b, tab)
-    if (b.started) { try { await b.send('Browser.close') } catch {} }
-    b.ws.close()
+    b.ws.close(); await b.own?.close()
     for (const e of r.errors) console.error('page error: ' + e)
     console.log(line(o, r, Date.now() - t0))
     if (opt.js) console.log(JSON.stringify(r.result ?? null))

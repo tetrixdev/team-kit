@@ -2,11 +2,13 @@
 // {"tab": "a", "url": "..."} opens it; {"tab": "a", "js": "..."} runs the body of an async function and answers its value;
 // {"tab": "a", "reload": true}; {"tab": "a", "text": "...", "enter": true}: real typing;
 // {"tab": "a", "click": [x, y]}, "move": [x, y], "keys": "...", "pace": ms between keys: real mouse and keys. One line back for each: {"value"} or {"error"}.
-// Uses the warm browser of shot.mjs (port 9333; run it once with --keep). All tabs close when standard input ends.
+// Uses the warm browser of shot.mjs (started when it isn't there). A tab opened again under the same name replaces the old one;
+// {"tab": "a", "close": true} closes it; all close when standard input ends. A stopped browser answers {"error": why} and ends this.
 import { createInterface } from 'node:readline'
-const info = await (await fetch('http://127.0.0.1:9333/json/version')).json()
-const ws = new WebSocket(info.webSocketDebuggerUrl); await new Promise((r) => ws.onopen = r)
-let id = 0; const waits = new Map(), tabs = new Map()
+import { warm } from './open.mjs'
+const ws = await warm({ gone: (why) => { console.log(JSON.stringify({ error: why })); process.exit(1) } })
+let id = 0; const waits = new Map(), tabs = new Map(), contexts = new Map()
+const close = async (name) => { const c = contexts.get(name); tabs.delete(name); contexts.delete(name); if (c) await send('Target.disposeBrowserContext', { browserContextId: c }) }
 ws.onmessage = (m) => { const d = JSON.parse(m.data), w = d.id && waits.get(d.id); if (w) { waits.delete(d.id); d.error ? w[1](Error(d.error.message)) : w[0](d.result) } }
 const send = (method, params = {}, sessionId) => new Promise((a, b) => { waits.set(++id, [a, b]); ws.send(JSON.stringify({ id, method, params, sessionId })) })
 const run = async (s, js) => { const r = await send('Runtime.evaluate', { expression: `(async()=>{${js}\n})()`, awaitPromise: true, returnByValue: true }, s)
@@ -16,8 +18,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   let out
   try {
     const q = JSON.parse(line)
+    if (q.url || q.close) await close(q.tab)
     if (q.url) {
-      const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true })
+      const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true }); contexts.set(q.tab, browserContextId)
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }); tabs.set(q.tab, sessionId)
       await send('Emulation.setDeviceMetricsOverride', { width: q.width ?? 1270, height: q.height ?? 1000, deviceScaleFactor: 1, mobile: false }, sessionId)

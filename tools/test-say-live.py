@@ -2,7 +2,7 @@
 
 An interactive `claude` in a tmux server of its own, with a home and config folder of its own and tools/fake/api.mjs in
 place of the Claude API: no login, no cost, nothing of the person's is read or written. The page runs in the
-warm browser (tools/browser/tabs.mjs; run tools/shot.mjs once with --keep first). Needs claude, tmux and node."""
+warm browser (tools/browser/tabs.mjs starts it). Needs claude, tmux and node."""
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 

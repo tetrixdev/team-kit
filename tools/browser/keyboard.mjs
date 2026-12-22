@@ -1,5 +1,5 @@
 // node tools/browser/keyboard.mjs [words]   A page in the side window can't get what the person writes on the org chart page (guard.js),
-// and an honest one works on: real mouse and keys. Needs the warm browser: run shot.mjs once with --keep.
+// and an honest one works on: real mouse and keys. It starts the warm browser when it isn't there.
 import {tab,post,sid,need,test as run,done} from './lib.mjs'
 import http from 'node:http'
 const want=process.argv.slice(2),test=(name,f)=>!want.length||want.some(w=>name.includes(w))?run(name,f):0  // words: only the tests whose name has one

@@ -1,10 +1,11 @@
 // Shared by the browser checks here: a server with a made-up home, project and session, and tabs in the warm browser of
-// tools/shot.mjs (port 9333; start it once with shot.mjs --keep). Each tab has a context of its own; no window is shown.
+// tools/shot.mjs (started when it isn't there). Each tab has a context of its own; no window is shown.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
+import { warm } from './open.mjs'
 export const R=process.env.TK_ROOT||join(import.meta.dirname,'../..')
 export const T=fs.mkdtempSync(join(tmpdir(),'tk-br-')), H=join(T,'home'), P=join(T,'proj'), SUB=join(P,'sub'), sid='aaaaaaaa-0000-4000-8000-00000000000b'
 export const put=(f,b,m)=>{fs.mkdirSync(dirname(f),{recursive:true});fs.writeFileSync(f,b);if(m)fs.chmodSync(f,m)}
@@ -23,8 +24,7 @@ export let token
 await start()
 export const api=async p=>(await fetch(url+p,{headers:{'X-Team-Kit-Token':token}})).json()
 export const post=async(p,b,h={})=>{const r=await fetch(url+p,{method:'POST',headers:{'Content-Type':'application/json','X-Team-Kit-Token':token,...h},body:JSON.stringify(b)});return r.json().catch(()=>({status:r.status}))}
-const info=await(await fetch('http://127.0.0.1:9333/json/version')).json()
-const ws=new WebSocket(info.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r)
+const ws=await warm({gone:why=>{console.log('ERR',why);srv.kill();fs.rmSync(T,{recursive:true,force:true});process.exit(1)}})
 let id=0;const w=new Map(),errs=[]
 ws.onmessage=m=>{const d=JSON.parse(m.data);if(d.id){const[a,b]=w.get(d.id);d.error?b(Error(d.error.message)):a(d.result)}else if(d.method==='Runtime.exceptionThrown')errs.push(d.params.exceptionDetails.exception?.description||d.params.exceptionDetails.text)
  else if(d.method==='Page.javascriptDialogOpening')send('Page.handleJavaScriptDialog',{accept:true},d.sessionId)}
