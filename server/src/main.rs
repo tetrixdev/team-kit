@@ -1,4 +1,4 @@
-mod agents; mod json; mod logs; mod py; mod views; mod words;
+mod agents; mod json; mod logs; mod py; mod saved; mod views; mod words;
 use std::{io::{BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, sync::Arc};
 use views::*;
 
@@ -61,10 +61,11 @@ fn main() {
     let root = PathBuf::from(opt("--root").unwrap_or(".".into()));
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     let projects = std::env::var("TEAM_CHART_PROJECTS").map_or(home.join(".claude/projects"), PathBuf::from);
-    let mut app = App { projects, home, root, default: String::new(), token: "slice".into(), port, logs: Default::default(), talks: Default::default(), metas: Default::default() };
+    let mut app = App { projects, home, root, default: String::new(), token: "slice".into(), port, logs: Default::default(), talks: Default::default(), metas: Default::default(), fresh: Default::default() };
     app.default = a.first().cloned().or_else(|| app.sessions().first().map(|s| s.id.clone())).unwrap_or_default();
     let l = TcpListener::bind(("127.0.0.1", port)).expect("port");
     println!("Org chart for session {}: http://127.0.0.1:{port}/?id={}", app.default, app.default);
     let app = Arc::new(app);
+    { let app = app.clone(); app.load(); std::thread::spawn(move || loop { std::thread::sleep(std::time::Duration::from_secs(2)); app.save(4 << 20); }); }
     for c in l.incoming().flatten() { let app = app.clone(); std::thread::spawn(move || { let _ = serve(&app, c); }); }
 }

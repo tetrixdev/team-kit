@@ -1,9 +1,9 @@
 //! What the page asks for: the session, the timeline, an agent's conversation.
-use crate::{agents, json::*, logs::*, py::*, words::*};
+use crate::{agents, bin, json::*, logs::*, py::*, saved::*, words::*};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
 pub struct App { pub projects: PathBuf, pub home: PathBuf, pub root: PathBuf, pub default: String, pub token: String, pub port: u16,
-    pub logs: Mutex<Store<State>>, pub talks: Mutex<Store<Talk>>, pub metas: Mutex<HashMap<PathBuf, (i128, u64, Vec<u8>)>> }
+    pub logs: Mutex<Store<State>>, pub talks: Mutex<Store<Talk>>, pub metas: Mutex<HashMap<PathBuf, (i128, u64, Vec<u8>)>>, pub fresh: std::sync::atomic::AtomicU64 }
 
 pub struct Session { pub id: String, pub project: String, pub mtime: f64, pub path: PathBuf }
 
@@ -84,7 +84,7 @@ pub fn session_view(app: &App, sid: &str) -> Vec<u8> {
     let helpers = app.helpers(&dir);
     let paths: Vec<PathBuf> = std::iter::once(s.path.clone()).chain(helpers.iter().map(|h| helper_log(&dir, &h.id))).collect();
     let mut store = app.logs.lock().unwrap();
-    store.update(&paths);
+    app.read(store.update(&paths));
     let empty = State::default();
     let of = |p: &PathBuf| store.logs.get(p).map_or(&empty, |l| &l.acc);
     let lead = of(&paths[0]);
@@ -182,7 +182,7 @@ pub fn timeline_view(app: &App, sid: &str, window: i64, before: Option<f64>) -> 
     let helpers = app.helpers(&dir);
     let paths: Vec<PathBuf> = std::iter::once(s.path.clone()).chain(helpers.iter().map(|h| helper_log(&dir, &h.id))).collect();
     let mut store = app.logs.lock().unwrap();
-    store.update(&paths);
+    app.read(store.update(&paths));
     struct A<'a> { id: &'a str, evs: &'a [Ev], kind: Vec<u8>, desc: Vec<u8>, done: bool, use_id: Vec<u8>, by: Vec<u8> }
     let mut tape = Tape::default();
     let mut all: Vec<A> = vec![];
@@ -310,6 +310,65 @@ enum Op { Item(Item), Said(S, Item), Mark(u8, Option<S>), Use(TCall, Option<S>),
 #[derive(Default)]
 pub struct Talk { ops: Vec<Op>, items: Vec<Item>, calls: HashMap<S, (usize, usize)>, heard: HashSet<S>, open: bool, run: bool }
 
+bin!(TCall { id, name, title, input, result, error });
+bin!(Talk { items, calls, heard, open, run, ops });
+impl Bin for Op { fn put(&self, _: &mut Vec<u8>) {} fn get(_: &mut In) -> Option<Self> { None } }  // (none are left once joined)
+impl Bin for Item {
+    fn put(&self, o: &mut Vec<u8>) {
+        match self {
+            Item::Voice { who, text, when, timed } => { o.push(0); who.put(o); text.put(o); when.put(o); timed.put(o); }
+            Item::Note { text, detail, when } => { o.push(1); text.put(o); detail.put(o); when.put(o); }
+            Item::Text { own, text, when } => { o.push(2); own.put(o); text.put(o); when.put(o); }
+            Item::Tools { calls, when } => { o.push(3); calls.put(o); when.put(o); }
+        }
+    }
+    fn get(i: &mut In) -> Option<Self> {
+        Some(match u8::get(i)? {
+            0 => Item::Voice { who: Bin::get(i)?, text: Bin::get(i)?, when: Bin::get(i)?, timed: Bin::get(i)? },
+            1 => Item::Note { text: Bin::get(i)?, detail: Bin::get(i)?, when: Bin::get(i)? },
+            2 => Item::Text { own: Bin::get(i)?, text: Bin::get(i)?, when: Bin::get(i)? },
+            3 => Item::Tools { calls: Bin::get(i)?, when: Bin::get(i)? },
+            _ => return None,
+        })
+    }
+}
+
+const SAVED: &[u8] = b"team-kit logs 1\n";  // raise it with any change to what is kept of a log or how it is read
+impl App {
+    fn read(&self, n: u64) { self.fresh.fetch_add(n, std::sync::atomic::Ordering::Relaxed); }
+    fn saved_file(&self) -> PathBuf { self.home.join(".cache/team-kit").join(format!("logs-{:016x}.bin", check(format!("{}|{}", self.projects.display(), self.default).as_bytes()))) }
+    /// What was read of the default session's logs: written when at least `least` bytes were read since the last time.
+    pub fn save(&self, least: u64) {
+        if self.fresh.load(std::sync::atomic::Ordering::Relaxed) < least.max(1) { return; }
+        let Some(s) = self.find(&self.default) else { return };
+        self.fresh.store(0, std::sync::atomic::Ordering::Relaxed);
+        let dir = helper_dir(&s);
+        let paths: Vec<PathBuf> = std::iter::once(s.path.clone()).chain(self.helpers(&dir).iter().map(|h| helper_log(&dir, &h.id))).collect();
+        let mut o = Vec::with_capacity(1 << 23);
+        self.logs.lock().unwrap().put(&paths, &mut o);
+        self.talks.lock().unwrap().put(&paths[..1], &mut o);  // the lead's chat: the one the page opens with
+        let mut b = SAVED.to_vec();
+        b.extend(check(&o).to_le_bytes()); b.extend(o);
+        let f = self.saved_file();
+        let tmp = f.with_extension(format!("{}.new", std::process::id()));
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let write = || -> std::io::Result<()> {
+            let mut opt = std::fs::OpenOptions::new(); opt.write(true).create(true).truncate(true);
+            #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; opt.mode(0o600); }  // it holds words of the conversation
+            std::io::Write::write_all(&mut opt.open(&tmp)?, &b)?;
+            std::fs::rename(&tmp, &f)
+        };
+        if write().is_err() { let _ = std::fs::remove_file(&tmp); }
+    }
+    pub fn load(&self) {
+        let Ok(b) = std::fs::read(self.saved_file()) else { return };
+        let Some(r) = b.strip_prefix(SAVED).filter(|r| r.len() > 8 && r[..8] == check(&r[8..]).to_le_bytes()) else { return };
+        let mut i = In(&r[8..]);
+        let (mut l, mut t) = (Store::default(), Store::default());
+        if l.get(&mut i).and_then(|_| t.get(&mut i)).is_some() { *self.logs.lock().unwrap() = l; *self.talks.lock().unwrap() = t; }
+    }
+}
+
 impl Fold for Talk {
     fn feed(&mut self, e: V, _: &[u8], _: bool) {
         let kind = e.text("type");
@@ -396,7 +455,7 @@ pub fn conversation_view(app: &App, sid: &str, aid: &str, after: Option<f64>, be
     let mut tape = Tape::default();
     let helper_of: HashMap<Vec<u8>, String> = app.helpers(&dir).into_iter().filter_map(|h| Some((tape.parse(&h.meta)?.text("toolUseId").into_owned(), h.id))).filter(|x| !x.0.is_empty()).collect();
     let mut store = app.talks.lock().unwrap();
-    store.update(std::slice::from_ref(&path));
+    app.read(store.update(std::slice::from_ref(&path)));
     let none = Talk::default();
     let talk = store.logs.get(&path).map_or(&none, |l| &l.acc);
     // a spoken line the call passed on is also a typed message: show it once, as the message
@@ -462,7 +521,7 @@ pub fn usage_view(app: &App, sid: &str) -> Vec<u8> {  // tokens only so far: no 
         let hs = app.helpers(&dir);
         let paths: Vec<PathBuf> = std::iter::once(s.path.clone()).chain(hs.iter().map(|h| helper_log(&dir, &h.id))).collect();
         let mut store = app.logs.lock().unwrap();
-        store.update(&paths);
+        app.read(store.update(&paths));
         for (i, p) in paths.iter().enumerate() {
             let mut n = [[0i64; 4]; 2];
             if let Some(l) = store.logs.get(p) { for u in l.acc.seen.values().filter(|u| u.t != 0.0) { for k in 0..4 { n[0][k] += u.n[k]; if u.t >= now - 3600.0 { n[1][k] += u.n[k]; } } } }

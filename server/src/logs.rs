@@ -1,12 +1,13 @@
 //! Reads Claude Code's logs. Every row is parsed once; what the views need of it goes into a State, and the
 //! States of neighbouring stretches of a log can be joined. So a log is read in stretches on several cores,
 //! and what is added later is one more stretch.
-use crate::{json::*, py::*, words::*};
+use crate::{bin, json::*, py::*, saved::*, words::*};
 use std::{collections::HashMap, fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, Mutex}};
 
 pub type S = Box<[u8]>;
 fn bx(s: &[u8]) -> S { s.into() }
 
+#[derive(Default)]
 pub struct Msg { pub to: S, pub text: S, pub summary: S }
 pub struct Call { pub id: S, pub name: S, pub kind: &'static str, pub title: S, pub msg: Option<Msg> }
 /// One row as an event: the model's output (out), or what came back or was said to it.
@@ -121,8 +122,14 @@ impl State {
     }
 }
 
+bin!(Msg { to, text, summary });
+bin!(Call { id, name, kind, title, msg });
+bin!(Ev { t, out, msg, calls, stop, results, errs, note });
+bin!(Use { t, n, sum });
+bin!(State { first, last, cwd, ask, last_step, steps, ctx, seen, title, marks, call, evs, sends });
+
 /// Something that is built from a log, stretch by stretch.
-pub trait Fold: Default + Send { fn feed(&mut self, e: V, line: &[u8], valid: bool); fn join(&mut self, b: Self); }
+pub trait Fold: Default + Send + Bin { fn feed(&mut self, e: V, line: &[u8], valid: bool); fn join(&mut self, b: Self); }
 impl Fold for State { fn feed(&mut self, e: V, l: &[u8], v: bool) { State::feed(self, e, l, v) } fn join(&mut self, b: Self) { State::join(self, b) } }
 
 pub struct Log<F> { file: (u64, u64), pub off: u64, mtime: i128, mark: Vec<u8>, pub acc: F }
@@ -186,7 +193,8 @@ impl<F> Default for Store<F> { fn default() -> Self { Store { logs: HashMap::new
 
 impl<F: Fold> Store<F> {
     /// Brings these logs up to date with their files, on as many cores as there is work for.
-    pub fn update(&mut self, paths: &[PathBuf]) {
+    /// The bytes that were read.
+    pub fn update(&mut self, paths: &[PathBuf]) -> u64 {
         struct Job<'a> { path: &'a Path, from: u64, a: u64, b: u64 }
         let (mut jobs, mut touched) = (vec![], vec![]);
         for p in paths {
@@ -202,7 +210,7 @@ impl<F: Fold> Store<F> {
             while a < size { let b = (a + UNIT).min(size); jobs.push(Job { path: p, from, a, b }); a = b; }
             touched.push((p, size, mt));
         }
-        if jobs.is_empty() { return; }
+        if jobs.is_empty() { return 0; }
         // big ones first costs nothing here: units are about the same size
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<Option<(F, u64)>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
@@ -231,6 +239,22 @@ impl<F: Fold> Store<F> {
             c.mark = vec![0; n as usize];
             if File::open(p).and_then(|mut f| { f.seek(SeekFrom::Start(c.off - n))?; f.read_exact(&mut c.mark) }).is_err() { c.mark.clear(); }
         }
+        bytes
+    }
+
+    pub fn put(&self, paths: &[PathBuf], o: &mut Vec<u8>) {
+        let l: Vec<_> = paths.iter().filter_map(|p| Some((p, self.logs.get(p)?))).collect();
+        l.len().put(o);
+        for (p, l) in l { p.put(o); l.file.put(o); l.off.put(o); l.mtime.put(o); o.push(l.mark.len() as u8); o.extend(&l.mark); l.acc.put(o); }
+    }
+    pub fn get(&mut self, i: &mut In) -> Option<()> {
+        for _ in 0..usize::get(i)? {
+            let (p, file, off, mtime) = (PathBuf::get(i)?, Bin::get(i)?, u64::get(i)?, i128::get(i)?);
+            let n = u8::get(i)? as usize;
+            let l = Log { file, off, mtime, mark: i.take(n)?.to_vec(), acc: F::get(i)? };
+            self.logs.entry(p).or_insert(l);
+        }
+        Some(())
     }
 }
 
