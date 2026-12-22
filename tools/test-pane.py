@@ -164,6 +164,7 @@ const box = 'html,body{height:100%}body{display:flex;flex-direction:column}heade
 const snap = at => `html{scroll-snap-type:y mandatory}section{height:100vh;scroll-snap-align:${at}}`
 const pages = {
   plain: ['', parts(14)], smooth: ['html{scroll-behavior:smooth}', parts(14)], 'fixed bar': ['body{padding-top:80px}nav{position:fixed;top:0;left:0;right:0;height:80px;background:#ccc}', '<nav>b</nav>' + parts(14)],
+  'a bar that floats': ['nav{position:fixed;top:14px;left:5%;right:5%;height:60px;background:#ccc}', '<nav>b</nav>' + parts(14)], 'a sticky bar that floats': ['nav{position:sticky;top:30px;margin-top:30px;height:60px;background:#ccc}', '<nav>b</nav>' + parts(14)],
   'fixed bar, smooth': ['html{scroll-behavior:smooth}nav{position:sticky;top:0;height:60px;background:#ccc}', '<nav>b</nav>' + parts(14)],
   'own scroll box': [box + 'header{height:40px}', `<header>b</header><main>${parts(14)}</main>`], 'own scroll box, high header': [box + 'header{height:160px}', `<header>b</header><main>${parts(14)}</main>`],
   'slides': [snap('start'), parts(4)], 'slides, centred': [snap('center'), parts(4)],
@@ -308,6 +309,12 @@ try:
         tool(html="<h1>x</h1>" + "".join(f"<p style='{css}'>{name}.</p>" for name, css in hidden.items()))
         r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
         need(json.loads(r.get("v") or "{}").get("text", "").strip() == "x", f"called in view, though nobody can see it: {r}")
+        # the ground's own colour hides letters too; a picture, a gradient in the letters, a dark box or a layer the mouse goes through does not
+        tool(html="<style>body{background:#fff}p{margin:0}.hero{position:relative;color:#fff}.hero::before{content:'';position:absolute;inset:0;background:#123}.hero span{position:relative}</style><h1>x</h1><p style='color:#fff'>white on white.</p><div style='background:#234'><p style='color:#234'>dark on dark.</p><p style='color:#fff'>1 light on dark</p></div>"
+                  "<p style='background:linear-gradient(90deg,red,blue);-webkit-background-clip:text;color:transparent'>2 gradient letters</p><p class=hero><span>3 on a layer</span></p><div style='position:relative;height:30px'><i style='position:absolute;inset:0;background:#123;pointer-events:none'></i><p style='position:relative;color:#fff'>4 mouse goes through</p></div>"
+                  "<div style='position:relative;height:30px'><p style='pointer-events:none'>under a cover.</p><i style='position:absolute;inset:0;background:#fff'></i></div><p style='pointer-events:none'>5 no pointer</p>")
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{await new Promise(r=>setTimeout(r,300));return{v:await paneRead({n:'t',wait:4})}})()")
+        need(json.loads(r.get("v") or "{}").get("text", "").split("\n") == ["x", "1 light on dark", "2 gradient letters", "3 on a layer", "4 mouse goes through", "5 no pointer"], f"letters and their ground: {r}")
         sys.exit(bool(fails or (T / "opened").exists()))
     need(pane() is None, "a new session shows something")
     need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")

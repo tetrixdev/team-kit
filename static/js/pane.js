@@ -121,21 +121,24 @@ async function paneLook(ask) {
 }
 // Any page can send messages to the one around it, and enough of them, or big ones, slow this page down even when
 // nobody listens (seen: requests here took seconds, or got no answer). So they are counted and weighed, never used.
-// Only what lasts counts: each message fills a bucket that runs empty at the speed this page can bear, and a full one
-// means overload. One burst, one big message, or what waited while this page was busy fits in it. Everything not
-// sent by this page itself counts: a frame inside the shown page can send too.
-const PANE_FLOOD = { count: [1000, 1500], size: [20e6, 40e6], ms: [100, 400] };  // messages, characters or bytes, time to unpack them: what a second takes away, and what fits
-let paneMsgs = { at: 0, count: 0, size: 0, ms: 0 };
-function paneWeigh(m, now, more) {  // adds one message to the buckets `m`; true: one is full
-  const s = (now - m.at) / 1000; m.at = now; let full = false;
-  for (const k in PANE_FLOOD) { const [out, fits] = PANE_FLOOD[k]; m[k] = Math.max(0, m[k] - s * out) + Math.min(more[k], fits * .7); if (m[k] > fits) full = true; }
-  return full;
+// Only what lasts counts. Each message fills a bucket that runs empty at the speed this page can bear; a tenth of a
+// second in which one runs over is a strike, a strike is forgotten in 2 seconds, and five of them mean overload. So a
+// burst of any number, one big message, or what waited while this page was busy passes: that is over in a strike or two.
+// Everything not sent by this page itself counts: a frame inside the shown page can send too.
+const PANE_FLOOD = { count: [1000, 1000], size: [20e6, 30e6], ms: [100, 200] }, PANE_STRIKES = 5;  // messages, characters or bytes, time to unpack them: what a second takes away, and what fits
+const paneCalm = at => ({ at, count: 0, size: 0, ms: 0, strikes: 0, struck: 0 });
+let paneMsgs = paneCalm(0);
+function paneWeigh(m, now, more) {  // adds one message to the buckets `m`; true: this goes on
+  const s = (now - m.at) / 1000; m.at = now; m.strikes = Math.max(0, m.strikes - s / 2); let over = false;
+  for (const k in PANE_FLOOD) { const [out, fits] = PANE_FLOOD[k], v = Math.max(0, m[k] - s * out) + more[k]; if (v > fits) over = true; m[k] = Math.min(v, fits); }
+  if (over && now - m.struck >= 100) { m.struck = now; m.strikes++; }
+  return m.strikes > PANE_STRIKES - 1;
 }
 function paneMessage(e) {
   if (!pane.frame || e.source === window) return;
   const t = performance.now(), d = e.data, size = d?.length || d?.byteLength || 0, now = performance.now();
   if (!paneWeigh(paneMsgs, now, { count: 1, size, ms: now - t })) return;
-  paneMsgs = { at: now, count: 0, size: 0, ms: 0 };
+  paneMsgs = paneCalm(now);
   if (pane.cur?.kind === "url") {  // somebody may have typed something there: it stays, and only the counting rests
     removeEventListener("message", paneMessage);
     const say = $("#panefail"), was = pane.cur.key; say.textContent = "This page sends so many messages that it slows everything here down. Close it if that bothers you."; say.hidden = false;
@@ -212,7 +215,7 @@ async function panePictures(list, end) {
     pixels += n; bytes += g.buf.byteLength; return paneData(new Blob([g.buf], { type: g.type }));
   }));
 }
-const PANE_PAINT = `<script>onmessage = async e => { const { svg, pictures, pw, ph } = e.data, port = e.ports[0]; try {
+const PANE_PAINT = `<script>onmessage = async e => { if (e.source !== parent) return; const { svg, pictures, pw, ph } = e.data, port = e.ports[0]; try {
   let size = 0, gone = new Set(); const full = svg.replace(/data:image\\/x-tk,(\\d+);/g, (m, i) => { const p = pictures[i] || ""; size += p.length; if (p && size < 60e6) return p; gone.add(i); return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"; });
   const i = new Image(); await new Promise((ok, no) => { i.onload = ok; i.onerror = no; i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(full); }); await i.decode();
   const c = document.createElement("canvas"); c.width = pw; c.height = ph; c.getContext("2d").drawImage(i, 0, 0, pw, ph);

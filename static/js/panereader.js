@@ -50,16 +50,38 @@
   }
   function start(s) {  // where what `s` scrolls begins on the screen: its top edge, or below a fixed or sticky bar there
     const root = s === document.scrollingElement || s === document.documentElement, b = root ? { left: 0, width: innerWidth } : s.getBoundingClientRect(), top = root ? 0 : Math.max(0, b.top + s.clientTop);
-    for (let e = document.elementFromPoint(b.left + b.width / 2, top + 1); e; e = e.parentElement) {
-      if (!/fixed|sticky/.test(getComputedStyle(e).position)) continue;
-      const r = e.getBoundingClientRect(); if (r.top <= top + 1 && r.bottom < top + (innerHeight - top) * .4) return Math.max(top, r.bottom);
+    for (const down of [1, 12, 24, 40]) for (let e = document.elementFromPoint(b.left + b.width / 2, top + down); e; e = e.parentElement) {  // it may float a little below the edge
+      const c = getComputedStyle(e), r = e.getBoundingClientRect(); if (!/fixed|sticky/.test(c.position) || r.bottom >= top + (innerHeight - top) * .4) continue;
+      if (r.top <= top + 1 || c.position === "fixed" || Math.abs(r.top - top - parseFloat(c.top)) < 2) return Math.max(top, r.bottom);  // a sticky one only where it sticks
     }
     return top;
   }
 
   // ---- Can it be seen? ----
   const alpha = c => { const m = /^rgba\(.*,\s*([\d.]+)\)$|\/\s*([\d.]+)\)$/.exec(c); return c === "transparent" ? 0 : m ? +(m[1] ?? m[2]) : 1; };
-  const faint = e => { let o = 1; for (; e && o > .1; e = e.parentElement) o *= getComputedStyle(e).opacity; return o <= .1; };
+  const faint = e => {
+    let o = 1;
+    for (; e && o > .1; e = e.parentElement) { const c = getComputedStyle(e), m = /opacity\(([\d.]+)\)/.exec(c.filter); o *= c.opacity * (m ? m[1] : 1); }
+    return o <= .1;
+  };
+  const rgb = c => /^rgba?\(/.test(c) ? c.match(/[\d.]+/g).slice(0, 3).map(Number) : null;
+  // Do the letters of `e` stand out? `pile`: what is there, from `e` down. Not when they are see-through or have the
+  // colour of the ground; when the ground is a picture or unclear, they count as seen.
+  function inked(e, pile) {
+    const c = getComputedStyle(e), ink = c.webkitTextFillColor || c.color;
+    if (c.textShadow !== "none" || parseFloat(c.webkitTextStrokeWidth) > 0) return true;
+    for (let a = e; a; a = a.parentElement) if (/text/.test(getComputedStyle(a).backgroundClip)) return true;
+    if (alpha(ink) <= .1) return false;
+    const same = g => { const a = rgb(ink), b = rgb(g); return a && b ? Math.max(...a.map((v, i) => Math.abs(v - b[i]))) < 4 : ink === g; };
+    for (const x of pile) {
+      const g = getComputedStyle(x), solid = alpha(g.backgroundColor);
+      if (g.backgroundImage !== "none" || /^(img|canvas|video|iframe|object|embed|svg)$/i.test(x.tagName)) return true;
+      if (["::before", "::after"].some(p => { const q = getComputedStyle(x, p); return q.content !== "none" && q.content !== "normal" && (q.backgroundImage !== "none" || alpha(q.backgroundColor) > .1); })) return true;
+      if (solid > .9) return !same(g.backgroundColor);
+      if (solid > .1) return true;
+    }
+    return /dark/.test(getComputedStyle(document.documentElement).colorScheme) || !same("rgb(255, 255, 255)");
+  }
   function folded(e) {  // cut away by a box around it that does not scroll: a closed accordion, a slide off to the side
     const r = e.getBoundingClientRect();
     for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
@@ -75,7 +97,7 @@
   // The first of the lines `rects` of `box` that is really there to see: asked at three points what the browser has there.
   function lineSeen(box, rects, top) {
     if (!drawn(box) || faint(box)) return null;
-    const blind = getComputedStyle(box).pointerEvents === "none"; let tries = 0;  // the browser does not name those: only cut-off counts
+    const blind = getComputedStyle(box).pointerEvents === "none"; let tries = 0;  // still, by a rule of its own: then only cut-off counts
     for (const r of rects) {
       const y = (Math.max(r.top, top) + Math.min(r.bottom, innerHeight)) / 2, l = Math.max(0, r.left), q = Math.min(innerWidth, r.right);
       if (r.bottom - top < r.height / 3 || innerHeight - r.top < r.height / 3 || q - l < 2 || r.height < 2) continue;
@@ -83,7 +105,7 @@
       if (blind) { if (!folded(box)) return r; continue; }
       for (const x of [l + Math.min(10, (q - l) / 2), (l + q) / 2, q - Math.min(10, (q - l) / 2)]) {
         const pile = document.elementsFromPoint(x, y), i = pile.findIndex(e => box.contains(e));
-        if (i >= 0 && !pile.slice(0, i).some(covers)) return r;
+        if (i >= 0 && !pile.slice(0, i).some(covers) && inked(pile[i], pile.slice(i))) return r;
       }
     }
     return null;
@@ -107,19 +129,26 @@
     return out.slice(0, 700);
   }
 
+  // The browser does not name what the mouse goes through, so for the length of one look nothing lets it through. A sheet
+  // added this way changes nothing in the document, and is gone before anything is painted.
   function look() {
-    const s = scroller(), top = start(s), line = top + (innerHeight - top) * .12, all = sections(), seen = [];
+    const was = document.adoptedStyleSheets; let sheet = null;
+    try { sheet = new CSSStyleSheet(); sheet.replaceSync("*{pointer-events:auto!important}"); document.adoptedStyleSheets = [...was, sheet]; } catch {}
+    try { return seen(); } finally { if (sheet) document.adoptedStyleSheets = was; }
+  }
+  function seen() {
+    const s = scroller(), top = start(s), line = top + (innerHeight - top) * .12, all = sections(), inView = [];
     let modal = null; try { modal = [...document.querySelectorAll("dialog:modal")].pop() || null; } catch {}
     // A heading counts for where the person is when it stands above that line, not beside the window, folded away or behind an open dialog.
     const stands = (e, r) => r.height && r.right > 1 && r.left < innerWidth - 1 && (!modal || modal.contains(e)) && drawn(e) && !faint(e) && !folded(e);
     const here = [];
     for (let i = all.length, level = 9; i--;) {
       const x = all[i], r = x.el.getBoundingClientRect(), high = r.top <= line;
-      if (r.bottom > top && r.top < innerHeight && (x.el.matches(HEAD) ? lineSeen(x.el, linesOf(x.el), top) : stands(x.el, r))) seen.unshift(name(x));
+      if (r.bottom > top && r.top < innerHeight && (x.el.matches(HEAD) ? lineSeen(x.el, linesOf(x.el), top) : stands(x.el, r))) inView.unshift(name(x));
       if (high && x.level < level && here.length < 5 && stands(x.el, r)) { here.unshift(name(x)); level = x.level; }
     }
     let list = all; for (let l = 5; list.length > 120 && l > 1; l--) list = all.filter(x => x.level <= l);
-    return { y: Math.round(s.scrollTop), height: s.scrollHeight, view: s.clientHeight, width: innerWidth, here, seen: seen.slice(0, 30), sections: list.slice(0, 120).map(name), total: all.length, text: text(top) };
+    return { y: Math.round(s.scrollTop), height: s.scrollHeight, view: s.clientHeight, width: innerWidth, here, seen: inView.slice(0, 30), sections: list.slice(0, 120).map(name), total: all.length, text: text(top) };
   }
 
   function place(el) {
