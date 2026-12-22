@@ -1069,6 +1069,7 @@ def removed_view(sid):
     places = {(s, digest(os.fsencode(d))): ("tweak", d) for s, d in tweak_dirs(sid).items()}
     places.update({(s, digest(os.fsencode(d))): ("own", d) for s, ds in agent_scopes(sid).items() for d in ds})
     out, seen, names = [], set(), tweak_names()
+    own = {s: agent_files(sid, s) for s in agent_scopes(sid)}
     found = [m for f in AGENT_BIN.glob("*.md") if (m := BACKUP.fullmatch(f.name))]
     for m in sorted(found, key=lambda m: (m[1], int(m[2] or 0)), reverse=True):
         kind, d = places.get((m[3], m[4]), (None, None))
@@ -1082,6 +1083,8 @@ def removed_view(sid):
                 if not a:
                     continue
                 name = a["name"]
+                if name in own[m[3]]:
+                    continue  # there is an agent of that name again
             elif name not in names:
                 continue
             raw = kept.read_bytes()
@@ -1142,7 +1145,8 @@ def tweak_write(sid, body):
         data = text.encode("utf-8")
     except UnicodeEncodeError:
         return {"ok": False, "error": "the text holds half an emoji, which can't be stored: take it out and save again"}
-    if len(data) > TWEAK_MAX:
+    # A file made by hand may be longer than the page saves: what could be removed can be put back.
+    if len(data) > TWEAK_MAX + (kept.stat().st_size if kept else 0):
         return {"ok": False, "error": f"too big: {len(data)} bytes, the most is {TWEAK_MAX} (20 KB)"}
     more, err = keep()
     err = err or put_file(f, data, bool(old))
@@ -4989,10 +4993,10 @@ class H(BaseHTTPRequestHandler):
         if u.path in ("/api/tweaks", "/api/agents"):
             if not self.token_ok():
                 return self.send_error(403)
-            most, write = (TWEAK_MAX, tweak_write) if u.path == "/api/tweaks" else (AGENT_MAX, agent_write)
+            write = tweak_write if u.path == "/api/tweaks" else agent_write
             try:
                 n = int(self.headers.get("Content-Length") or 0)
-                if not 0 <= n <= 4 * most + 4096:
+                if not 0 <= n <= 6 * 5 * TWEAK_MAX + 4096:  # the longest text put back, each letter written as \u0000
                     return self.send({"ok": False, "error": "too big"})
                 body = json.loads(self.rfile.read(n) or b"{}")
                 if not isinstance(body, dict):

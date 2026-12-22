@@ -270,6 +270,11 @@ function agMove(d, scope) {
   agEdit(to.key); if (kept) $("#agbad").innerHTML = `<div class="okbox">Your unsaved text for ${AG_WHERE[d.scope].toLowerCase()} is kept: choose it above to go on with it.</div>`;
   agFocus(`[data-f="scope"][value="${scope}"]`);
 }
+function agRedraw() {  // the form anew under the person's hands: the caret stays
+  const f = document.activeElement, at = f && agDet.contains(f) && f.dataset.f ? [f.dataset.f, f.selectionStart, f.selectionEnd, f.scrollTop, agDet.scrollTop] : null; agDraw();
+  const t = at && (agDet.querySelector(`[data-f="${at[0]}"]`) || agDet.querySelector('textarea[data-f="text"]')); if (!t) return;
+  t.focus({ preventScroll: true }); if (t.dataset.f === at[0]) { try { t.setSelectionRange(at[1], at[2]); } catch {} t.scrollTop = at[3]; } agDet.scrollTop = at[4];
+}
 async function agSave() {
   const d = ag.drafts[ag.edit], a = agBy(d.id), id = sid, sent = JSON.parse(JSON.stringify(d)); if (ag.busy) return;
   ag.busy = true; agCount();
@@ -282,16 +287,21 @@ async function agSave() {
     return;
   }
   const more = JSON.stringify(agFields(d)) !== JSON.stringify(agFields(sent));  // typed on while it was being saved
-  if (more && d.key !== "new") { d.start = JSON.stringify(agFields(sent)); d.turn = false; d[d.own ? "hash" : "base"] = r.hash || ""; } else delete ag.drafts[d.key];
+  const kept = ag.drafts[d.key] === d, turned = more && kept && d.key === "new";
+  if (turned) {  // the agent is there now: what was typed since is an unsaved change to it
+    const here = ag.edit === "new", to = `${sent.scope}/${sent.name}`; delete ag.drafts.new;
+    Object.assign(d, { key: to + "|own", id: to, name: sent.name, scope: sent.scope, hash: r.hash, start: JSON.stringify(agFields(sent)) }); ag.drafts[d.key] = d;
+    if (here) { ag.sel = to; ag.edit = d.key; }
+  } else if (more && kept) { d.start = JSON.stringify(agFields(sent)); d.turn = false; d[d.own ? "hash" : "base"] = r.hash || ""; } else if (kept) delete ag.drafts[d.key];
   if (ag.edit === d.key && !more) { ag.edit = null; ag.say = "Saved."; if (d.key === "new") ag.sel = `${d.scope}/${d.name}`; }
-  ag.seen = ""; await agLoad(); agDrawList(); if (!ag.edit) { agDraw(); agDet.scrollTop = 0; agFocus("#agname"); } else agCount();
+  ag.seen = ""; await agLoad(); agDrawList(); if (!ag.edit) { agDraw(); agDet.scrollTop = 0; agFocus("#agname"); } else if (turned && ag.edit === d.key) agRedraw(); else agCount();
   agKeep();
 }
 
 // ---- Back to the original, and deleting: first what goes, then an undo ----
 function agAsk(a) {
   const n = agMine(a);
-  if (!agTeam(a)) return `<div class="agask"><h3 class="agh">Delete ${esc(agName(a))}?</h3><p>The lead can then no longer start it${a.source === "project" ? ", and neither can others who work on this project" : " in any of your projects"}. You can undo this.</p><div class="path">${esc(a.path)}</div>
+  if (!agTeam(a)) return `<div class="agask"><h3 class="agh">Delete ${esc(agName(a))}?</h3><p>The lead can then no longer start it${a.source === "project" ? ", and neither can others who work on this project" : " in any of your projects"}. You can undo this.</p>${agDrafts(agId(a)).length ? `<div class="warnbox">You have text here that is not saved yet. Undo brings it back too, but only in this tab and while it is open.</div>` : ""}<div class="path">${esc(a.path)}</div>
     <div class="row"><button class="btn danger" type="button" data-do="remove" data-hash="${esc(a.hash)}">Delete it</button><button class="btn" type="button" data-do="keep">Keep it</button></div><div id="agbad" role="alert"></div></div>`;
   return `<div class="agask"><h3 class="agh">Back to the original</h3><p>This text of yours is removed; the original itself never changed. You can undo it.</p>
     ${n.map(s => { const T = a.tweaks[s], { keep, mine } = agParts(a, T);
@@ -311,7 +321,7 @@ async function agRemove(b) {
     if (r.ok) items.push(r.backup); else bad = r.error;
   }
   ag.busy = false; if (id !== sid) return;
-  ag.ask = false; ag.bad = bad ? `Not removed: ${bad}.` : ""; if (items.length && !agTeam(a)) { ag.sel = null; delete ag.drafts[agId(a) + "|own"]; }
+  ag.ask = false; ag.bad = bad ? `Not removed: ${bad}.` : ""; if (items.length && !agTeam(a)) ag.sel = null;  // an unsaved text in it waits for the undo
   ag.seen = ""; await agLoad(); agDrawAll(); agKeep(); agFocus(`[data-do="undo"][data-backup="${CSS.escape(items[0] || "")}"]`);
 }
 // The whole file that puts a removed text back beside what is there now, or null when the person has written something
@@ -323,6 +333,8 @@ function agMerge(a, was, T) {
   if (lines(old.keep) === lines(now.keep)) return was;  // to the byte as it was
   const nl = /\r\n/.test(was) ? "\r\n" : "\n", head = agHead(was);
   const own = head + (was.slice(head.length).match(/[^\n]*\n|[^\n]+$/g) || []).filter(l => !QUESTIONS.some(Q => isAnswer(Q, l))).join("");
+  // Past the limit the hook reads no further: then the answers go first, so that they keep counting.
+  if (bytes(own + now.keep) > ag.data.tweakMax) return head + lines(now.keep).split("\n").map(l => l && l + nl).join("") + own.slice(head.length);
   return own + (own && !own.endsWith("\n") && now.keep ? nl : "") + lines(now.keep).split("\n").map(l => l && l + nl).join("");
 }
 async function agUndo(backup) {
