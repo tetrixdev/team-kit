@@ -87,6 +87,9 @@ def same(p, cwd, what):
     for m in p["members"]:
         start = m["original"] if m["source"] != "plugin" else plain[m["name"]]
         got = ask(cwd, type=m["type"], original=start)
+        if m["state"] == "left_out":
+            need(got == {"deny": f"{m['type']} is left out of the project {p['name']}, so it was not started; the person can switch it on again on the Agents page (/team-chart)."}, f"{what}: {m['name']} is left out: {got}")
+            continue
         need(got == m["effective"], f"{what}: {m['name']} differs: {got[-300:]!r} / {m['effective'][-300:]!r}")
     return p
 
@@ -153,7 +156,22 @@ try:
     r = act("member", pid, name="translator", hash=t["hash"], text="Translate well.", description="Texts")
     need(r["ok"] and who(view()[0][pid], "translator")["original"] == "Translate well." and act("member", pid, name="translator", hash=t["hash"], text="x")["current"]["state"] == "added", "changing an added one")
     need(act("leave_out", pid, name="translator")["ok"] is False and act("leave_out", pid, name="lead")["ok"] is False and act("leave_out", pid, name="nobody")["ok"] is False, "leaving out who can't be")
-    need(act("use", pid, name="ours")["ok"] and who(view()[0][pid], "ours")["state"] == "changed", "used again")
+    for at, was in zip(places, before):
+        if at not in (home / "shop" / "deep", home / "linked"):
+            need(everyone(at) == was, f"leaving out reaches a session in {at}, outside the project")
+    need(ask(home / "shop", type="speed", original="x") == "x" and ask(home / "shop", type="general-purpose", original="x") == "x", "leaving out reaches an agent of another kind")
+    need("deny" in ask(home / "shop", type="ours", original="x") and "deny" not in ask(home / "shop", type="ours", original="x", resume=True) and ask(home / "shop", type="team-kit:speed", original="x", resume=True) == "x", "one that runs already, or an own agent that is left out")
+    need(act("use", pid, name="ours")["ok"] and who(view()[0][pid], "ours")["state"] == "changed" and "here too" in ask(home / "shop", type="ours", original="x"), "used again")
+
+    # the list without texts, and one member with them
+    short = json.loads(req("GET", f"/api/projects?id={sid}&texts=0")[1])["projects"][0]
+    p = view()[0][pid]
+    for m, s in zip([p["lead"], *p["members"]], [short["lead"], *short["members"]]):
+        one = json.loads(req("GET", f"/api/projects?id={sid}&project={pid}&member={m['name']}")[1])
+        need(one == {"ok": True, "member": m} and s == {k: v for k, v in m.items() if k not in ("original", "effective")}, f"{m['name']} alone, or in the list without texts")
+    need({k: v for k, v in short.items() if k not in ("lead", "members")} == {k: v for k, v in p.items() if k not in ("lead", "members")}, "the list without texts leaves out more than texts")
+    for bad in (f"project={pid}&member=nobody", f"project={pid}", "project=nothere&member=critic", "project=../projects/x&member=critic"):
+        need(json.loads(req("GET", f"/api/projects?id={sid}&{bad}")[1])["ok"] is False, f"GET {bad}")
 
     # the folder's own files come last, and keep working
     F = home / "shop" / ".claude" / "team-kit"
@@ -233,7 +251,7 @@ try:
     (D / pid / "old-role.md").write_text("for someone gone")
     (home / ".claude" / "agents" / "translator.md").write_text("---\nname: translator\ndescription: For all\n---\nAll.")
     p = same(pid, home / "shop", "an added name that the template has now")
-    need([(o["kind"], o["name"]) for o in p["orphans"]] == [("change", "old-role"), ("added", "translator")] and who(p, "translator")["source"] == "personal" and ask(home / "shop", members=True) == [], f"orphans: {p['orphans']}")
+    need([(o["kind"], o["name"]) for o in p["orphans"]] == [("change", "old-role"), ("added", "translator")] and who(p, "translator")["source"] == "personal" and ask(home / "shop", members=True) == [] and "in use" in p["orphans"][1]["why"] and not p["notes"], f"orphans: {p['orphans']}")
     r = act("reset", pid, name="old-role", base=p["orphans"][0]["change"]["hash"])
     need(r["ok"] and not (D / pid / "old-role.md").exists(), f"taking away a change for someone gone: {r}")
     (home / ".claude" / "agents" / "translator.md").unlink()

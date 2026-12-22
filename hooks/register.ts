@@ -383,7 +383,7 @@ async function projectBlock($: Engine, p: Project, team?: { roles: Set<string>; 
   if (team && (team.added.length || out.length)) {
     text += '\n\n### The team in this project\n'
     for (const a of team.added) text += `\n- Added for this project: \`team-kit:${a.name}\`: ${oneLine(a.description)}`
-    if (out.length) text += `\n- Left out of this project: ${out.map((t) => `\`${t}\``).join(', ')}. Don't start these here, unless the person asks for one.`
+    if (out.length) text += `\n- Left out of this project: ${out.map((t) => `\`${t}\``).join(', ')}. These can't be started here; the person can switch one on again on the Agents page.`
   }
   return { text, notes: got?.notes ?? [] }
 }
@@ -664,6 +664,9 @@ export const register: Register = (on) => {
     const project = await findProject($).catch(() => undefined)
     const team = project ? await readTeam($, project).catch(() => undefined) : undefined
     const added = ours && !!team?.added.some((a) => a.name === role)
+    if (project?.leftOut.includes(role) && (ours ? !added : team?.own.has(role))) {
+      return { deny: `${e.subagentType} is left out of the project ${oneLine(project.name)}, so it was not started; the person can switch it on again on the Agents page (/team-chart).` }
+    }
     // The person's own agents get nothing from us, except in a project: they are in its team.
     if (ours ? !/^[a-z][a-z0-9-]*$/.test(role) && !added : !team?.own.has(role)) return next(e)
     const block = project ? await projectBlock($, project).catch(() => undefined) : undefined
