@@ -6,7 +6,9 @@
 (lib) => async ({ w, h, pw, ph }) => {
   const root = document.documentElement, body = document.body, css = e => getComputedStyle(e), at = location.href.replace(/[^/]*$/, "");
   const flowing = /^(block|flow-root|list-item)$/, out = /^(absolute|fixed)$/, px = v => parseFloat(v) || 0;
-  const info = new Map(), shells = new Set(), pictures = []; let missing = 0;
+  const info = new Map(), shells = new Set(), pictures = [], lost = new Set();
+  // A page whose own rules (CSP) forbid this kind of picture would come out blank: better no picture.
+  await new Promise((ok, no) => { const i = new Image(); i.onload = ok; i.onerror = () => no(Error("not allowed")); i.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>"; });
 
   // ---- What is in the window: an element with a part of itself, or of something in it, there ----
   const every = [root, ...root.querySelectorAll("*")], rects = new Map(), keep = new Set([root, body]);
@@ -41,7 +43,7 @@
       if (/^(inline|contents|ruby)/.test(c.display)) { kind = "text"; break; }
       if (c.float !== "none" || !/^(block|flow-root|list-item|flex|grid|table)$/.test(c.display)) kind = "own";
     }
-    const r = rects.get(p);
+    const r = p === root ? { top: 0, left: 0 } : rects.get(p);  // the page in the copy is not scrolled: what is in it moves up
     k.kind = kind; k.y = r.top + p.clientTop + px(cs.paddingTop); k.x = r.left + p.clientLeft + px(cs.paddingLeft);
     return k;
   }
@@ -61,6 +63,7 @@
     const p = n.parentElement;
     if (!p || n.getRootNode() !== document) return take(n);
     if (shells.has(p)) return false;
+    if (/^(select|optgroup|datalist)$/.test(p.localName)) return take(n);  // options have no box of their own
     if (n.nodeType !== 1 || keep.has(n)) return take(n);
     const k = look(p), c = css(n);
     if (c.display === "none") return false;
@@ -70,18 +73,29 @@
     return take(n);
   }
 
+  // A control the page left as it is: with a border or background written out it would lose the system's own look.
+  const looks = {};
+  function plain(e, st) {
+    const read = c => [c.backgroundColor, c.backgroundImage, c.borderTopWidth, c.borderTopStyle, c.borderTopColor, c.borderLeftColor, c.borderTopLeftRadius].join(), type = `${e.localName} ${e.type}`;
+    if (!looks[type]) { const b = make(e.localName); if (e.localName === "input") b.type = e.type; bare.append(b); looks[type] = read(css(b)); b.remove(); }
+    if (read(css(e)) === looks[type]) for (const k of [...st]) if (/^(background|border)-/.test(k)) st.removeProperty(k);
+  }
+
   function place(copy) {
     const e = path.pop(), st = copy?.style; if (!e || !st || e.ownerSVGElement) return;
     const set = o => { for (const k in o) st.setProperty(k, o[k], "important"); };
     for (const a of ["popover", "hidden", "loading"]) copy.removeAttribute(a);
     if (e.matches("input[type=password],[autocomplete*=password]")) { copy.setAttribute("value", ""); copy.value = ""; if (e.matches("textarea")) copy.textContent = ""; }
+    else if (e.localName === "textarea") copy.textContent = e.value;
+    if (e.localName === "option") { if (e.selected) copy.setAttribute("selected", ""); else copy.removeAttribute("selected"); return; }
+    if (/^(input|textarea|select|button|progress|meter)$/.test(e.localName)) plain(e, st);
     set({ animation: "none", "container-type": "normal", "content-visibility": "visible" });
     if (e === root) return set({ position: "relative", margin: "0", overflow: "hidden", display: "flow-root" });
     if (e.getRootNode() !== document) return;
     const cs = css(e), p = e.parentElement, k = look(p), own = look(e), r = rects.get(e);
     if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) set({ overflow: "hidden" });
     if (e.localName === "img") picture(e, cs, r);
-    if (/^(iframe|object|embed)$/.test(e.localName)) missing++;
+    if (/^(iframe|object|embed)$/.test(e.localName)) lost.add(e);
     if (k.turned || e.localName === "br") return;
     if (!own.turned && cs.transform !== "none") set({ transform: "none", ...(cs.position === "static" ? { position: "relative" } : {}) });
     const free = { right: "auto", bottom: "auto", margin: "0" };
@@ -110,7 +124,7 @@
   function picture(e, cs, r) {
     const src = e.currentSrc || e.src; if (!src.startsWith(at) || !r.width || cs.visibility !== "visible") return;
     const over = document.elementFromPoint(Math.max(0, Math.min(w - 1, r.left + r.width / 2)), Math.max(0, Math.min(h - 1, r.top + r.height / 2)));
-    if (over && !over.contains(e) || pictures.length >= 40) { missing++; return; }
+    if (over && !over.contains(e) || pictures.length >= 40) { lost.add(src); return; }
     let c = [0, 0, w, h];
     for (let a = e.parentElement; a && a !== body; a = a.parentElement) if (css(a).overflowX !== "visible") { const b = rects.get(a); c = [Math.max(c[0], b.left), Math.max(c[1], b.top), Math.min(c[2], b.right), Math.min(c[3], b.bottom)]; }
     pictures.push({ src: src.slice(at.length), box: [r.left + e.clientLeft + px(cs.paddingLeft), r.top + e.clientTop + px(cs.paddingTop), px(cs.width), px(cs.height)].map((v, i) => i > 1 && cs.boxSizing === "border-box" ? v - (i === 2 ? r.width - e.clientWidth + px(cs.paddingLeft) + px(cs.paddingRight) : r.height - e.clientHeight + px(cs.paddingTop) + px(cs.paddingBottom)) : v),
@@ -118,11 +132,11 @@
   }
   const none = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   async function fetchFn(url) {
-    if (url.startsWith(at)) { if (!pictures.some(p => at + p.src === url)) missing++; return none; }
+    if (url.startsWith(at)) { if (!pictures.some(p => at + p.src === url)) lost.add(url); return none; }
     try {
       const b = await (await fetch(url, { signal: AbortSignal.timeout(1500), credentials: "omit" })).blob(); if (!b.type.startsWith("image/")) throw 0;
       return await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b); });
-    } catch { missing++; return none; }
+    } catch { lost.add(url); return none; }
   }
 
   // The library compares every style with that of the bare element. It wants a frame of its own for that, which a sandboxed page can't look into: a shadow root keeps the page's styles out as well.
@@ -149,5 +163,5 @@
     g.fillStyle = dark ? "#9f9f9f" : "#8b8b8b"; g.fillRect((x + wide * .3) * s, (y + (len - t) * e.scrollTop / (e.scrollHeight - len)) * s, wide * .4 * s, t * s);
   }
   const blob = await new Promise(r => c.toBlob(r, "image/png")); if (!blob) throw Error("no picture");
-  return { png: await blob.arrayBuffer(), info: JSON.stringify({ pictures, missing }) };
+  return { png: await blob.arrayBuffer(), info: JSON.stringify({ pictures, missing: lost.size }) };
 }

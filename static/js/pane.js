@@ -104,18 +104,20 @@ async function paneLook(ask) {
   const r = await askOwn("/api/pane-looked", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, n: ask.n, state, front: document.visibilityState === "visible", view }) });
   await r.text();  // unread, the browser keeps the request open
 }
-// Any page can send messages to the one around it, and enough of them slow this page down even when nobody
-// listens (seen: requests here took 1-2 s). They are only counted, never read; a page that floods is taken out.
-const PANE_FLOOD = 1000;  // messages in one second
-let paneMsgs = 0, paneMsgFrom = 0;
+// Any page can send messages to the one around it, and enough of them, or big ones, slow this page down even when
+// nobody listens (seen: requests here took seconds, or got no answer). So they are counted and weighed, never used;
+// a page that floods is taken out. Everything not sent by this page itself counts: a frame inside the shown page can send too.
+const PANE_FLOOD = { count: 1000, size: 20e6, ms: 100 };  // most in one second: messages, characters or bytes, time to unpack them
+let paneMsgs = { from: 0, count: 0, size: 0, ms: 0 };
 addEventListener("message", e => {
-  const f = pane.frame; if (!f || e.source !== f.contentWindow) return;
-  if (e.timeStamp - paneMsgFrom > 1000) { paneMsgFrom = e.timeStamp; paneMsgs = 0; }
-  if (++paneMsgs <= PANE_FLOOD) return;
+  if (!pane.frame || e.source === window) return;
+  const m = e.timeStamp - paneMsgs.from > 1000 ? paneMsgs = { from: e.timeStamp, count: 0, size: 0, ms: 0 } : paneMsgs, t = performance.now(), d = e.data;
+  m.count++; m.size += d?.length || d?.byteLength || 0; m.ms += performance.now() - t;
+  if (m.count <= PANE_FLOOD.count && m.size <= PANE_FLOOD.size && m.ms <= PANE_FLOOD.ms) return;
   for (const o of $("#panebody").querySelectorAll("iframe")) o.remove();
   clearTimeout(pane.late); pane.frame = null;  // pane.shown stays: it comes back with the reload button, a save or show_page
   $("#panenotehead").textContent = "This page was stopped";
-  $("#panenotewhy").textContent = `It sent the org chart page more than ${PANE_FLOOD} messages in a second, which slows everything here down. Reload starts it again.`;
+  $("#panenotewhy").textContent = "It sent the org chart page too many or too big messages, which slows everything here down. Reload starts it again.";
   $("#panenoteopen").hidden = true; $("#panenote").hidden = false;
 });
 const midCut = (s, n) => s.length <= n ? s : s.slice(0, Math.ceil(n * .6)) + "…" + s.slice(-Math.floor(n * .4 - 1));

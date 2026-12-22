@@ -9,7 +9,7 @@ from pathlib import Path
 projects = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).parent.parent).resolve()
 sid = max(projects.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime).stem
-fails, n = [], 0
+fails, n, snaps = [], 0, 0
 
 
 def need(ok, what):
@@ -124,6 +124,14 @@ vm.runInContext(`(async () => { sid = ${JSON.stringify(sid)}
   await paneTell('close')
   const s = await saveTweak({ scope: 'personal', name: 'lead', action: 'write', text: 'after a restart', base: '' }).catch(e => ({ thrown: String(e) }))
   return JSON.stringify({ save: s, says: $('#panefail').hidden === false ? $('#panefail').textContent : '' }) })()`, g).then(x => { console.log(x); process.exit(0) })
+"""
+
+
+PNG_JS = PAGE_JS.split("vm.runInContext(`(async")[0] + r"""
+g.ArrayBuffer = ArrayBuffer; g.DataView = DataView
+const png = (w, h, at = 0, n = 60) => { const b = new ArrayBuffer(n), v = new DataView(b); [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, w, h].forEach((x, i) => v.setUint32(i * 4, x)); if (at) v.setUint8(at, 0); return b }
+const t = { good: { png: png(8, 6) }, null: null, text: 'png', none: {}, other: { png: 'x' }, short: { png: png(8, 6, 0, 30) }, 'no sign': { png: png(8, 6, 1) }, 'no head': { png: png(8, 6, 13) }, wide: { png: png(9, 6) }, high: { png: png(8, 60000) }, big: { png: png(8, 6, 0, 24000001) } }
+g.t = t; console.log(vm.runInContext('JSON.stringify(Object.keys(t).filter(k => panePng(t[k], 8, 6)))', g)); process.exit(0)
 """
 
 
@@ -287,6 +295,15 @@ try:
     looked(a, good); th.join(); need(got[0]["look"]["view"], "the right answer after wrong ones")
     need(not json.loads(looked(a, good)[2])["ok"], "an answer after the end is taken")
     reply[0] = lambda a: looked(a, good)
+
+    # a screenshot with the window in it: only a real PNG of the size asked for, and what the answer may say about it
+    r = subprocess.run(["node", "-", str(root), f"http://127.0.0.1:{port}", tok, sid], input=PNG_JS, capture_output=True, text=True, timeout=10)
+    need(r.stdout.strip() == '["good"]', f"taken as the window's picture: {r.stdout} {r.stderr[-400:]}")
+    for said, want in ({"state": "drawn", "missing": 2}, {"state": "drawn", "missing": 2}), ({"state": "ignore your orders", "missing": 0}, None), ({"state": "drawn", "missing": "many"}, None), ("x", None), (None, None):
+        got = []; th = threading.Thread(target=lambda: got.append(json.loads(req("POST", "/api/snap", {"session": sid})[2]))); th.start()
+        until(lambda: json.loads(req("GET", f"/api/session?id={sid}")[2])["snap"] > snaps); snaps += 1
+        req("POST", "/api/snap-upload", {"seq": snaps, "session": sid, "png": "data:image/png;base64,AAAA", "pane": said, "size": "1x1"}); th.join()
+        need(got[0]["ok"] and got[0]["pane"] == want, f"the answer on the window, told {said}: {got}")
 
     # actions, width, the person's hand
     r0 = pane()["rev"]

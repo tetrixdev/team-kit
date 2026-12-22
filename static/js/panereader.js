@@ -45,12 +45,13 @@
       if (e !== root && e.scrollHeight > e.clientHeight + 4 && e.clientHeight > innerHeight * .4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) best = e;
     return best;
   }
-  function cover() {  // px at the top that a fixed or sticky bar takes
-    for (let e = document.elementFromPoint(innerWidth / 2, 1); e; e = e.parentElement) {
+  function start(s) {  // where what `s` scrolls begins on the screen: its top edge, or below a fixed or sticky bar there
+    const root = s === document.scrollingElement || s === document.documentElement, b = root ? { left: 0, width: innerWidth } : s.getBoundingClientRect(), top = root ? 0 : Math.max(0, b.top + s.clientTop);
+    for (let e = document.elementFromPoint(b.left + b.width / 2, top + 1); e; e = e.parentElement) {
       if (!/fixed|sticky/.test(getComputedStyle(e).position)) continue;
-      const r = e.getBoundingClientRect(); if (r.top <= 1 && r.bottom < innerHeight * .4) return r.bottom;
+      const r = e.getBoundingClientRect(); if (r.top <= top + 1 && r.bottom < top + (innerHeight - top) * .4) return Math.max(top, r.bottom);
     }
-    return 0;
+    return top;
   }
 
   function text(top) {  // the start of what is readable now
@@ -71,7 +72,7 @@
   }
 
   function look() {
-    const s = scroller(), top = cover(), line = top + (innerHeight - top) * .12, all = sections(), seen = [];
+    const s = scroller(), top = start(s), line = top + (innerHeight - top) * .12, all = sections(), seen = [];
     let at = -1;
     all.forEach((x, i) => {
       const r = x.el.getBoundingClientRect(); if (!r.height || !drawn(x.el)) return;
@@ -86,8 +87,10 @@
 
   function place(el) {
     el.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
-    const gap = el.getBoundingClientRect().top - cover() - 8;  // out from under a bar at the top
-    if (gap < 0) { let s = el.parentElement; while (s && !(s.scrollTop > 0 && s.scrollHeight > s.clientHeight)) s = s.parentElement; (s || document.scrollingElement)?.scrollBy({ top: gap, behavior: "instant" }); }
+    let s = el.parentElement; while (s && !(s.scrollTop > 0 && s.scrollHeight > s.clientHeight)) s = s.parentElement;
+    s ||= document.scrollingElement; if (!s || getComputedStyle(s).scrollSnapType !== "none") return;  // a page that snaps chooses its own places
+    const r = el.getBoundingClientRect(), top = start(s), edge = s === document.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
+    if (top > edge + 1 && r.top < top) s.scrollBy({ top: r.top - top - 8, behavior: "instant" });  // out from under a bar at the top
   }
   function mark(el) {  // an animation: nothing in the page's own styles changes, and it is gone by itself
     const room = el.getBoundingClientRect().left > 8, on = { outline: "3px solid #e8850c", outlineOffset: room ? "4px" : "-3px" };
