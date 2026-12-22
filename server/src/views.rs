@@ -303,7 +303,7 @@ pub fn timeline_view(app: &App, sid: &str, window: i64, before: Option<f64>) -> 
 // ---- Conversation ----
 
 pub struct TCall { id: S, name: S, title: S, input: S, result: Option<S>, error: bool }
-pub enum Item { Voice { who: S, text: S, when: Option<S>, timed: bool }, Note { text: S, detail: S, when: Option<S> }, Text { own: bool, text: S, when: Option<S> }, Tools { calls: Vec<TCall>, when: Option<S> } }
+pub enum Item { Voice { who: S, text: S, when: Option<S>, timed: bool }, Note { text: S, detail: S, when: Option<S> }, Text { own: bool, text: S, when: Option<S>, page: bool }, Tools { calls: Vec<TCall>, when: Option<S> } }
 enum Op { Item(Item), Said(S, Item), Mark(u8, Option<S>), Use(TCall, Option<S>), Result(S, S, bool, bool) }
 
 /// The chat rows of one log. A stretch keeps what it saw as steps; joining takes them in order.
@@ -318,7 +318,7 @@ impl Bin for Item {
         match self {
             Item::Voice { who, text, when, timed } => { o.push(0); who.put(o); text.put(o); when.put(o); timed.put(o); }
             Item::Note { text, detail, when } => { o.push(1); text.put(o); detail.put(o); when.put(o); }
-            Item::Text { own, text, when } => { o.push(2); own.put(o); text.put(o); when.put(o); }
+            Item::Text { own, text, when, page } => { o.push(2); own.put(o); text.put(o); when.put(o); page.put(o); }
             Item::Tools { calls, when } => { o.push(3); calls.put(o); when.put(o); }
         }
     }
@@ -326,14 +326,14 @@ impl Bin for Item {
         Some(match u8::get(i)? {
             0 => Item::Voice { who: Bin::get(i)?, text: Bin::get(i)?, when: Bin::get(i)?, timed: Bin::get(i)? },
             1 => Item::Note { text: Bin::get(i)?, detail: Bin::get(i)?, when: Bin::get(i)? },
-            2 => Item::Text { own: Bin::get(i)?, text: Bin::get(i)?, when: Bin::get(i)? },
+            2 => Item::Text { own: Bin::get(i)?, text: Bin::get(i)?, when: Bin::get(i)?, page: Bin::get(i)? },
             3 => Item::Tools { calls: Bin::get(i)?, when: Bin::get(i)? },
             _ => return None,
         })
     }
 }
 
-const SAVED: &[u8] = b"team-kit logs 1\n";  // raise it with any change to what is kept of a log or how it is read
+const SAVED: &[u8] = b"team-kit logs 2\n";  // raise it with any change to what is kept of a log or how it is read
 impl App {
     fn read(&self, n: u64) { self.fresh.fetch_add(n, std::sync::atomic::Ordering::Relaxed); }
     fn saved_file(&self) -> PathBuf { self.home.join(".cache/team-kit").join(format!("logs-{:016x}.bin", check(format!("{}|{}", self.projects.display(), self.default).as_bytes()))) }
@@ -373,7 +373,13 @@ impl Fold for Talk {
     fn feed(&mut self, e: V, _: &[u8], _: bool) {
         let kind = e.text("type");
         let when = || e.get("timestamp").and_then(|t| t.str()).map(|t| S::from(&*t));
-        let c = e.get("message").and_then(|m| m.get("content"));
+        let (mut c, mut origin, mut kind) = (e.get("message").and_then(|m| m.get("content")), e.get("origin"), kind);
+        if let Some(at) = e.get("attachment").filter(|a| *kind == *b"attachment" && a.is("type", "queued_command") && a.is("commandMode", "prompt")) {
+            // typed while Claude was working, and read inside the running turn: the log has it as an attachment
+            origin = at.get("origin"); c = at.get("prompt");
+            if origin.is_some_and(|o| o.is("kind", "human") || o.is_true("asUser")) { kind = b"user".as_slice().into(); }
+        }
+        let page = origin.is_some_and(|o| o.is("kind", "plugin") && o.is("name", "team-kit") && o.is_true("asUser"));  // typed on this page
         match &*kind {
             b"api-request-blob" => {
                 for b in c.into_iter().flat_map(|c| c.items()) {
@@ -405,7 +411,7 @@ impl Fold for Talk {
                     if t.is_empty() || find(&t, b"VoiceCallRecord", 0).is_some() { return; }
                     ops.push(Op::Item(match if own { None } else { note_of(&t) } {
                         Some((a, b)) => Item::Note { text: cut(&a, 200).into(), detail: cut(&b, 4000).into(), when: when() },
-                        None => Item::Text { own, text: cut(&t, 8000).into(), when: when() },
+                        None => Item::Text { own, text: cut(&t, 8000).into(), when: when(), page },
                     }));
                 };
                 if let Some(t) = c.and_then(|c| c.str()) { return text(ops, &t); }
@@ -485,7 +491,7 @@ pub fn conversation_view(app: &App, sid: &str, aid: &str, after: Option<f64>, be
         match it {
             Item::Voice { who, text, when, timed } => { k.s("kind", b"voice"); k.s("who", who); k.s("text", text); if *timed { k.os("time", when.as_deref()); } }
             Item::Note { text, detail, when } => { k.s("kind", b"note"); k.s("text", text); k.s("detail", detail); k.os("time", when.as_deref()); }
-            Item::Text { own, text, when } => { k.s("kind", if *own { b"assistant" } else { b"user" }); k.s("text", text); k.os("time", when.as_deref()); }
+            Item::Text { own, text, when, page } => { k.s("kind", if *own { b"assistant" } else { b"user" }); k.s("text", text); k.os("time", when.as_deref()); if *page { k.b("via", true); } }
             Item::Tools { calls, when } => {
                 k.s("kind", b"tools");
                 let q = k.key("calls"); q.push(b'[');

@@ -172,6 +172,7 @@ impl<'a> V<'a> {
             K::Num => self.f64().is_some_and(|x| x != 0.0) }
     }
     pub fn yes(self, key: &str) -> bool { self.get(key).is_some_and(|v| v.truthy()) }
+    pub fn is_true(self, key: &str) -> bool { self.get(key).is_some_and(|v| v.kind() == K::True) }
     pub fn f64(&self) -> Option<f64> { if self.kind() == K::Num { std::str::from_utf8(self.raw()).ok()?.parse().ok() } else { None } }
     pub fn int(self, key: &str) -> i64 { self.get(key).filter(|v| v.kind() == K::Num).and_then(|v| std::str::from_utf8(v.raw()).ok()?.parse().ok()).unwrap_or(0) }
     fn is_int(&self) -> bool { !self.raw().iter().any(|c| matches!(c, b'.' | b'e' | b'E' | b'N' | b'I')) }

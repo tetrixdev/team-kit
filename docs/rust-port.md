@@ -18,6 +18,7 @@ A frozen session (385 MB of logs, 107 helpers), files in memory, load 1.6-3 on 2
 - Running, with three agents writing and one page following: Python 2.3% of a core, the slice 0.2%; idle 0.3% and 0.0% (15 s each, one run). The processor use of a running server was never the problem.
 - A static file (musl) is as fast as the glibc one: one file for every Linux.
 - Same answers, byte for byte: 1057 of 1057 (`server/compare.py`), with and without saved state. Also with logs that grew, were cut short or replaced between two starts, and with a damaged saved file (7 answers each, 9 cases).
+- What two versions cost, seen while this was made: within the hour `orgchart.py` gained a kind of chat row (words typed while Claude works), and 2 of the 1057 answers differed until it was ported too. The figures above are held against `dev` at 8c875e8.
 - Known difference: a last row without its line end counts once it is complete. `/api/usage` is not compared: the slice has the token part only.
 
 ## Three ways on
