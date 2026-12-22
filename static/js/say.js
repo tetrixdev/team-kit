@@ -2,13 +2,16 @@
 // Classic scripts that share one global scope, loaded in order by orgchart.html.
 // A draft and a message the server has not confirmed are this tab's own (sessionStorage: a reload keeps them, two tabs
 // never mix). From then on the server has the message, and every tab shows it until the conversation does.
-const say = { sid: null, now: null, mine: [], drawn: "", asking: new Set() };
+const say = { sid: null, now: null, mine: [], drawn: "", asking: new Set(), off: false, offT: 0 };
 const sayKey = what => `teamKitSay:${what}:${say.sid}`;
 const sayStore = (what, v) => { try { v ? sessionStorage.setItem(sayKey(what), v) : sessionStorage.removeItem(sayKey(what)); } catch {} };
 const sayStored = what => { try { return sessionStorage.getItem(sayKey(what)) || ""; } catch { return ""; } };
 const sayBox = $("#saytext");
 
 function sayLive(es) {  // called with every new live connection; the server sends the state at once
+  // No word from the server for 3 s: nothing the page shows about a message is sure any more.
+  const off = () => { clearTimeout(say.offT); say.offT = setTimeout(() => { if (live.readyState !== 1) { say.off = true; sayDraw(); } }, 3000); };
+  es.addEventListener("error", off); es.addEventListener("open", () => { clearTimeout(say.offT); if (say.off) { say.off = false; sayDraw(); } }); off();
   es.addEventListener("say", e => { if (es === live) { try { sayTake(JSON.parse(e.data)); } catch {} } });
 }
 function sayTake(d) {
@@ -49,6 +52,7 @@ function sayGrow() {
 function sayState(m) {
   const c = say.now?.claude;
   if (m.state === "sending") return "Sending…";
+  if (say.off && ["queued", "taken"].includes(m.state)) return "How far it is can't be seen without the server. It is kept.";
   if (m.state === "queued") return say.now?.on ? "Sending…" : "Waiting for Claude Code to connect…";
   if (m.state === "in") return "Arrived";
   if (m.state === "taken") return c?.status === "waiting" ? "Claude Code has it. Claude reads it once you have answered in the terminal." : "Claude Code has it. Claude is busy and reads it at the next step.";
@@ -65,7 +69,7 @@ function sayDraw() {
     out.innerHTML = say.drawn = html;
     if (more) out.scrollTop = out.scrollHeight;
   }
-  const c = d?.claude, note = !d ? "" : d.own === false ? "This is another session than the one this page belongs to, so you can't write to it here."
+  const c = d?.claude, note = say.off ? "No connection to the org chart server. Run /team-chart in the terminal; what you write here stays." : !d ? "" : d.own === false ? "This is another session than the one this page belongs to, so you can't write to it here."
     : !d.on ? "Not connected to Claude Code. If the session is open, run /team-chart in its terminal."
     : c?.status === "waiting" ? `Claude waits for your answer in the terminal${c.for ? ` (${c.for})` : ""}. Writing here does not answer it.` : "";
   if ($("#saynote").textContent !== note) $("#saynote").textContent = note;
@@ -132,3 +136,22 @@ function sayBack(text) {  // before what is in the box by now
   sayBox.value = sayBox.value.trim() ? `${text}\n${sayBox.value}` : text;
   sayStore("draft", sayBox.value); sayGrow(); sayBox.focus({ preventScroll: true });
 }
+
+// The side window's page may run scripts, and once it was clicked in, a script there can take the keyboard's focus at any
+// time: what the person types here would go to it. While they write, its frame is inert: it can't take the focus.
+// Moving the mouse over it (or the wheel) after a pause in typing, or a press, hands it over; a key or the mouse coming
+// back before anything there was clicked returns to the box. (A press inside the frame can't be seen from here.)
+const sayGuard = { hold: false, key: 0, lent: false };
+function sayHold(on) { sayGuard.hold = on; for (const f of $("#panebody").querySelectorAll("iframe")) f.inert = on; }
+new MutationObserver(() => { if (sayGuard.hold) sayHold(true); }).observe($("#panebody"), { childList: true, subtree: true });
+sayBox.addEventListener("focus", () => { sayGuard.lent = false; sayGuard.key = performance.now(); sayHold(true); });
+sayBox.addEventListener("blur", () => { if (document.activeElement !== sayBox) sayHold(false); });  // still its own when only the browser went to the back
+sayBox.addEventListener("keydown", () => { sayGuard.key = performance.now(); });
+for (const n of ["pointermove", "wheel", "pointerdown"]) $("#panebody").addEventListener(n, () => {  // these come here only while the frame is inert
+  if (!sayGuard.hold || (n !== "pointerdown" && performance.now() - sayGuard.key < 700)) return;
+  sayBox.blur(); sayGuard.lent = true;
+}, { passive: true });
+const sayReturn = () => { if (sayGuard.lent && document.activeElement === document.body && !$("#say").hidden) sayBox.focus({ preventScroll: true }); sayGuard.lent = false; };
+document.addEventListener("pointermove", e => { if (sayGuard.lent && !e.target.closest?.("#panebody")) sayReturn(); }, { passive: true });
+document.addEventListener("pointerdown", e => { if (!e.target.closest?.("#panebody")) sayGuard.lent = false; }, true);
+document.addEventListener("keydown", e => { if (sayGuard.lent && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) sayReturn(); }, true);

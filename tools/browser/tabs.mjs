@@ -1,6 +1,7 @@
 // node tools/browser/tabs.mjs   Tabs that stay open, driven by JSON lines, for a test in any language. shot.mjs drops a tab after a probe.
 // {"tab": "a", "url": "..."} opens it; {"tab": "a", "js": "..."} runs the body of an async function and answers its value;
-// {"tab": "a", "reload": true}; {"tab": "a", "text": "...", "enter": true}: real typing. One line back for each: {"value"} or {"error"}.
+// {"tab": "a", "reload": true}; {"tab": "a", "text": "...", "enter": true}: real typing;
+// {"tab": "a", "click": [x, y]}, "move": [x, y], "keys": "...", "pace": ms between keys: real mouse and keys. One line back for each: {"value"} or {"error"}.
 // Uses the warm browser of shot.mjs (port 9333; run it once with --keep). All tabs close when standard input ends.
 import { createInterface } from 'node:readline'
 const info = await (await fetch('http://127.0.0.1:9333/json/version')).json()
@@ -26,6 +27,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     const s = tabs.get(q.tab)
     if (q.reload) { await run(s, 'window.__old = 1'); await send('Page.reload', {}, s); await ready(s) }
+    if (q.move) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.move[0], y: q.move[1] }, s)
+    if (q.click) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: q.click[0], y: q.click[1], button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, s)
+    for (const c of q.keys ?? '') { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: c, text: type === 'keyDown' ? c : undefined }, s); await new Promise((r) => setTimeout(r, q.pace ?? 100)) }
     if (q.text) await send('Input.insertText', { text: q.text }, s)
     if (q.enter) for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', text: type === 'keyDown' ? '\r' : undefined, windowsVirtualKeyCode: 13 }, s)
     out = { value: q.js ? await run(s, q.js) ?? null : null }

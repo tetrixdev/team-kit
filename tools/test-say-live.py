@@ -144,6 +144,18 @@ try:
     # what the page can't do from inside the side window
     r = page("""const f=document.createElement("iframe");f.sandbox="allow-scripts";const got=new Promise(r=>addEventListener("message",e=>e.data?.tk&&r(e.data)));f.srcdoc=`<script>(async()=>{const o=[];for(const h of [{"Content-Type":"application/json","X-Team-Kit-Token":"${TOKEN}"},{"Content-Type":"text/plain"}])for(const mode of ["cors","no-cors"])o.push(await fetch("${location.origin}/api/say",{method:"POST",mode,headers:h,body:JSON.stringify({id:"${sid}",msg:"0123456789abcdef0123",text:"from the side window"})}).then(r=>r.type+r.status,e=>"failed"));parent.postMessage({tk:1,o},"*")})()<\\/script>`;document.body.append(f);const a=await got;f.remove();await nap(1500);return a.o""")
     need(isinstance(r, list) and not any("200" in x for x in r) and arrived("from the side window") == 0, f"a sandboxed page, even with the token: {r}")
+    # A page in the side window that takes the focus whenever it can, clicked in once by the person
+    import http.client
+    html = """<input id=i style="width:90%;height:200px"><script>setInterval(()=>i.focus(),100);window.focus()</script>"""
+    tok = page("return TOKEN"); c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=9)
+    c.request("POST", "/api/pane", json.dumps({"id": SID, "html": html, "width": 50}), {"Content-Type": "application/json", "X-Team-Kit-Token": tok, "X-Team-Kit-Plugin": "1"}); c.getresponse().read()
+    at = page("""await until(()=>pane.frame);await nap(500);const f=pane.frame.getBoundingClientRect(),b=sayBox.getBoundingClientRect();type("");return [[f.x+60,f.y+60],[b.x+30,b.y+12]]""")
+    ask(tab="a", click=at[0]); time.sleep(0.4); stole = page("return document.activeElement===pane.frame"); need(stole is True, f"the test itself: the shown page has the focus after a click: {stole}")
+    at[1] = page("const b=sayBox.getBoundingClientRect();return [b.x+30,b.y+12]")  # the line under the box went with the focus
+    ask(tab="a", click=at[1]); ask(tab="a", keys="secret words", pace=120); r = page("return [sayBox.value,document.activeElement===sayBox]"); need(r == ["secret words", True], f"a shown page can't take what is typed here: {r}")
+    ask(tab="a", move=at[0]); ask(tab="a", keys=" on", pace=120); r = page("return sayBox.value"); need(r == "secret words on", f"nor with the mouse over it: {r}")
+    time.sleep(1); ask(tab="a", click=at[0]); time.sleep(0.3); ask(tab="a", click=at[0]); time.sleep(0.3); r = page("return document.activeElement===pane.frame"); need(r is True, f"after a pause it can be used again: {r}")
+    srv.kill(); srv.wait(); r = page("return await until(()=>$('#saynote').innerText.includes('No connection')&&$('#saynote').innerText)"); need(r, "a dead server is said without sending")
 finally:
     tmux("kill-server")
     for p in procs:

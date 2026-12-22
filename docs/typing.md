@@ -42,6 +42,8 @@ Both endpoints: `Host` is this server (as every endpoint), `Content-Type: applic
 
 In remote mode (`/team-chart remote`) the owner's own tailnet devices can write too, as they can use the page's other write endpoints.
 
+The side window's page can't send, and can't take the keyboard either: once clicked in, a script there may call `focus()` at any time and would get what is typed next. So its frame is `inert` while the box has the focus. After 0.7 s without a key, the mouse or wheel over the window hands it over; a letter, or the mouse leaving it, returns to the box. Left open: in that moment, with the mouse over it, the shown page can take the focus without a click, and a press inside the frame can't be told from that.
+
 ## POST /api/say (the page)
 
 Request, one of:
