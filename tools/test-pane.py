@@ -264,8 +264,9 @@ try:
     reply[0] = lambda a: looked(a, {**good, "text": "x" * 5000, "seen": many, "here": many})
     v = tool()["look"]["view"]
     need((len(v["text"]), len(v["inView"]), len(v["here"])) == (700, 30, 5), "an answer is not cut to its limits")
-    reply[0] = lambda a: (looked(a, None, "minimised"), looked(a, good))  # two tabs; the one in sight counts
-    with_two = threading.Thread(target=listen, daemon=True); with_two.start(); time.sleep(.4)
+    n1 = len(events); threading.Thread(target=listen, daemon=True).start(); until(lambda: len(events) > n1)
+    turns = iter([(None, "minimised"), (good, "open")])  # two tabs, one answer each; the one in sight counts
+    reply[0] = lambda a: looked(a, *next(turns))
     need(tool()["look"]["state"] == "open", "a tab that has it minimised won")
     reply[0] = lambda a: looked(a, None, "covered")
     need(tool()["look"]["state"] == "covered", "covered")
