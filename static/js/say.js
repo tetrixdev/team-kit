@@ -28,11 +28,12 @@ function sayTurn() {
   for (const m of say.mine) if (m.state === "sending") {  // the page went away before the answer: the same id is never delivered twice
     if (Date.now() - m.at < 60000) sayPost(m); else Object.assign(m, { state: "failed", why: "The page closed before the server answered. Trying again never sends it twice." });
   }
-  if (sayStored("focus")) { const at = +sayStored("focus") - 1; sayStore("focus", ""); sayBox.focus({ preventScroll: true }); sayBox.setSelectionRange(at, at); }
 }
 function saySync() {
   if (say.sid !== sid) sayTurn();
   $("#say").hidden = tl.src !== "lead" || !!tl.msg || tl.day;
+  const at = !$("#say").hidden && +sayStored("focus");  // it was being written in when the page reloaded itself
+  if (at) { sayStore("focus", ""); if (document.activeElement === document.body) { sayBox.focus({ preventScroll: true }); sayBox.setSelectionRange(at - 1, at - 1); } }
   sayDraw();
 }
 function sayRoom() { document.documentElement.style.setProperty("--sayh", ($("#say").hidden ? 0 : $("#say").offsetHeight) + "px"); }

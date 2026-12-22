@@ -5226,6 +5226,7 @@ SAY_MANY = 20  # messages on their way at once
 SAY_PICKUP = 60  # seconds for the plugin to take it: after that it failed, so nothing arrives hours later by surprise
 SAY_HOLD = 55  # seconds a poll of the plugin waits
 SAY = {"items": [], "seen": [], "loaded": False, "poll": None, "asked": time.monotonic(), "claude": None, "log": None}
+SAY_LOST = "The plugin restarted while this was on its way. It is not in the conversation yet; it may still come."
 SAY_CHANGED = threading.Condition(threading.RLock())
 
 
@@ -5266,16 +5267,18 @@ def say_set(m, state, why=None):
 
 
 def say_match():
-    """What arrived: a row of this plugin in the session's log with the same words, each row for one message."""
-    open_ = [m for m in SAY["items"] if m["state"] in ("taken", "unsure", "in") and not m.get("row")]
+    """What arrived: a row of this plugin in the session's log with the same words, each row for one message. Of two
+    with the same words the one the plugin told of gets it, then the one it still has, last one nobody knows of."""
+    rank = {"in": 0, "taken": 1, "unsure": 2}
+    open_ = sorted((m for m in SAY["items"] if m["state"] in rank and not m.get("row")), key=lambda m: rank[m["state"]])
     s = find_session(DEFAULT) if open_ else None
     try:
         now = s and os.stat(s["path"]).st_mtime_ns
     except OSError:
         now = None
-    if not now or SAY["log"] == (now, [m["id"] for m in open_]):
+    if not now or SAY["log"] == (now, [(m["id"], m["taken"]) for m in open_]):
         return
-    SAY["log"] = (now, [m["id"] for m in open_])
+    SAY["log"] = (now, [(m["id"], m["taken"]) for m in open_])
     used, norm, changed = {m.get("row") for m in SAY["items"]}, lambda x: " ".join(x.split())[:4000], False
     rows = fold(s["path"], Conversation, None)
     for m in open_:
@@ -5289,10 +5292,12 @@ def say_match():
 
 
 def say_tidy():
-    now, old = time.time(), [m["state"] for m in SAY["items"]]
+    now, old, on = time.time(), [m["state"] for m in SAY["items"]], say_on()
     for m in SAY["items"]:
         if m["state"] == "queued" and not 0 <= now - m["at"] < SAY_PICKUP:
             say_set(m, "failed", "Claude Code did not pick it up. If the session is still open, run /team-chart in its terminal, then try again.")
+        elif m["state"] == "taken" and not on:
+            say_set(m, "unsure", "Claude Code took it and is not connected any more. It is not in the conversation; it may still come if the session is open.")
     SAY["items"] = [m for m in SAY["items"] if m["state"] != "in" or 0 <= now - m["at"] < 30]  # the conversation has it
     if [m["state"] for m in SAY["items"]] != old:
         say_save()
@@ -5329,7 +5334,8 @@ def say_clean(v):
     """The text as it is sent; raises ValueError with the reason when it can't be."""
     if not isinstance(v, str):
         raise ValueError("no text")
-    v = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", v.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode().strip()
+    v = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", v.replace("\r\n", "\n").replace("\r", "\n")).encode("utf-8", "replace").decode()
+    v = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", v)  # as JavaScript trims: Claude Code looks for a / after that
     if not v:
         raise ValueError("There is no text to send.")
     if len(v) > SAY_MAX:
@@ -5386,28 +5392,39 @@ def say_plugin(body, gone):
             if not m or m["state"] != "queued":
                 return {"ok": False, "error": "not waiting"}
             say_set(m, "taken")
-            m["taken"] = m["at"]; m["row"] = None
+            m.update(taken=m["at"], row=None, run=body.get("run"), told=False)
             say_save()
             return {"ok": True, "text": m["text"]}
         if op == "done":
+            if m and m["state"] == "in" and not isinstance(body.get("drop"), str):
+                m["told"] = True  # the log was first
             if m and m["state"] in ("taken", "unsure"):
                 drop = body.get("drop")
                 say_set(m, "failed" if isinstance(drop, str) else "in", f"Claude Code did not take it: {drop[:300]}" if isinstance(drop, str) else None)
+                m["told"] = m["state"] == "in"
+                # Its row may have gone to one with the same words that nobody told of ("yes", lost, and "yes" again).
+                twin = m["told"] and next((x for x in SAY["items"] if x is not m and x.get("row") and not x.get("told") and x["text"] == m["text"] and (ts(x["row"]) or 0) >= m["taken"] - 1), None)
+                if twin:
+                    m["row"], twin["row"] = twin["row"], None
+                    say_set(twin, "taken" if twin.get("run") == body.get("run") else "unsure", None if twin.get("run") == body.get("run") else SAY_LOST)
                 say_save()
             return {"ok": True}
         if op != "next":
             return {"ok": op == "state"}
         have = body.get("open") if isinstance(body.get("open"), list) else []
-        lost = [m for m in SAY["items"] if m["state"] == "taken" and m["id"] not in have and time.time() - m["taken"] > 3]
-        for m in lost:
-            say_set(m, "unsure", "The plugin restarted while this was on its way. It is not in the conversation yet; it may still come.")
-        if lost:
-            say_save()
         mine = SAY["poll"] = object()
         end = time.monotonic() + SAY_HOLD
         try:
             while SAY["poll"] is mine:
                 say_tidy()
+                moved = False
+                for m in SAY["items"]:
+                    if m["state"] == "taken" and m["id"] not in have and (m.get("run") != body.get("run") or time.time() - m["taken"] > 3):
+                        say_set(m, "unsure", SAY_LOST); moved = True
+                    elif m["state"] == "unsure" and m["id"] in have:  # it was only out of reach
+                        say_set(m, "taken"); moved = True
+                if moved:
+                    say_save()
                 ids = [m["id"] for m in SAY["items"] if m["state"] == "queued"]
                 if ids or time.monotonic() > end or gone():
                     return {"ok": True, "items": ids}
@@ -5650,7 +5667,7 @@ class H(BaseHTTPRequestHandler):
             pass
 
     def token_ok(self):
-        return secrets.compare_digest(self.headers.get("X-Team-Kit-Token") or "", TOKEN)
+        return secrets.compare_digest((self.headers.get("X-Team-Kit-Token") or "").encode("utf-8", "replace"), TOKEN.encode())
 
     def do_GET(self):
         if not self.path.startswith("/") or self.path.startswith("//"):  # "//x/..." would parse as a host name

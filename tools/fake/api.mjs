@@ -1,7 +1,7 @@
 // node tools/fake/api.mjs <log.jsonl>   A stand-in for the Claude API, for tests of a real interactive session
 // without a login or cost. Prints its port. Each request goes to the log, one JSON a line.
 // What the last words of the person ask for: "RUN <s>" = a Bash call that takes <s> seconds, then an answer;
-// "SLOW <s>" = an answer after <s> seconds; else an answer at once.
+// "ASK" = a Bash call that needs the person's permission; "SLOW <s>" = an answer after <s> seconds; else an answer at once.
 import http from 'node:http'
 import { appendFileSync } from 'node:fs'
 const log = process.argv[2]
@@ -19,11 +19,11 @@ const srv = http.createServer((req, res) => {
     const main = (b.tools ?? []).length > 3
     if (log) appendFileSync(log, JSON.stringify({ t: Date.now(), main, messages: b.messages }) + '\n')
     const last = b.messages?.at(-1), blocks = typeof last?.content === 'string' ? [{ type: 'text', text: last.content }] : last?.content ?? []
-    const done = blocks.some((x) => x.type === 'tool_result'), said = blocks.filter((x) => x.type === 'text').map((x) => x.text).join('\n')
-    const run = main && !done && /RUN (\d+)/.exec(said), slow = main && /SLOW (\d+)/.exec(said), id = ++n
+    const said = blocks.slice(blocks.findLastIndex((x) => x.type === 'tool_result') + 1).filter((x) => x.type === 'text').map((x) => x.text).join('\n')  // after an interrupted call its result stands before the new words
+    const ask = main && /ASK/.test(said), run = ask || (main && /RUN (\d+)/.exec(said)), slow = main && /SLOW (\d+)/.exec(said), id = ++n
     if (slow) await new Promise((r) => setTimeout(r, slow[1] * 1000))
     const block = run ? { type: 'tool_use', id: `toolu_fake${Date.now()}${id}`, name: 'Bash', input: {} } : { type: 'text', text: '' }
-    const delta = run ? { type: 'input_json_delta', partial_json: JSON.stringify({ command: `python3 -c "import time; time.sleep(${run[1]})"`, description: 'Work for a while' }) } : { type: 'text_delta', text: `Answer ${id}.` }
+    const delta = run ? { type: 'input_json_delta', partial_json: JSON.stringify({ command: ask ? 'touch asked.txt' : `python3 -c "import time; time.sleep(${run[1]})"`, description: 'Work for a while' }) } : { type: 'text_delta', text: `Answer ${id}.` }
     const use = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
     const msg = { id: `msg_fake${id}`, type: 'message', role: 'assistant', model: b.model, content: [], stop_reason: null, stop_sequence: null, usage: use }
     if (!b.stream) {

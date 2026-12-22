@@ -442,3 +442,4 @@ Ideas tried on the org chart page, with what happened and why they stayed or wen
   - Looking for the page server tried 20 ports in a row; where nothing listens WSL answers only after the 1.5 s timeout, so a miss took 30 s. Now all at once.
   - A `/reload-plugins` with nothing changed does not start the plugin's code again, so the page's advice when nothing listens is `/team-chart`.
   - Real-session tests without a login: `tools/fake/api.mjs` stands in for the API.
+  - The Breaker's first round (fixed): a taken message stayed "busy" for good when the session ended, and up to 55 s after a reload of the plugin: now `unsure` at once when another copy asks, or 6 s after nobody does. "yes", lost, and "yes" again: the row went to the lost one; now what the plugin told of comes first, and a row can change hands. U+FEFF before a `/` got past the check.

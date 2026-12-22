@@ -54,7 +54,7 @@ Request, one of:
 
 `retry`: a `failed` or `unsure` message waits again; else nothing changes. `drop`: takes back a `queued`, `failed` or `unsure` one; an unknown id is fine. A known `msg` with a text changes nothing and is answered as a success.
 
-The text: `\r\n` and `\r` become `\n`, control characters go, it is trimmed; refused when empty, over 32000 characters or starting with `/`, and while 20 messages are on their way.
+The text: `\r\n` and `\r` become `\n`, control characters go, it is trimmed as JavaScript does (U+FEFF too); refused when empty, over 32000 characters or starting with `/`, and while 20 messages are on their way.
 
 Answer, status 200: `{"ok": true, "say": <view>}` or `{"ok": false, "error": "<for the person>", "say": <view>}` (no `say` when the request itself was wrong).
 
@@ -73,24 +73,24 @@ Sent on connect and at every change.
 | state | meaning | next |
 |---|---|---|
 | `queued` | waits for the plugin | `taken`; `failed` after 60 s |
-| `taken` | Claude Code has it, not read yet | `in`, `failed` (`why`), `unsure` |
-| `unsure` | taken by a copy of the plugin that is gone, and not in the log | `in`, `queued` (retry) |
+| `taken` | Claude Code has it, not read yet | `in`, `failed` (`why`), `unsure` (also when the plugin does not listen any more, `on` false) |
+| `unsure` | taken by a copy of the plugin that is gone, and not in the log | `in`, `queued` (retry), `taken` (the plugin names it in `open`) |
 | `in` | arrived; leaves the list after 30 s | |
 | `failed` | did not arrive; `why` is for the person | `queued` (retry) |
 
-A `taken`, `unsure` or `in` message is matched to the first unused row in the session's log that is from this plugin (`origin` `{"kind": "plugin", "name": "team-kit", "asUser": true}`), not older than the take (less 1 s), with the same words (white space aside, first 4000 characters). Such a row is a `user` row, or an `attachment` row of type `queued_command` when it was read mid-turn (`attachment.origin`, `attachment.prompt`). In `/api/conversation` for the lead the matched row carries `"say": "<msg>"`, and the page stops showing its own copy.
+A `taken`, `unsure` or `in` message is matched to the first unused row in the session's log that is from this plugin (`origin` `{"kind": "plugin", "name": "team-kit", "asUser": true}`), not older than the take (less 1 s), with the same words (white space aside, first 4000 characters). Of messages with the same words an `in` one goes first, then `taken`, then `unsure`; and when `done` comes for a message whose row went to one the plugin never told of, the row changes hands. Such a row is a `user` row, or an `attachment` row of type `queued_command` when it was read mid-turn (`attachment.origin`, `attachment.prompt`). In `/api/conversation` for the lead the matched row carries `"say": "<msg>"`, and the page stops showing its own copy.
 
 `queued_command` rows whose origin is `human` (typed in the terminal while Claude worked) are chat rows too.
 
 ## POST /api/say-plugin (the plugin)
 
-Every body has `op`, `session` and, when known, `claude` as above. Another session: `{"ok": false, "error": "another session"}`.
+Every body has `op`, `session`, `run` (a random word of this copy of the plugin) and, when known, `claude` as above. Another session: `{"ok": false, "error": "another session"}`.
 
 | op | more | answer |
 |---|---|---|
-| `next` | `open`: ids taken by this copy whose end was not told | `{"ok": true, "items": ["<msg>", ...]}`: at once when something is queued, else when it comes or after 55 s (empty). A newer `next` ends an older one with `"replaced": true`. `taken` messages not in `open` for over 3 s become `unsure`. No texts here |
+| `next` | `open`: ids taken by this copy whose end was not told | `{"ok": true, "items": ["<msg>", ...]}`: at once when something is queued, else when it comes or after 55 s (empty). A newer `next` ends an older one with `"replaced": true`. A `taken` message not in `open` becomes `unsure`: at once when another `run` took it, else 3 s after its take. An `unsure` one in `open` is `taken` again. No texts here |
 | `take` | `msg` | `{"ok": true, "text": "..."}` and the message is `taken`; `{"ok": false}` when it is not `queued` |
-| `done` | `msg`, `drop` (the reason, when it did not enter) | `{"ok": true}`; `in`, or `failed` with the reason |
+| `done` | `msg`, `session` as at the take (a /clear may have changed it), `drop` (the reason, when it did not enter) | `{"ok": true}`; `in`, or `failed` with the reason |
 | `state` | | `{"ok": true}` |
 
 The server ends a poll within 2 s when the plugin hangs up. Idle cost: one request a minute.

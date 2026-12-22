@@ -140,6 +140,7 @@ type SayAnswer = { ok?: boolean; items?: string[]; text?: string; replaced?: boo
 let sayStart: (() => void) | undefined // set at session.start: listens with that hook's `$`, which outlives it
 let sayRunning = false
 let sayClaude: { status: string; for?: string } | undefined
+const sayRun = Math.random().toString(36).slice(2) // this copy of the plugin
 const sayOpen = new Set<string>() // taken by this copy of the plugin, end not told yet
 let sayServer: { origin: string; token: string } | undefined
 
@@ -150,14 +151,15 @@ async function sayAsk($: Engine, op: string, more: Record<string, unknown> = {},
   const session = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID // each time: /clear gives the session a new id
   const r = await $.http.fetch(`${sayServer.origin}/api/say-plugin`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Plugin': '1', 'X-Team-Kit-Token': sayServer.token },
-    body: JSON.stringify({ op, session, claude: sayClaude, ...more }), timeoutMs,
+    body: JSON.stringify({ op, session, run: sayRun, claude: sayClaude, ...more }), timeoutMs,
   })
   if (!r.ok) throw new Error(`the org chart answered ${r.status}`)
   return JSON.parse(r.text) as SayAnswer
 }
 
 async function sayDeliver($: Engine, msg: string): Promise<void> {
-  const got = await sayAsk($, 'take', { msg })
+  const session = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID
+  const got = await sayAsk($, 'take', { msg, session })
   if (!got.ok || typeof got.text !== 'string') return
   sayOpen.add(msg)
   // wait: false is what Enter in the terminal does: read at the next step of a running turn, else a turn of its own.
@@ -165,7 +167,7 @@ async function sayDeliver($: Engine, msg: string): Promise<void> {
     .then((r) => r.drop, (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 300))
     .then(async (drop) => {
       for (let i = 0; i < 10; i++) {
-        try { await sayAsk($, 'done', { msg, drop }); break } catch { await sayWait($, 1000 * (i + 1)) }
+        try { await sayAsk($, 'done', { msg, drop, session }); break } catch { await sayWait($, 1000 * (i + 1)) }
       }
       sayOpen.delete(msg)
     })

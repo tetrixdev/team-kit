@@ -86,7 +86,7 @@ srv, port = start(); tok = token()
 try:
     # Who may call
     good = {"id": SID, "msg": uuid.uuid4().hex, "text": "SECRETWORD"}; h = {"X_Team_Kit_Token": tok}; host = f"127.0.0.1:{port}"
-    for what, hh in {"no token": {}, "a wrong token": {"X_Team_Kit_Token": "x" * 32}, "the side window (Origin: null)": {**h, "Origin": "null"}, "another site": {**h, "Origin": "https://example.com"},
+    for what, hh in {"no token": {}, "a wrong token": {"X_Team_Kit_Token": "x" * 32}, "a token that is no ASCII": {"X_Team_Kit_Token": "\xe9" * 32}, "the side window (Origin: null)": {**h, "Origin": "null"}, "another site": {**h, "Origin": "https://example.com"},
                      "another local app": {**h, "Origin": "http://127.0.0.1:3000"}, "localhost on another port": {**h, "Origin": "http://localhost:3000"}, "a cross-site fetch": {**h, "Sec_Fetch_Site": "cross-site"}, "a same-site fetch": {**h, "Sec_Fetch_Site": "same-site"},
                      "a foreign Host": {**h, "Host": f"evil.example:{port}"}, "a form": {**h, "Content_Type": "text/plain"}}.items():
         for path in ("/api/say", "/api/say-plugin"):
@@ -108,7 +108,7 @@ me = types.SimpleNamespace(client_address=c.getsockname()); one = H.same_user(me
     if Path("/proc/net/tcp").exists():
         need(chk.stdout.split() == (["True", "False"] if os.getuid() else ["True", "True"]), f"another account is refused: {chk.stdout} {chk.stderr[-300:]}")
     # What is no message
-    for what, b in {"empty": {"text": " \n "}, "no text": {}, "a number": {"text": 5}, "a command": {"text": "/clear"}, "a command after a space": {"text": "  /clear"}, "too long": {"text": "x" * 32001}, "a bad act": {"act": "x"}}.items():
+    for what, b in {"empty": {"text": " \n "}, "no text": {}, "a number": {"text": 5}, "a command": {"text": "/clear"}, "a command after a space": {"text": "  /clear"}, "a command after U+FEFF": {"text": " \ufeff/clear"}, "too long": {"text": "x" * 32001}, "a bad act": {"act": "x"}}.items():
         a = page(msg=uuid.uuid4().hex, **b); need(not a["ok"] and a["error"], what)
     for b in (b"[]", b"{", b"\xff\xfe", b'{"id":' * 5000, b"null"):
         s, a = req("POST", "/api/say", raw=b, **h); need(s == 200 and json.loads(a) == {"ok": False, "error": "bad request"}, f"broken body {b[:9]}")
@@ -142,6 +142,15 @@ me = types.SimpleNamespace(client_address=c.getsockname()); one = H.same_user(me
     time.sleep(3.2); m2 = new("wakes the poll")[0]; plug("next", open=[m]); need(state(m) == "taken", "still open at the plugin")
     plug("next", open=[]); need(state(m) == "unsure", "nobody knows its end"); row("then escaped"); need(state(m) == "in", "it came after all")
     page(msg=m2, act="drop"); need(state(m2) is None, "taken back")
+    m = new("run one")[0]; plug("take", msg=m, run="r1"); res = []; t = threading.Thread(target=lambda: res.append(plug("next", open=[], run="r2"))); t.start(); time.sleep(0.4)
+    need(state(m) == "unsure", "a new copy of the plugin: at once"); page(msg=m, act="drop"); m = new("ends the poll")[0]; t.join(3); page(msg=m, act="drop")
+    for first in ("told", "row"):  # "yes" got lost, "yes" again arrives: only the second did, whoever says it first
+        w = f"yes {first}"; a1 = new(w)[0]; plug("take", msg=a1, run="r1"); a2 = new(w)[0]; plug("take", msg=a2, run="r2")
+        if first == "row": row(w); view(); plug("done", msg=a2, run="r2")
+        else: plug("done", msg=a2, run="r2"); row(w)
+        need((state(a1), state(a2)) == ("unsure" if first == "row" else "taken", "in") and [r.get("say") for r in rows() if r["text"] == w] == [a2], f"lost, then the same words again, {first} first: {state(a1), state(a2)}"); plug("done", msg=a1, drop="x"); page(msg=a1, act="drop")
+    m = new("nobody there")[0]; plug("take", msg=m, run="r1"); time.sleep(6.3); need(state(m) == "unsure", "the plugin is gone"); a = new("wakes")[0]; plug("next", open=[m], run="r1"); need(state(m) == "taken", "it was only out of reach")
+    plug("done", msg=m); page(msg=a, act="drop")
     # A restart by a new server file, with one waiting and one taken
     q, k = new("waits over a restart")[0], new("taken over a restart")[0]; plug("take", msg=k)
     f = next((T / "home/.cache/team-kit/say").glob("*.json")); need(f.stat().st_mode & 0o777 == 0o600 and f.parent.stat().st_mode & 0o777 == 0o700, "the file is the owner's only")
