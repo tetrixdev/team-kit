@@ -95,6 +95,7 @@ if [ ! -d "$FX" ]; then
 fi
 timeout 180 python3 "$HERE/test-gpu.py" "$DIR" > "$W/gpu.out" 2>&1 & GPUT=$!
 timeout 30 node "$HERE/test-settings.mjs" "$DIR" > "$W/set.out" 2>&1 & SETT=$!
+timeout 30 node "$HERE/test-stop.mjs" "$DIR" > "$W/stop.out" 2>&1 & STOPT=$!
 timeout 30 python3 "$DIR/tools/test-winload.py" > "$W/win.out" 2>&1 & WINT=$!
 timeout 40 python3 "$HERE/test-pane.py" "$FX" "$DIR" > "$W/pane.out" 2>/dev/null & PANE=$!
 timeout 40 python3 "$HERE/test-net.py" "$FX" "$DIR" > "$W/net.out" 2>&1 & NET=$!
@@ -176,6 +177,7 @@ if wait $AGT; then ok "agent types: $(cat "$W/agents.out")"; else bad "agent typ
 if wait $PRJ; then ok "projects: $(cat "$W/projects.out")"; else bad "projects (tools/test-projects.py):"; cut -c1-400 "$W/projects.out" | sed 's/^/        /' | tail -15; fi
 if wait $AGP; then ok "agents page: $(cat "$W/agp.out")"; else bad "agents page (tools/test-agents-page.mjs):"; sed 's/^/        /' "$W/agp.out" | head -15; fi
 if wait $SETT; then ok "settings: $(cat "$W/set.out")"; else bad "settings (tools/test-settings.mjs):"; sed 's/^/        /' "$W/set.out" | head -15; fi
+if wait $STOPT; then ok "server stop and start: $(cat "$W/stop.out")"; else bad "server stop and start (tools/test-stop.mjs):"; sed "s/^/        /" "$W/stop.out" | head -15; fi
 if wait $WINT; then ok "winload guard: $(cat "$W/win.out")"; else bad "winload guard (tools/test-winload.py):"; sed 's/^/        /' "$W/win.out" | tail -15; fi
 printf '%s in %.1fs\n' "$([ $FAIL = 0 ] && echo PASS || echo FAIL)" "$(echo "($(date +%s%N)-$T0)/1000000000" | bc -l)"
 exit $FAIL

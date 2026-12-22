@@ -17,6 +17,7 @@ import type { EngineInterface as Engine, Register } from 'claude-code'
 // The page server: one per session, started detached (orgchart.py --detach) so that a plugin
 // reload, which ends the plugin's children, leaves it running. It ends when the session ends
 // (session.end posts /api/quit), on /team-chart stop, or by itself after 12 hours without activity.
+// One that ran when its session ended starts again, on the same port, when that session is continued.
 let chartUrl: string | undefined
 let starting: Promise<string> | undefined
 const CHART_PORTS = [8765, 8785] // the server takes the first free port from 8765, up to 20 on
@@ -42,16 +43,18 @@ async function findChart($: Engine, sid: string): Promise<string | undefined> {
     const origin = new URL(chartUrl).origin
     if ((await whoami($, origin))?.session === sid) return origin
   }
-  for (let p = CHART_PORTS[0]!; p < CHART_PORTS[1]!; p++) {
-    const origin = `http://127.0.0.1:${p}`
-    if ((await whoami($, origin))?.session === sid) return origin
-  }
-  return undefined
+  // All at once, and the first hit ends it: under WSL a port nobody listens on may never answer. One by one those took
+  // 27 s, and waiting for them all would use up the 1.5 s a session's end has.
+  return Promise.any(Array.from({ length: CHART_PORTS[1]! - CHART_PORTS[0]! }, async (_, i) => {
+    const origin = `http://127.0.0.1:${CHART_PORTS[0]! + i}`
+    if ((await whoami($, origin))?.session !== sid) throw new Error('not this one')
+    return origin
+  })).catch(() => undefined)
 }
 
 // Starts the page server once, or finds the one already running for this session (also one
 // started before a plugin reload); resolves to its URL, or '' when it could not start.
-async function ensureChart($: Engine): Promise<string> {
+async function ensureChart($: Engine, port = CHART_PORTS[0]!): Promise<string> {
   if (starting) return starting
   starting = (async () => {
     const env = await $.process.hookEnv()
@@ -59,7 +62,7 @@ async function ensureChart($: Engine): Promise<string> {
     const running = await findChart($, sid)
     if (running) return (chartUrl = `${running}/?id=${sid}`)
     chartUrl = undefined
-    const argv = ['python3', '-I', `${$.plugin.root}/orgchart.py`, ...(sid ? [sid] : []), '--port', '8765', '--detach']
+    const argv = ['python3', '-I', `${$.plugin.root}/orgchart.py`, ...(sid ? [sid] : []), '--port', String(port), '--detach']
     return new Promise<string>((resolve) => {
       let said = ''
       // Detached, the starter prints the link and exits; where it cannot detach (no fork) the
@@ -101,18 +104,30 @@ async function remoteChart($: Engine, on: boolean): Promise<string> {
     : 'The org chart is off your tailnet again.'
 }
 
-// Stops this session's page server; false when none runs.
-async function stopChart($: Engine): Promise<boolean> {
-  const sid = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
+// Stops this session's page server; false when none runs. `why` goes into the server's log. With `ended` (the id of
+// the session that ends) its port is kept, so that continueChart starts it again.
+async function stopChart($: Engine, why: string, ended?: string): Promise<boolean> {
+  await starting?.catch(() => undefined) // one that is just starting would be missed, and stay
+  const sid = ended ?? (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID ?? ''
   const origin = await findChart($, sid)
   chartUrl = undefined
   if (!origin) return false
   const w = await whoami($, origin)
   if (!w?.token) return false
+  if (ended) await $.store.set(`chart:${ended}`, Number(new URL(origin).port)).catch(() => undefined)
   await $.http.fetch(`${origin}/api/quit`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token }, body: '{}', timeoutMs: 1000,
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Team-Kit-Token': w.token }, body: JSON.stringify({ why }), timeoutMs: 1000,
   }).catch(() => undefined)
   return true
+}
+
+// A session is continued: starts its page server again if it ran when the session ended, on the port it had, so a
+// tab still open reconnects by itself. Opens no tab. Nothing is kept for a session that never had one or stopped it.
+async function continueChart($: Engine, sid: string): Promise<void> {
+  const port = Number(await $.store.get(`chart:${sid}`))
+  if (!port) return
+  await $.store.delete(`chart:${sid}`)
+  await ensureChart($, port)
 }
 
 // One tweak file: its text without frontmatter, whether it replaces the plugin's text,
@@ -626,7 +641,13 @@ export const register: Register = (on) => {
 
   // The session ends: stop its page server. Not on a plugin reload ('unload'): the page stays.
   on('session.end', async ($, e, next) => {
-    if (e.reason !== 'unload') await stopChart($).catch(() => undefined)
+    if (e.reason !== 'unload') await stopChart($, `session end: ${e.reason}`, e.sessionId).catch(() => undefined)
+    return next(e)
+  })
+
+  // Not session.start: that one is silent when /resume changes the conversation inside a running Claude Code.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'resume') void continueChart($, e.session_id).catch(() => undefined) // the session does not wait for it
     return next(e)
   })
 
@@ -1002,7 +1023,7 @@ export const register: Register = (on) => {
     if (arg === 'remote' || arg === 'remote on') return { text: await remoteChart($, true) }
     if (arg === 'remote off') return { text: await remoteChart($, false) }
     if (e.args.trim() === 'stop') {
-      return { text: (await stopChart($)) ? 'Org chart stopped.' : 'The org chart is not running.' }
+      return { text: (await stopChart($, '/team-chart stop')) ? 'Org chart stopped.' : 'The org chart is not running.' }
     }
     const url = await ensureChart($)
     if (!url) return { text: 'The org chart could not start (is python3 installed?).' }

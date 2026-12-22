@@ -2462,6 +2462,16 @@ def server_log(port, rotate_only=False):
         return None if rotate_only else os.open(os.devnull, os.O_RDWR)
 
 
+def log_life(what):
+    """One line in the server's log on each start and stop: time, process, reason. Written straight to
+    the fd, so a signal in the middle of a print can write it too. A start without a stop before it
+    means a kill that no process can log (SIGKILL, out of memory, power)."""
+    try:
+        os.write(2, f"{time.strftime('%F %T')} server {os.getpid()} {what}\n".encode("utf-8", "replace"))
+    except OSError:
+        pass
+
+
 def stopping(restart=False):
     """What the server does on every way out: take the page off the tailnet (not for a restart,
     which keeps it on), end its commands, keep the resource history."""
@@ -5630,7 +5640,13 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/quit":  # the session ended: the plugin stops its server
             if not self.token_ok():
                 return self.send_error(403)
+            try:  # who asks, in the plugin's own few words; nothing else gets into the log
+                why = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}").get("why")
+            except (ValueError, AttributeError):
+                why = None
+            why = why if isinstance(why, str) and re.fullmatch(r"[a-z/][a-z_ :/-]{0,59}", why) else "no reason given"
             self.send({"ok": True})
+            log_life(f"stops: asked to quit ({why})")
             threading.Timer(0.2, lambda: (stopping(), os._exit(0))).start()
             return
         if u.path == "/api/snap":
@@ -5695,6 +5711,7 @@ if __name__ == "__main__":
     atexit.register(stopping)
 
     def on_signal(sig, frame):  # checks run in their own process groups: end them with the server
+        log_life(f"stops: signal {signal.Signals(sig).name}")
         stopping()
         os._exit(128 + sig)
     for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", signal.SIGTERM)):
@@ -5725,6 +5742,7 @@ if __name__ == "__main__":
         log = server_log(p)  # what it prints, and a traceback if it dies, also after a self-restart (the fds carry over)
         for fd in (1, 2):
             os.dup2(log, fd)
+    log_life(f"started on port {p}")
 
     def quit_when_still(hours=12):
         """Ends the server once the session's logs have not changed for `hours` (a fallback when
@@ -5736,6 +5754,7 @@ if __name__ == "__main__":
             files = ([Path(s["path"])] + list((folder / "subagents").glob("agent-*.jsonl"))) if s else []
             newest = max((f.stat().st_mtime for f in files if f.exists()), default=0)
             if time.time() - newest > hours * 3600:
+                log_life(f"stops: no activity in the session for {hours} hours")
                 stopping()
                 os._exit(0)
 
@@ -5781,7 +5800,11 @@ if __name__ == "__main__":
                 server_log(p, rotate_only=True)
             srv.socket.close()
             stopping(restart=True)
-            os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)] + (["--remote"] if REMOTE["on"] else []))
+            try:
+                os.execv(sys.executable, [sys.executable, "-I", str(me), DEFAULT, "--port", str(p)] + (["--remote"] if REMOTE["on"] else []))
+            except OSError as err:  # its port is closed already: it can't go on
+                log_life(f"stops: the restart failed ({type(err).__name__})")
+                os._exit(1)
 
     threading.Thread(target=restart_on_change, daemon=True).start()
     if remote:
@@ -5791,4 +5814,8 @@ if __name__ == "__main__":
             except Exception as err:
                 print(f"remote mode: {err}", flush=True)
         threading.Thread(target=back_on, daemon=True).start()
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    except BaseException as err:  # the traceback follows it in the log
+        log_life(f"stops: error ({type(err).__name__})")
+        raise
