@@ -181,6 +181,19 @@ try:
                 ha, hb = (h, hb) if f is race else (ha, h)
     race.unlink(); tw.unlink()
 
+    # another program holds the lock: a save on either server waits for it, however busy this computer is
+    import fcntl
+    f = home / ".cache" / "team-kit" / "agents.lock"
+    with open(f, "a") as lk, ThreadPoolExecutor(2) as ex:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        body = {"session": sid, "scope": "personal", "action": "write", "name": "breaker", "base": "", "text": "waited"}
+        got = [ex.submit(lambda: json.loads(req("POST", "/api/tweaks", body)[1])), ex.submit(second, "/api/tweaks", body)]
+        time.sleep(.5)
+        need(not tw.exists() and not any(g.done() for g in got), "a save went past the lock that another page server holds")
+        fcntl.flock(lk, fcntl.LOCK_UN)
+        need(sorted(g.result()["ok"] for g in got) == [False, True] and tw.read_text().strip() == "waited", f"two saves after the lock was free: {[g.result() for g in got]}")
+    tw.unlink()
+
     # a removed change is kept, offered and put back
     r = tweak("write", text="kept words")
     (P / "builder.md").chmod(0o600)

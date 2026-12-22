@@ -1,4 +1,6 @@
-"""python3 tools/test-pane.py <projects folder> [plugin dir]   The side window's server side, about 2-4 s.
+"""python3 tools/test-pane.py <projects folder> [plugin dir] [--browser]   The side window's server side, about 2-4 s.
+
+--browser: only the reader (static/js/panereader.js) and the page around it, in a real browser (tools/shot.mjs), about 8 s.
 
 Starts orgchart.py on a free port with a home folder of its own (nothing of the person's is touched),
 keeps one event stream open (so no browser is opened) and checks: content, actions, width, live event,
@@ -6,6 +8,8 @@ reload on save, restart, what is in view and going to a section (this test plays
 import http.client, http.server, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+BROWSER = "--browser" in sys.argv
+sys.argv = [a for a in sys.argv if a != "--browser"]
 projects = Path(sys.argv[1]).resolve()
 root = Path(sys.argv[2] if len(sys.argv) > 2 else Path(__file__).parent.parent).resolve()
 sid = max(projects.glob("*/*.jsonl"), key=lambda f: f.stat().st_mtime).stem
@@ -140,6 +144,60 @@ def page(token):
     return json.loads(r.stdout) if r.stdout.startswith("{") else {"crash": r.stderr[-600:]}
 
 
+# The reader in a real browser: every layout and place at once, in frames this test can look into. What counts is what a
+# hit test (elementFromPoint) finds, not the reader's own sums; `own`: the browser's own jump gets there, so the bar is fair.
+READ_JS = r"""(async () => {
+const READER = %s, bad = [], controls = [], wait = ms => new Promise(r => setTimeout(r, ms))
+const part = (i, h) => `<section><h2 id=s${i} data-t=H${i}.>H${i}. part</h2>` + Array.from({ length: h }, (_, j) => `<p data-t=P${i}_${j}.>P${i}_${j}. words</p>`).join('') + '</section>'
+const parts = h => Array.from({ length: 9 }, (_, i) => part(i, h)).join(''), css = 'body{margin:0;font:16px sans-serif}p,h2{margin:0;height:50px}'
+const box = 'html,body{height:100%}body{display:flex;flex-direction:column}header{flex:none;background:#ccc}main{flex:1;overflow:auto;min-height:0}'
+const snap = at => `html{scroll-snap-type:y mandatory}section{height:100vh;scroll-snap-align:${at}}`
+const pages = {
+  plain: ['', parts(14)], smooth: ['html{scroll-behavior:smooth}', parts(14)], 'fixed bar': ['body{padding-top:80px}nav{position:fixed;top:0;left:0;right:0;height:80px;background:#ccc}', '<nav>b</nav>' + parts(14)],
+  'fixed bar, smooth': ['html{scroll-behavior:smooth}nav{position:sticky;top:0;height:60px;background:#ccc}', '<nav>b</nav>' + parts(14)],
+  'own scroll box': [box + 'header{height:40px}', `<header>b</header><main>${parts(14)}</main>`], 'own scroll box, high header': [box + 'header{height:160px}', `<header>b</header><main>${parts(14)}</main>`],
+  'slides': [snap('start'), parts(4)], 'slides, centred': [snap('center'), parts(4)],
+  'slides sideways': ['html,body{height:100%;overflow:hidden}main{display:flex;height:100vh;overflow-x:auto;scroll-snap-type:x mandatory}section{flex:none;width:100vw;height:100vh;scroll-snap-align:start}', `<main>${parts(4)}</main>`],
+}
+const frame = async (style, body, before = '') => { const f = document.createElement('iframe'); f.style.cssText = 'width:600px;height:700px;position:absolute;left:0;top:0'; f.srcdoc = '<!doctype html>' + before + READER + `<style>${css}${style}</style><body>${body}`; document.body.append(f); await new Promise(r => { f.onload = r }); return f }
+let n = 0; const ask = (f, go) => new Promise((ok, no) => { const c = new MessageChannel(); c.port1.onmessage = e => ok(JSON.parse(e.data)); setTimeout(no, 6000, new Error('no answer')); f.contentWindow.postMessage({ teamKit: 'look', n: ++n, go }, '*', [c.port2]) })
+const seen = f => { const d = f.contentDocument, w = f.contentWindow; return [...d.querySelectorAll('[data-t]')].filter(e => { const r = d.createRange(); r.selectNodeContents(e); const q = r.getBoundingClientRect(), x = q.left + 10, y = (q.top + q.bottom) / 2, h = x >= 0 && y >= 0 && x < w.innerWidth && y < w.innerHeight && d.elementFromPoint(x, y); return h && e.contains(h) }).map(e => e.dataset.t) }
+await Promise.all(Object.entries(pages).map(async ([name, [style, body]]) => {
+  const f = await frame(style, body)
+  for (const i of [5, 2, 0]) try {
+    const el = f.contentDocument.getElementById('s' + i); el.scrollIntoView({ behavior: 'instant' }); await wait(120); const own = seen(f).includes(`H${i}.`)
+    f.contentDocument.getElementById('s8').scrollIntoView({ behavior: 'instant' }); await wait(120)
+    const a = await ask(f, 's' + i); await wait(150); const vis = seen(f), at = `${name}, to part ${i}`
+    if (!own && !/bar/.test(name)) controls.push(at)
+    if (!vis.includes(`H${i}.`)) bad.push(`${at}: its heading is not in sight (${vis.slice(0, 2)}), the answer says "found"`)
+    else if (a.here.at(-1)?.id !== 's' + i) bad.push(`${at}: right after the jump it says the person is in ${a.here.at(-1)?.id}`)
+    const b = await ask(f), told = b.text.match(/[HP]\d+(_\d+)?\./g) || [], not = told.filter(t => !vis.includes(t)), heads = b.seen.map(x => x.id.replace('s', 'H') + '.').filter(t => !vis.includes(t))
+    if (not.length || heads.length) bad.push(`${at}: called in view but not to be seen: ${[...new Set([...not, ...heads])].slice(0, 6)}`)
+  } catch (e) { bad.push(`${name}, to part ${i}: ${e.message}`) }
+}))
+// text the page folds away or fades out, and what the person types
+const h = await frame('.a{max-height:0;overflow:hidden}.o{opacity:0}', '<h2>top</h2><div class=a><p>folded away</p></div><div class=o><p>faded out</p></div><textarea>typed one</textarea><div contenteditable>typed two</div>')
+const t = (await ask(h)).text; for (const w of ['folded away', 'faded out', 'typed one', 'typed two']) if (t.includes(w)) bad.push(`text in view holds "${w}"`)
+// a tab in the background that was not drawn yet: "will scroll" holds, also when something else is asked in between
+for (const between of [0, 1]) {
+  const z = await frame('', parts(14), '<script>Object.defineProperty(document, "hidden", { get: () => window.away !== false })<\/script>'); z.style.height = '0'; await wait(80)
+  const a = await ask(z, 's5'); if (between) await ask(z); z.contentWindow.away = false; z.style.height = '700px'; await wait(400)
+  if (!a.asleep || !a.go.found) bad.push(`not drawn yet: ${JSON.stringify(a).slice(0, 120)}`); else if (!seen(z).includes('H5.')) bad.push(`not drawn yet, ${between ? 'and asked what is in view meanwhile' : 'then shown'}: it never goes to the section it promised`)
+}
+return { bad, controls }
+})()"""
+
+
+def shot(url, js):  # a probe in a browser: its value
+    f = T / "probe.js"
+    f.write_text(js)
+    r = subprocess.run(["node", str(root / "tools/shot.mjs"), url, "-", "--js", str(f), "--size", "1500x900", "--timeout", "25", "--keep"], capture_output=True, text=True, timeout=30)
+    try:
+        return json.loads(r.stdout.strip().split("\n")[-1])
+    except (ValueError, IndexError):
+        return {"error": (r.stdout + r.stderr)[-400:]}
+
+
 class App(http.server.BaseHTTPRequestHandler):  # a site with the headers its path asks for
     seen = []
 
@@ -175,6 +233,19 @@ srv, port = start(18900 + os.getpid() % 900)
 try:
     tok = json.loads(req("GET", "/api/whoami", X_Team_Kit_Plugin="1")[2])["token"]
     listening()
+    if BROWSER:
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), App); threading.Thread(target=web.serve_forever, daemon=True).start()
+        r = shot(f"http://127.0.0.1:{web.server_port}/empty", READ_JS.replace("%s", json.dumps(READER.decode()).replace("</", "<\\/"), 1))
+        need("bad" in r, f"the probe failed: {r}"); need(not r.get("controls"), f"the browser's own jump fails too, so the test is wrong: {r.get('controls')}")
+        n += 40
+        fails += r.get("bad", [])
+        # a page that floods is stopped, also from a frame inside it; one that sends a little is left alone
+        send = "<script>let k=0;const i=setInterval(()=>{for(let j=0;j<%d;j++)%s.postMessage(0,'*');if(++k>60)clearInterval(i)},20)</script>"
+        for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True)):
+            tool(html="<h1>x</h1>" + html)
+            r = shot(f"http://127.0.0.1:{port}/?id={sid}", "(async()=>{const e=performance.now()+4000;while(pane.frame&&performance.now()<e)await new Promise(r=>setTimeout(r,50));return{stopped:!pane.frame}})()")
+            need(r.get("stopped") is stop, f"{name}: {r}")
+        sys.exit(bool(fails))
     need(pane() is None, "a new session shows something")
     need(not tool(action="minimise")["ok"], "minimise with nothing shown must fail")
 
@@ -459,5 +530,5 @@ try:
     need(tool(html="x")["pane"]["rev"] > before["rev"], "rev fell after a close")
 finally:
     srv.kill(); srv.wait(); tmp.cleanup()
-print("\n".join(fails) if fails else f"{n} side window checks")
+    print("\n".join(fails) if fails else f"{n} side window checks")
 sys.exit(bool(fails))
