@@ -10,7 +10,7 @@ const kind=s=>s.isDirectory()?'dir':s.isFile()?'file':'other'
 const mk$=(root,cwd,log={toasts:[],agents:[]})=>({log,plugin:{root},session:{root:async()=>cwd},env:{get:async k=>k==='HOME'?H:undefined},ui:{toast(t){log.toasts.push(t)},log(){}},agent:{register:async a=>{log.agents.push(a)}},command:{register:async()=>{}},tool:{register:async()=>{}},http:{fetch:async()=>{throw Error('no')}},
  fs:{stat:async(p,o={})=>{const s=fs.statSync(p);return{kind:kind(s),size:s.size,...(o.resolve?{realPath:fs.realpathSync(p)}:{})}},read:async(p,o={})=>fs.readFileSync(p).subarray(0,o.length??Infinity).toString('utf8'),exists:async p=>fs.existsSync(p),list:async p=>fs.readdirSync(p,{withFileTypes:true}).map(e=>({name:e.name,kind:e.isDirectory()?'dir':e.isFile()?'file':'other'}))}})
 const now=await load(R), old=process.env.OLD_ROOT&&await load(process.env.OLD_ROOT)
-const lead=async(on,$)=>(await on['prompt.compose']($,{traits:[]},async()=>({sections:[]}))).sections[0].text, spawn=async(on,$,t,prompt='TASK')=>(await on['agent.spawn']($,{subagentType:t,prompt},async e=>e)).prompt
+const lead=async(on,$)=>(await on['prompt.compose']($,{traits:[]},async()=>({sections:[]}))).sections[0].text, spawn=async(on,$,t,prompt='TASK')=>{const r=await on['agent.spawn']($,{subagentType:t,prompt},async e=>e);return r.deny?'DENY '+r.deny:r.prompt}
 const TYPES=['team-kit:builder','team-kit:critic','team-kit:challenger','notes','general-purpose','Explore','team-kit:nobody']
 const wipe=()=>{rm(D);rm(PA);rm(join(P,'.claude'));for(const f of fs.readdirSync(PT))if(f.endsWith('.md'))rm(join(PT,f))}
 const V=[null,'add\n','---\nmode: replace\n---\nREP {{root}} $&\n','---\nmode: odd\n---\nq\n','x\n'+'é'.repeat(12000)+'\nend']
@@ -20,7 +20,7 @@ if(old)await test('no matching project: same as before',async()=>{let k=0;for(co
   for(const n of ['lead','builder','critic'])for(const [d,v] of [[PT,p],[join(P,'.claude/team-kit'),j]])if(v!==null)put(join(d,n+'.md'),v)
   const n$=mk$(R,SUB),o$=mk$(process.env.OLD_ROOT,SUB),A=await lead(now,n$),B=await lead(old,o$);k++
   if(get(join(R,'lead.md'))===get(join(process.env.OLD_ROOT,'lead.md')))need(A.split(R).join('ROOT')===B.split(process.env.OLD_ROOT).join('ROOT'),`${setup} lead ${V.indexOf(p)}/${V.indexOf(j)}`);else need(false,'lead.md itself differs: compare another way')
-  for(const t of TYPES)need(await spawn(now,n$,t)===await spawn(old,o$,t),`${setup} ${t} ${V.indexOf(p)}/${V.indexOf(j)}`);need(!n$.log.agents.length,'a member was registered')}console.log('   setups',k)})
+  for(const t of TYPES){const got=await spawn(now,n$,t);need(!got.startsWith('DENY')&&got===await spawn(old,o$,t),`${setup} ${t} ${V.indexOf(p)}/${V.indexOf(j)}`)}need(!n$.log.agents.length,'a member was registered')}console.log('   setups',k)})
 await test('in a project: hook gives what the page shows',async()=>{let k=0;const weird='a $& $1 \u2028 {{root}} `x`'
  for(const place of [P,SUB,P+'/','~/work'])for(const p of V)for(const c of V){wipe();let cwd=SUB;if(place[0]==='~'){fs.mkdirSync(join(H,'work/deep'),{recursive:true});cwd=join(H,'work/deep')}
   put(join(PA,'notes.md'),'---\nname: notes\ndescription: nn\n---\nN\n');for(const n of ['lead','builder'])if(p!==null)put(join(PT,n+'.md'),p)
@@ -28,7 +28,7 @@ await test('in a project: hook gives what the page shows',async()=>{let k=0;cons
   if(c!==null)for(const n of ['lead','builder','notes'])put(join(D,id,n+'.md'),c)
   await pj({action:'leave_out',id,name:'critic'});await pj({action:'leave_out',id,name:'notes'});await pj({action:'add',id,name:'writer',description:'writes: a, "b"',model:'opus',text:'W '+weird})
   const v=(await all()).projects[0],$=mk$(R,cwd);k++;const L=await lead(now,$);need(L===v.lead.effective,`lead ${place} ${V.indexOf(p)}/${V.indexOf(c)}: ${diff(L,v.lead.effective)}`)
-  for(const m of v.members){if(!['builder','critic','notes','writer'].includes(m.name))continue;const orig=m.source==='added'?m.original:(await api('/api/agents?id='+sid)).agents.find(a=>a.name===m.name).original,g=await spawn(now,$,m.source==='personal'?m.name:'team-kit:'+m.name,orig);need(g===m.effective,`${m.name} ${place} ${V.indexOf(p)}/${V.indexOf(c)}: ${diff(g,m.effective)}`)}
+  for(const m of v.members){if(!['builder','critic','notes','writer'].includes(m.name))continue;const orig=m.source==='added'?m.original:(await api('/api/agents?id='+sid)).agents.find(a=>a.name===m.name).original,g=await spawn(now,$,m.source==='personal'?m.name:'team-kit:'+m.name,orig);need(m.state==='left_out'?g.startsWith('DENY ')&&g.includes('left out'):g===m.effective,`${m.name} ${place} ${V.indexOf(p)}/${V.indexOf(c)}: ${diff(g,m.effective)}`)}
   for(const t of ['general-purpose','Explore'])need(await spawn(now,$,t)==='TASK',t+' got something')
   if(now['session.start']){await now['session.start']($,{},async e=>e).catch(()=>{});need($.log.agents.length===1&&$.log.agents[0].name==='writer'&&$.log.agents[0].description==='writes: a, "b"'&&$.log.agents[0].model==='opus','registered: '+JSON.stringify($.log.agents).slice(0,200))}}console.log('   setups',k)})
 function diff(a,b){let i=0;while(i<a.length&&a[i]===b[i])i++;return JSON.stringify([a.slice(i-20,i+80),b.slice(i-20,i+80)])}
