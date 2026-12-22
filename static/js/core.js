@@ -53,7 +53,8 @@ async function takeShot(seq, session) {
     // where it is (the page and every scrolled box in it); canvases (the timeline) come along as images.
     const w = innerWidth, h = innerHeight, s = devicePixelRatio || 1;
     const bg = getComputedStyle(document.body).backgroundColor;
-    const frame = pane.frame?.getBoundingClientRect(), side = paneDraw(s).catch(() => ({ state: "failed" }));  // the page in the side window draws itself meanwhile
+    // First the page in the side window, which draws itself: drawing this one keeps the browser busy for seconds, and its answer would wait behind that.
+    const frame = pane.frame?.getBoundingClientRect(), shown = await paneDraw(s).catch(() => ({ state: "failed" }));
     pins = pinBoxes();
     const drawn = await ms.domToCanvas(document.documentElement, { width: w, height: h, scale: s, backgroundColor: bg,
       features: { restoreScrollPosition: true },
@@ -65,7 +66,7 @@ async function takeShot(seq, session) {
     const g = out.getContext("2d");
     g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
     g.drawImage(drawn, 0, 0);
-    const shown = await side; paneShot(g, s, shown, frame);
+    paneShot(g, s, shown, frame);
     // Second pass: each far-stuck sticky box drawn alone, put where the window shows it.
     for (const e of pins.late || []) {
       const r = e.getBoundingClientRect();
