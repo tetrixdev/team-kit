@@ -1666,7 +1666,7 @@ def project_block(p, team=None):
         out += "\n\n### The team in this project\n"
         out += "".join(f"\n- Added for this project: `team-kit:{n}`: {one_line(d)}" for n, d in team["added"])
         if team["left_out"]:
-            out += "\n- Left out of this project: " + ", ".join(f"`{t}`" for t in team["left_out"]) + ". Don't start these here, unless the person asks for one."
+            out += "\n- Left out of this project: " + ", ".join(f"`{t}`" for t in team["left_out"]) + ". These can't be started here; the person can switch one on again on the Agents page."
     return out, notes
 
 
@@ -1674,8 +1674,9 @@ def project_team(p, template, added):
     return {"added": [(n, agent_view(a, "added")["description"]) for n, a in added.items()], "left_out": [template[n]["type"] for n in p["left_out"] if n in template]}
 
 
-def project_view(p, template, lead):
-    """A project as the page gets it: every member with the template's text (original) and what it gets here (effective)."""
+def project_view(p, template, lead, texts=True):
+    """A project as the page gets it: every member with the template's text (original) and what it gets here (effective).
+    Without texts those two are left out: for a list of 20 projects they are 3 MB, and the page shows one at a time."""
     d, home = p["dir"], {"personal": HOME / ".claude" / "team-kit"}
     added, clash = project_added(p, template)
     team, notes = project_team(p, template, added), []
@@ -1684,10 +1685,12 @@ def project_view(p, template, lead):
         can = kind != "added" and not member_locked(name, a)  # an added one's file is its own: nothing to change beside it
         change = tweak_view(d / f"{name}.md") if can else None
         state = "added" if kind == "added" else "left_out" if name in p["left_out"] and kind != "lead" else "changed" if change and change["body"] else "template"
+        out = {**{k: v for k, v in a.items() if k not in ("tweaks", "original", "effective")}, "state": state, "change": change, "locked": member_locked(name, a) if kind == "own" else None}
+        if not texts:
+            return out
         base = agent_effective(name, a["original"], home) if kind in ("lead", "role") else a["original"]
         dirs = {**(home if kind != "own" else {}), **({"team": d} if can else {})}
-        return {**{k: v for k, v in a.items() if k != "tweaks"}, "state": state, "change": change, "locked": member_locked(name, a) if kind == "own" else None, "original": base,
-                "effective": base if p["broken"] else agent_effective(name, a["original"], dirs, p, team if kind == "lead" else None)}
+        return {**out, "original": base, "effective": base if p["broken"] else agent_effective(name, a["original"], dirs, p, team if kind == "lead" else None)}
     members = [member(n, a, "role" if a["source"] == "plugin" else "own") for n, a in template.items()]
     members += [member(n, {**agent_view(a, "added"), "type": f"team-kit:{n}"}, "added") for n, a in added.items()]
     places = []
@@ -1702,21 +1705,29 @@ def project_view(p, template, lead):
         if gone:
             notes.append(f"There is no folder {x['path']} on this computer.")
         places.append({"machine": x["machine"], "path": x["path"], "missing": gone, "own": own})
-    orphans = [{"kind": "change", "name": f.stem, "change": t} for f in sorted(d.glob("*.md")) if f.stem not in OWN_FILES and f.stem not in template and MEMBER_NAME.fullmatch(f.stem) and (t := tweak_view(f))]
-    orphans += [{"kind": "added", "name": n, "entry": {**agent_view(a, "added"), "state": "added"}} for n, a in clash.items()]
-    notes += [f"There are changes here for {o['name']}, who is not in the template any more." if o["kind"] == "change" else
-              f"{o['name']} was added here, but can't be used: the template has that name now, or its file has an odd name or is too big." for o in orphans]
+    # The page shows these with their text, so they are not in notes too.
+    orphans = [{"kind": "change", "name": f.stem, "why": "the template has no such member any more", "change": t} for f in sorted(d.glob("*.md")) if f.stem not in OWN_FILES and f.stem not in template and MEMBER_NAME.fullmatch(f.stem) and (t := tweak_view(f))]
+    same = {n.lower() for n in template} | {"lead"}
+    orphans += [{"kind": "added", "name": n, "why": "the template has a member of this name now, which is the one in use" if n.lower() in same else "its name can't be used, or its file is too big", "entry": {**agent_view(a, "added"), "state": "added"}} for n, a in clash.items()]
     return {"id": p["id"], "name": p["name"], "goal": p["goal"], "places": places, "instructions": (p["instructions"] or {}).get("text", ""), "hash": project_hash(p), "order": p["order"],
             "effect": "place" if any(x["machine"] == "local" for x in places) else "later", "broken": p["broken"], "notes": ([p["broken"]] if p["broken"] else []) + notes, "dir": home_short(d),
             "lead": member("lead", lead, "lead"), "members": members, "orphans": orphans}
 
 
-def projects_view(sid):
+def project_member_view(pid, name):
+    """One member of a project (or its lead) with its texts: what the page asks for when it opens one."""
+    d = project_dirs().get(pid)
+    p = d and project_view(project_read(pid, d), template_members(), lead_view())
+    m = next((m for m in [p["lead"], *p["members"]] if m["name"] == name), None) if p else None
+    return {"ok": True, "member": m} if m else {"ok": False, "error": "that agent is not there any more" if p else "that project is not there any more"}
+
+
+def projects_view(sid, texts=True):
     template, lead, here = template_members(), lead_view(), project_match(session_cwd(sid))
     projects = projects_read()
     machines = ["local"] + [s["name"] for s in res_sources(session_cwd(sid))[0] if s["kind"] == "machine" and s.get("ssh") and s["name"] != "local"]
     return {"ok": True, "current": here and here["id"], "partner": {"later": True}, "machines": machines, "max": AGENT_MAX, "tweakMax": TWEAK_MAX, "dir": home_short(PROJECTS_DIR),
-            "projects": [project_view(p, template, lead) for p in projects], "removed": projects_removed(projects)}
+            "projects": [project_view(p, template, lead, texts) for p in projects], "removed": projects_removed(projects)}
 
 
 def projects_removed(projects):
@@ -5319,7 +5330,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/projects":
             if not self.token_ok():
                 return self.send_error(403)
-            self.send(projects_view(q.get("id") or DEFAULT))
+            self.send(project_member_view(q["project"], q.get("member")) if q.get("project") else projects_view(q.get("id") or DEFAULT, q.get("texts") != "0"))
         elif re.fullmatch(r"/static/(orgchart\.css|js/[a-z]+\.js)", u.path) and (HERE / u.path[1:]).is_file():
             # The page's own stylesheet and scripts: only these names, only from static/ (no other path gets here).
             self.send((HERE / u.path[1:]).read_bytes(), "text/css" if u.path.endswith(".css") else "text/javascript")
