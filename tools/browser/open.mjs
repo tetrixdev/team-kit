@@ -82,7 +82,8 @@ export async function openBrowser({ port = 9333, kind = 'once', who = '', wait, 
   const place = await takePlace({ pid: process.pid, port, kind, who: who || `${basename(process.argv[1] || 'node')} in ${process.env.PWD || process.cwd()}`, since: Date.now() }, { wait, say })
   let there; for (let i = 0; i < 15 && (there = await version(port, 400)); i++) await nap(200)  // the one before may still be on its way out
   if (there) { await place.free(); const why = `port ${port} is answered by a browser that was not started through tools/browser/open.mjs; close that one first`; note(why); throw new Error(why) }
-  const cmd = win ? ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', execFileSync('wslpath', ['-w', join(dirname(ME), 'guard.ps1')], { encoding: 'utf8' }).trim(),
+  const cmd = win ? ['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',  // in full: a test's PATH may have the stand-in of tools/fake
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', execFileSync('wslpath', ['-w', join(dirname(ME), 'guard.ps1')], { encoding: 'utf8' }).trim(),
     '-Exe', execFileSync('wslpath', ['-w', exe], { encoding: 'utf8' }).trim(), '-Name', NAME, '-Port', port, '-MaxMB', LIMIT.mb, '-FreeMB', LIMIT.free]
     : [process.execPath, ME, '--guard', exe, port, LIMIT.mb, LIMIT.free]
   // detached: a signal to our whole group must not end the guard before it has cleaned up
