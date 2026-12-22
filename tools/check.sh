@@ -31,12 +31,13 @@ cleanup() { [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
 # Never the real nvidia-smi in a check, nor its guard's real state: with a hung driver each one started stays forever.
 # Nor a real PowerShell on Windows (TK_WINLOAD=0).
+# Nor a real `claude -p /usage` per test server (fake/claude passes everything else on).
 export PATH="$HERE/fake:$PATH" TK_GPU_DIR="$W/gpu" TK_WINLOAD=0
 export TK_NO_OPEN=1   # never a tab in the person's browser
 
 # 3 starts now, in the background (about 1.3 s), and is read after 2
 VRC=skip
-if [ $QUICK = 0 ] && [ -z "${TK_SKIP_VALIDATE:-}" ] && command -v claude >/dev/null; then
+if [ $QUICK = 0 ] && [ -z "${TK_SKIP_VALIDATE:-}" ] && claude --version >/dev/null 2>&1; then
   mkdir "$W/p" && tar -C "$DIR" --exclude=./.git --exclude=./.claude-plugin/types -cf - . | tar -C "$W/p" -xf -
   ( cd "$W" && timeout 120 claude plugin validate "$W/p" > "$W/validate.out" 2>&1; echo $? > "$W/validate.rc" ) & VAL=$!
 fi

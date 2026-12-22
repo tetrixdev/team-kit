@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for the checks: a page server reads Claude's usage with `claude -p ... /usage`, a whole Claude Code start
+# per test server (8 in one check.sh). This answers that one question with nothing, on purpose: figures would be
+# kept in the cache that the person's own page reads too. Anything else (plugin validate) goes to the real claude.
+for a; do last=$a; done
+if [ "${last:-}" = /usage ]; then echo $$ >> "${FAKE_LOG:-/dev/null}"; echo "Stand-in: no usage"; exit 0; fi
+here=$(cd "$(dirname "$0")" && pwd -P)
+IFS=:
+for d in $PATH; do
+  [ -x "$d/claude" ] && [ "$(cd "$d" && pwd -P)" != "$here" ] && { unset IFS; exec "$d/claude" "$@"; }
+done
+echo "claude: not on PATH (only the checks' stand-in)" >&2; exit 127
