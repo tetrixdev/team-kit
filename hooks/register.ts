@@ -139,6 +139,7 @@ async function continueChart($: Engine, sid: string): Promise<void> {
 type SayAnswer = { ok?: boolean; items?: string[]; text?: string; replaced?: boolean; error?: string }
 let sayStart: (() => void) | undefined // set at session.start: listens with that hook's `$`, which outlives it
 let sayRunning = false
+let sayWake: (() => void) | undefined
 let sayClaude: { status: string; for?: string } | undefined
 const sayRun = Math.random().toString(36).slice(2) // this copy of the plugin
 const sayOpen = new Set<string>() // taken by this copy of the plugin, end not told yet
@@ -200,7 +201,8 @@ async function sayListen($: Engine): Promise<void> {
       } catch {
         sayServer = undefined
         failed++
-        await sayWait($, Math.min(500 * failed, 30000))
+        // Until then, or until a page server was started or found (ensureChart).
+        await Promise.race([sayWait($, Math.min(500 * failed, 30000)), new Promise<void>((resolve) => { sayWake = resolve })])
       }
     }
   } finally { sayRunning = false }
@@ -802,7 +804,7 @@ export const register: Register = (on) => {
   })
 
   on('session.start', async ($, e, next) => {
-    sayStart = () => { sayListen($).catch(() => undefined) }
+    sayStart = () => { sayWake?.(); sayListen($).catch(() => undefined) }
     sayStart() // what the person types on the page
     await addMembers($).catch(() => undefined)
     await $.command.register({
