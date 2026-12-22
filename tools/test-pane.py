@@ -235,10 +235,29 @@ try:
     listening()
     if BROWSER:
         web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), App); threading.Thread(target=web.serve_forever, daemon=True).start()
+        (S / "empty.html").write_bytes(b""); READER = req("GET", tool(file=str(S / "empty.html"))["pane"]["url"])[2]
         r = shot(f"http://127.0.0.1:{web.server_port}/empty", READ_JS.replace("%s", json.dumps(READER.decode()).replace("</", "<\\/"), 1))
         need("bad" in r, f"the probe failed: {r}"); need(not r.get("controls"), f"the browser's own jump fails too, so the test is wrong: {r.get('controls')}")
         n += 40
         fails += r.get("bad", [])
+        # the window's picture for chart_screenshot: each spot has the colour the page gives it, or the answer says something is missing
+        import struct, zlib
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        dot = lambda w, h, left, right: b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress((b"\0" + left * (w // 2) + right * (w - w // 2)) * h)) + chunk(b"IEND", b"")
+        (S / "two.png").write_bytes(dot(200, 100, b"\xff\0\0", b"\0\xff\0"))  # left half red, right half green
+        spots = {"alone": ('<img src=two.png>', {(20, 20): "f00", (180, 20): "0f0"}), "a caption over a corner of it": ('<img src=two.png><b style="position:absolute;left:0;top:70px;width:90px;height:30px;background:#00f"></b>', {(40, 85): "00f", (180, 20): "0f0"}),
+                 "a dialog over a part": ('<img src=two.png><div style="position:absolute;left:0;top:60px;width:200px;height:80px;background:#00f"></div>', {(180, 80): "00f"}), "faded": ('<img src=two.png style="opacity:.2">', {(20, 20): "fcc"}), "in a faded box": ('<div style="opacity:.2"><img src=two.png></div>', {(20, 20): "fcc"}),
+                 "turned": ('<img src=two.png style="transform:rotate(180deg)">', {(20, 20): "0f0"}), "with a filter": ('<img src=two.png style="filter:invert(1)">', {(20, 20): "0ff"}), "cut to its left part": ('<img src=two.png style="width:100px;height:100px;object-fit:cover;object-position:0 0">', {(90, 20): "f00"}),
+                 "WebGL": ('<canvas id=c width=200 height=100></canvas><script>const g=c.getContext("webgl");if(g){g.clearColor(1,0,0,1);g.clear(16384)}else c.style.background="#f00"</script>', {(20, 20): "f00"})}
+        place = {name: (10 + 230 * (i % 2), 10 + 160 * (i // 2)) for i, name in enumerate(spots)}  # all in one page, one picture
+        (S / "spot.html").write_text("<!doctype html><style>*{margin:0}img,canvas{display:block}body{background:#fff}.s{position:absolute;width:200px;height:140px}</style>"
+                                     + "".join(f'<div class=s style="left:{place[k][0]}px;top:{place[k][1]}px">{html}</div>' for k, (html, _) in spots.items())); tool(file=str(S / "spot.html"))
+        want = [(k, x + place[k][0], y + place[k][1], c) for k, (_, w) in spots.items() for (x, y), c in w.items()]
+        r = shot(f"http://127.0.0.1:{port}/?id={sid}", """(async()=>{await new Promise(r=>setTimeout(r,300));const d=await paneDraw(1);if(!d.canvas)return{state:d.state};const g=d.canvas.getContext('2d');
+          return{state:d.state,missing:d.missing,got:%s.map(([k,x,y])=>[...g.getImageData(x,y,1,1).data].slice(0,3).map(v=>Math.round(v/17).toString(16)).join(''))}})()""" % json.dumps(want))
+        need(r.get("state") == "drawn", f"the window's picture: {r}")
+        wrong = [f"{k}: {g}, on screen {c}" for (k, _, _, c), g in zip(want, r.get("got", [])) if g != c]
+        need(len({w.split(":")[0] for w in wrong}) <= r.get("missing", 0), f"the window's picture differs from the screen, and it says {r.get('missing')} are missing: " + "; ".join(wrong))
         # a page that floods is stopped, also from a frame inside it; one that sends a little is left alone
         send = "<script>let k=0;const i=setInterval(()=>{for(let j=0;j<%d;j++)%s.postMessage(0,'*');if(++k>60)clearInterval(i)},20)</script>"
         for name, html, stop in (("little", send % (4, "parent"), False), ("flood", send % (60, "parent"), True), ("flood from a frame inside", f'<iframe srcdoc="{send % (60, "top")}"></iframe>', True)):
